@@ -65,6 +65,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0060](./0060-langchain-inner-harness.md) | LangChain inner harness; supersedes the Pydantic AI loop | Accepted (§1 no-nested-graph clause superseded by 0061) |
 | [0061](./0061-create-agent-inner-loop.md) | `create_agent` inner loop — leaf graph, ToolStrategy, closure deps | Accepted |
 | [0062](./0062-session-main-agent.md) | Session main agent — collapse cognition pipeline; graph keeps guarantees | Accepted |
+| [0063](./0063-session-agent-end-replies.md) | Session agent replies land only at END; continuation replies stream live-only | Accepted |
 
 ## Format
 
