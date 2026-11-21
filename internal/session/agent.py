@@ -102,6 +102,8 @@ async def _emit_tool_progress(deps: SessionAgentDeps, name: str, tier_key: str) 
     try:
         await session_event_bus.publish(deps.session_id, "agent.progress", payload)
     except Exception:
+        # audit-allow(ERR-03): the progress bus is a best-effort side channel —
+        # a publish failure must not fail the tool call in flight.
         logger.exception("failed to publish agent.progress (%s)", name)
 
 
