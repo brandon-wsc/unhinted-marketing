@@ -111,7 +111,8 @@ async def test_agent_propose_then_handoff_routes_to_angle_gate(monkeypatch) -> N
     assert out["intent"] == "start"
     assert out["brief"]["angles"] == ["角度甲", "角度乙"]
     assert out["mode"] == MODE_AGENT
-    assert out["messages"][-1]["content"].startswith("俾你揀")
+    # ADR 0063: the pipeline is still running — the reply never persists.
+    assert "messages" not in out
 
 
 @pytest.mark.asyncio
@@ -184,7 +185,30 @@ async def test_agent_draft_post_routes_to_grounding(monkeypatch) -> None:
     assert out["agent_next"] == "grounding_check"
     assert out["draft"]["caption"] == "新 caption"
     assert out["chosen_angle"] is None
-    assert out["messages"][-1]["content"].startswith("寫緊")
+    # ADR 0063: a mid-pipeline reply streams live but never lands in messages.
+    assert "messages" not in out
+
+
+@pytest.mark.asyncio
+async def test_agent_continuation_reply_never_persists(monkeypatch) -> None:
+    """ADR 0063: agent_next set → the reply is live-only; only END replies land."""
+    from internal.session import image_harness as IH
+
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+
+    async def fake_plan(payload: dict) -> IH.PlanImageResult:
+        return IH.PlanImageResult(
+            reply=json.dumps({"planned": True}),
+            state_update={"image_plan": {"format": "single"}},
+        )
+
+    monkeypatch.setattr(IH, "run_plan_image", fake_plan)
+    SA.set_agent_model_override(_scripted(_plan_call(), "整緊個圖 plan…"))
+    out = await N.session_agent(
+        _base_state(mode=MODE_PREVIEW, draft={"caption": "cap"}, need_image=True)
+    )
+    assert out["agent_next"] == "executor_image_gen"
+    assert "messages" not in out
 
 
 @pytest.mark.asyncio

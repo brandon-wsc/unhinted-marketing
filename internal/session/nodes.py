@@ -1072,8 +1072,8 @@ def _session_agent_out(
     if deps.next:
         out["intent"] = deps.intent
     if nxt:
-        if reply:
-            out["messages"] = _append_assistant(state, reply)
+        # ADR 0063: the pipeline is still running — the reply streams live via
+        # message.delta but never persists; only an END reply lands in messages.
         return out
     if not reply:
         reply = (
