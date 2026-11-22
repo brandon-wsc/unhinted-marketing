@@ -77,3 +77,6 @@ scripts/dev-certs.sh
 
 # az bicep build artifacts
 infra/main.json
+
+# demo-sync last-deployed marker (deploy-clone runtime state)
+deploy/.demo-deployed
