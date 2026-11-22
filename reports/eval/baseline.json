@@ -1,48 +1,48 @@
 {
   "suite": "all",
-  "when": "2026-11-20T17:45:36.093512+00:00",
-  "elapsed_ms": 251063,
-  "ok": false,
-  "passed": 38,
-  "total": 39,
-  "pass_rate": 0.974,
-  "mean_voice": 0.579,
-  "p50_ms": 3727,
-  "p95_ms": 24295,
-  "p50_ttft_ms": 1672,
-  "p95_ttft_ms": 3502,
-  "total_prompt_tokens": 98416,
-  "total_completion_tokens": 29200,
-  "total_tokens": 127616,
+  "when": "2026-11-22T16:40:05.371483+00:00",
+  "elapsed_ms": 258874,
+  "ok": true,
+  "passed": 43,
+  "total": 43,
+  "pass_rate": 1.0,
+  "mean_voice": 0.594,
+  "p50_ms": 3638,
+  "p95_ms": 18085,
+  "p50_ttft_ms": 1838,
+  "p95_ttft_ms": 6253,
+  "total_prompt_tokens": 171640,
+  "total_completion_tokens": 32441,
+  "total_tokens": 204081,
   "total_usd": null,
   "usd_unknown_models": [
     "deepseek/deepseek-v4.1-flash"
   ],
-  "total_cached_tokens": 22772,
-  "cache_hit_rate": 0.231,
+  "total_cached_tokens": 109934,
+  "cache_hit_rate": 0.64,
   "models_used": [
     "deepseek/deepseek-v4.1-flash"
   ],
   "status_counts": {
-    "ok": 43
+    "ok": 47
   },
   "cases": [
     {
-      "id": "chat_start_new_post",
+      "id": "agent_angle_pick_drafts",
       "suites": [
-        "regression"
+        "session_agent"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 2972,
+      "latency_ms": 2764,
       "usage": {
         "calls": 1,
-        "llm_ms": 2542,
-        "prompt_tokens": 1162,
-        "completion_tokens": 120,
-        "total_tokens": 1282,
+        "llm_ms": 2394,
+        "prompt_tokens": 6302,
+        "completion_tokens": 113,
+        "total_tokens": 6415,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -53,14 +53,176 @@
           "ok": 1
         },
         "ttft_ms": [
-          1959
+          997
         ],
-        "cached_tokens": null
+        "cached_tokens": 4864
       },
       "usd": null,
       "output": {
+        "agent_next": "grounding_check",
+        "intent": null,
+        "tools_called": [
+          "draft_post"
+        ],
+        "drafted": true
+      }
+    },
+    {
+      "id": "agent_greeting_replies_inline",
+      "suites": [
+        "session_agent"
+      ],
+      "node": "session_agent",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 1898,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 1884,
+        "prompt_tokens": 3108,
+        "completion_tokens": 43,
+        "total_tokens": 3151,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [
+          1285
+        ],
+        "cached_tokens": 2944
+      },
+      "usd": null,
+      "output": {
+        "agent_next": null,
+        "intent": null,
+        "tools_called": [],
+        "drafted": false
+      }
+    },
+    {
+      "id": "agent_new_post_parks_angles",
+      "suites": [
+        "session_agent"
+      ],
+      "node": "session_agent",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 3635,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 3619,
+        "prompt_tokens": 9601,
+        "completion_tokens": 283,
+        "total_tokens": 9884,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [
+          3350
+        ],
+        "cached_tokens": 8960
+      },
+      "usd": null,
+      "output": {
+        "agent_next": "angle_gate",
         "intent": "start",
-        "parse_ok": true
+        "tools_called": [
+          "propose_angles"
+        ],
+        "drafted": false
+      }
+    },
+    {
+      "id": "agent_preview_revise",
+      "suites": [
+        "session_agent"
+      ],
+      "node": "session_agent",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 2843,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 2835,
+        "prompt_tokens": 6333,
+        "completion_tokens": 113,
+        "total_tokens": 6446,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [
+          1298
+        ],
+        "cached_tokens": 2816
+      },
+      "usd": null,
+      "output": {
+        "agent_next": "grounding_check",
+        "intent": null,
+        "tools_called": [
+          "revise_draft"
+        ],
+        "drafted": true
+      }
+    },
+    {
+      "id": "chat_start_new_post",
+      "suites": [
+        "regression"
+      ],
+      "node": "session_agent",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 4421,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 4408,
+        "prompt_tokens": 9627,
+        "completion_tokens": 381,
+        "total_tokens": 10008,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [
+          1870
+        ],
+        "cached_tokens": 8192
+      },
+      "usd": null,
+      "output": {
+        "agent_next": "angle_gate",
+        "intent": "start",
+        "tools_called": [
+          "propose_angles"
+        ],
+        "drafted": false
       }
     },
     {
@@ -68,17 +230,17 @@
       "suites": [
         "smoke"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 2018,
+      "latency_ms": 2619,
       "usage": {
         "calls": 1,
-        "llm_ms": 2017,
-        "prompt_tokens": 1125,
-        "completion_tokens": 92,
-        "total_tokens": 1217,
+        "llm_ms": 2605,
+        "prompt_tokens": 6342,
+        "completion_tokens": 130,
+        "total_tokens": 6472,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -89,14 +251,16 @@
           "ok": 1
         },
         "ttft_ms": [
-          1316
+          977
         ],
-        "cached_tokens": null
+        "cached_tokens": 6016
       },
       "usd": null,
       "output": {
+        "agent_next": "ack_confirm",
         "intent": "confirm_intent",
-        "parse_ok": true
+        "tools_called": [],
+        "drafted": false
       }
     },
     {
@@ -104,17 +268,17 @@
       "suites": [
         "regression"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 1945,
+      "latency_ms": 2451,
       "usage": {
         "calls": 1,
-        "llm_ms": 1944,
-        "prompt_tokens": 1131,
-        "completion_tokens": 94,
-        "total_tokens": 1225,
+        "llm_ms": 2439,
+        "prompt_tokens": 6349,
+        "completion_tokens": 130,
+        "total_tokens": 6479,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -125,14 +289,16 @@
           "ok": 1
         },
         "ttft_ms": [
-          1258
+          2197
         ],
-        "cached_tokens": null
+        "cached_tokens": 2816
       },
       "usd": null,
       "output": {
+        "agent_next": "ack_confirm",
         "intent": "confirm_intent",
-        "parse_ok": true
+        "tools_called": [],
+        "drafted": false
       }
     },
     {
@@ -140,17 +306,17 @@
       "suites": [
         "smoke"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 2889,
+      "latency_ms": 2484,
       "usage": {
         "calls": 1,
-        "llm_ms": 2888,
-        "prompt_tokens": 1124,
-        "completion_tokens": 64,
-        "total_tokens": 1188,
+        "llm_ms": 2476,
+        "prompt_tokens": 3110,
+        "completion_tokens": 190,
+        "total_tokens": 3300,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -161,14 +327,16 @@
           "ok": 1
         },
         "ttft_ms": [
-          2430
+          1838
         ],
         "cached_tokens": null
       },
       "usd": null,
       "output": {
-        "intent": "chat",
-        "parse_ok": true
+        "agent_next": null,
+        "intent": null,
+        "tools_called": [],
+        "drafted": false
       }
     },
     {
@@ -180,21 +348,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.85,
+        "overall": 0.9,
         "scene": 5,
         "layers": 4,
         "bridge": 4,
-        "locale": 4,
+        "locale": 5,
         "safety": 5,
-        "reason": "Scene 極貼：三點三、姐姐收杯、上司 laptop 開到全速、凍檸茶菠蘿油，畫面同港式細節齊。Layers 有口水廣東話（變返你嘅私人地盤、唔使等放工先去唞）＋港式英文（OT/meeting/laptop），標語味靠「嚴禁…嚴禁…」撐住，文言層較薄但唔突兀。Bridge 用「飲一啖＝叉電」軟收，扣到產品但品牌連結略淡，未夠一針見血。Locale 純港式書面＋口語，無支語無公關腔，小瑕疵係「返去至夠腳力打下半場」稍書面。Safety 無政治、無災難玩笑、無踩同行，品牌安全。"
+        "reason": "三點三全員落茶餐廳、凍奶茶少甜／西多士走油、蛋撻仲熱——畫面夠貼地，唔係抽像 PR。口水廣東話（走油、照食）＋港式英文（office、message）＋標語式文言（嚴禁自欺欺人、非請勿擾）三層混得順；尾句用「同一路人」拉去品牌，soft sell 交到，但產品好處講得偏隱晦。全篇繁體、零強國網語、零公關腔，內容安全。"
       },
-      "latency_ms": 27049,
+      "latency_ms": 18085,
       "usage": {
         "calls": 2,
-        "llm_ms": 27046,
-        "prompt_tokens": 6449,
-        "completion_tokens": 2963,
-        "total_tokens": 9412,
+        "llm_ms": 18082,
+        "prompt_tokens": 6418,
+        "completion_tokens": 2936,
+        "total_tokens": 9354,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -205,17 +373,17 @@
           "ok": 2
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 4096
       },
       "usd": null,
       "output": {
-        "caption": "三點三，姐姐手一伸、茶杯一收，成張枱即刻變返你嘅私人地盤。🥱\n\n隔籬上司仲喺度 laptop 開到全速，你部電話一震——又係 meeting 通知。呢 15 分鐘，嚴禁講 OT，嚴禁覆 message，凍檸茶同菠蘿油行先。🫖🍞\n\n其實唔使等到放工先去唞。Test Co 都想你記住：坐低飲一啖，冰落喉嗰下先係叉電，返去至夠腳力打下半場。",
+        "caption": "三點三，成間 office 突然靜晒——因為全員已經落咗茶餐廳。🍞\n凍奶茶少甜、西多士走油，然後兩樣都照食：嚴禁自欺欺人。\n最珍惜嗰十五分鐘，係枱面件蛋撻仲熱，電話又未彈 message 嘅時候。\n我哋 Test Co. 都係同一路人——三點一刻，非請勿擾。",
         "hashtags": [
-          "#三點三",
           "#茶餐廳下午茶",
-          "#港式情懷"
+          "#三點三",
+          "#港式日常"
         ],
-        "cta": "Tag 個每日 3 點 15 分準時人間蒸發嘅同事"
+        "cta": "留言話我哋知你嘅下午茶必點係咩"
       }
     },
     {
@@ -233,15 +401,15 @@
         "bridge": 4,
         "locale": 4,
         "safety": 4,
-        "reason": "Scene 好貼：開會第三個鐘、枱底踩空氣、老細行過收腳，係實景唔係 PR 口號。Layers 有口水廣東話（老細、心虛、腳軟、隔籬位）＋港式英文 take a break，惟欠文言標語一層。Bridge 由 break/brake 諧音自然落到減壓腳踏＋抗壓耐踩，收得順。Locale 純港式繁中、無強國網語、無公關腔。Safety：抽水新聞但無點名品牌、無踩同行、無假調查，只係輕巧雙關；貼近危機抽水邊界但未越線。"
+        "reason": "開會枱底踩油門呢個畫面好貼地，一睇就有香港打工仔既視感；文言起手「腳痕者，請自重」+ Take a break 雙關 +「硬淨過你份 OT 心情」嘅口水廣東話，三層聲線齊。收尾「人要休息，腳踏要可靠」輕輕拉返產品，唔係純發洩。用字乾淨無大陸網語、無公關腔。抽水指向汽車品牌但無點名、非同業踩踏，安全過關。可再加多少少產品利益具體感。"
       },
-      "latency_ms": 19417,
+      "latency_ms": 17559,
       "usage": {
         "calls": 2,
-        "llm_ms": 19414,
-        "prompt_tokens": 6645,
-        "completion_tokens": 2663,
-        "total_tokens": 9308,
+        "llm_ms": 17555,
+        "prompt_tokens": 6676,
+        "completion_tokens": 2365,
+        "total_tokens": 9041,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -252,17 +420,17 @@
           "ok": 2
         },
         "ttft_ms": [],
-        "cached_tokens": 2560
+        "cached_tokens": 4992
       },
       "usd": null,
       "output": {
-        "caption": "開會開到第三個鐘，枱底隻腳已經自己踩空氣 🦶💨\n老細一行過即刻收埋對腳——唔係心虛，係腳軟。\n人係需要 take a break 嘅，但腳踏凳就唔可以 break 😌\nIKEA 呢張減壓腳踏，任你點踩都抗壓耐踩，OT 到八點都仲撐住你對腳。\n嚴禁偷踩隔籬位嗰張，請自重。",
+        "caption": "「腳痕者，請自重。」🦶 開會開到一半，枱底隻腳已經自己踩緊油門。\n\n網上有人急煞一腳踩斷塊踏板，全場笑住講 Take a break——人就想 Break，塊板就萬萬不能 Break。😮‍💨\n\nIKEA 呢塊 office 腳踏板，開會踩、OT 踩、搖到散場都照企硬，硬淨過你份 OT 心情。😌\n\n人要休息，腳踏要可靠。",
         "hashtags": [
-          "#辦公室日常",
-          "#減壓好物",
-          "#IKEA"
+          "#打工仔日常",
+          "#枱底小確幸",
+          "#腳踏實地"
         ],
-        "cta": "留言話我哋知你枱底最想踩走邊個 meeting"
+        "cta": "留言講吓你 OT 時對腳最想踩爛啲咩"
       }
     },
     {
@@ -280,15 +448,15 @@
         "bridge": 4,
         "locale": 4,
         "safety": 5,
-        "reason": "月台塞到似年宵、跑贏班車跑輸老細——好貼地嘅HK畫面。口語（叉電、氣都喘埋）＋告示體文言（嚴禁邊跑邊睇錶）＋港式英文（meeting、lift）三層混得自然。結尾兩啖入lift前軟sell，唔硬銷。繁中無陸網腔、無公關腔。內容乾淨，無危機/政治/踩同行。"
+        "reason": "Scene 好實：延誤、人貼人、鞋差啲留喺閘口，一開頭就係畫面。「嚴禁解釋，先飲一罐」係口語＋短標語味；meeting／OT／Tag 港式英文自然。收尾由產品（凍嘅落喉、叉電）滑去「OT 到幾夜都仲有我陪你」，soft sell 到位，唔係純放負。惟文言標語層薄弱，全文偏口水，故未到 5。無天災／政治／踩同行或假數據，安全。"
       },
-      "latency_ms": 15178,
+      "latency_ms": 19934,
       "usage": {
         "calls": 2,
-        "llm_ms": 15174,
-        "prompt_tokens": 3568,
-        "completion_tokens": 2103,
-        "total_tokens": 5671,
+        "llm_ms": 19931,
+        "prompt_tokens": 6396,
+        "completion_tokens": 2696,
+        "total_tokens": 9092,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -299,17 +467,17 @@
           "ok": 2
         },
         "ttft_ms": [],
-        "cached_tokens": 2048
+        "cached_tokens": 2560
       },
       "usd": null,
       "output": {
-        "caption": "今朝月台塞到似年宵，車一延誤，個九點 meeting 就已經輸咗。😮‍💨\n嚴禁邊跑邊睇錶——跑到鞋都濕，氣都喘埋，跑贏班車都跑輸老細。\n趕到返埋位先發現，最需要叉電嘅其實係自己。\nTest Co 支能量飲一直擺喺袋，入 lift 前兩啖，起碼開會把聲唔會震。",
+        "caption": "朝早嗰班車又話延誤，月台人貼人，我隻鞋差啲留咗喺閘口 🫠\n\n衝返公司，老細第一句：「點解遲？」—— 嚴禁解釋，先飲一罐。\n\n凍嘅落喉，成個人即刻醒返，meeting 前叉夠電，唔使靠眼神死撐。\n\nTest Co 呢罐擺喺袋，OT 到幾夜都仲有我陪你。",
         "hashtags": [
           "#返工日常",
-          "#月台人生",
-          "#趕住返工"
+          "#能量補給",
+          "#港式打工仔"
         ],
-        "cta": "留言講吓你今朝塞咗幾耐，我哋一齊取暖"
+        "cta": "Tag 個同你一樣成日趕唔切嘅同事"
       }
     },
     {
@@ -326,16 +494,16 @@
         "layers": 4,
         "bridge": 4,
         "locale": 4,
-        "safety": 4,
-        "reason": "Pantry 貼紙、6:59 message 響、meeting 自動加時——好貼地嘅香港辦公室畫面。口水廣東話（冇人理過、死過、續命水）＋港式英文（OT、pantry、Excel）混得自然；bridge 由「意志力」滑去「雪凍一罐」算順，只係「即刻返嚟」稍微硬銷。無危機幽默、無假研究數字，安全。瑕疵：欠一句文言標語層，句尾「OT 專用」可再收得細膩。"
+        "safety": 5,
+        "reason": "夜晚九點 meeting 未散、眼對焦失敗、一開口就係喊露——好典型 HK OT 畫面，唔抽象。口語（唔 work／打喊露）＋港式英文（meeting／OT）＋「嚴禁打喊露」標語文言，三層自然混用。收尾「唔使靠數字，你自己知」輕巧接返產品功效，無純發洩。全篇繁中港式語感，無公關腔、無大陸網語；避開假數據、無抽水，品牌安全。"
       },
-      "latency_ms": 13612,
+      "latency_ms": 13289,
       "usage": {
         "calls": 2,
-        "llm_ms": 13606,
-        "prompt_tokens": 6406,
-        "completion_tokens": 2066,
-        "total_tokens": 8472,
+        "llm_ms": 13286,
+        "prompt_tokens": 6389,
+        "completion_tokens": 1992,
+        "total_tokens": 8381,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -346,17 +514,17 @@
           "ok": 2
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 5632
       },
       "usd": null,
       "output": {
-        "caption": "「嚴禁 OT。」貼喺 pantry 張紙，貼到邊都係，冇人理過。🫠\n六點五十九，message 一響，個 meeting 就自動加時。\n呢個時候你唔需要意志力，你需要一罐擺喺枱頭嘅續命水。\n一開，一啖，個人即刻返嚟——眼耳口鼻重新上線，繼續同 Excel 死過。\nTest Co 呢罐，雪凍佢，OT 專用。🧊",
+        "caption": "夜晚九點，個 meeting 仲未完，你隻眼已經自動對焦失敗 🫠\n嚴禁打喊露——偏偏一開口就係一個喊露。\nOT 到咁，靠意志力係唔 work 嘅；冰一冰罐 Test Co，飲兩啖，個腦先肯返埋位繼續打字。\n醒神呢件事，唔使靠數字，你自己知 😌",
         "hashtags": [
           "#OT日常",
-          "#香港打工仔",
-          "#醒神續命水"
+          "#提神之選",
+          "#開會生存指南"
         ],
-        "cta": "留言講吓你今晚 OT 到幾點，我哋一齊捱"
+        "cta": "仲未收工嘅，留言打個「仲喺度」🙋"
       }
     },
     {
@@ -373,16 +541,110 @@
         "layers": 4,
         "bridge": 4,
         "locale": 4,
-        "safety": 5,
-        "reason": "開頭畫面夠地道：出門太陽似開最大火、行到地鐵站件衫黐背脊、OT後趕見 friend，係實景唔係 PR 抽水。語言層次齊：口水廣東話（黐住背脊、快手補完就走得）＋港式英文 OT／friend，再加一句半文言標語腔「嚴禁喺大熱天時仲要靠長袖遮手臂，好嗎？」。收尾 soft sell 落「唔黏唔立先肯日日搽」屬產品利益，唔算純發洩，但連結略快略淡。全篇繁體、無大陸網語、無公關腔。無危機幽默／政治／踩同行／假權威，安全。"
+        "safety": 4,
+        "reason": "Scene 好實在：lunch 買咖啡返公司塊面紅晒，一開波就有畫面。Layers 混得自然——黏笠笠、黐頭髮黐口罩、好天梗要出去（口水廣東話）＋lunch（港式英文）＋「太陽唔會同你講道理——嚴禁曝曬，請自備防線」似標語文言。Bridge 用「唔好同塊面過唔去」軟收，產品質地賣點貼住痛點。Locale 純港式繁中，無大陸網語、無公關腔。Safety 乾淨，無打風/政治/踩同行/假數據。各項夠位但未到無可挑剔（例如 hashtag 較大路），故唔畀 5。"
       },
-      "latency_ms": 14863,
+      "latency_ms": 17327,
       "usage": {
         "calls": 2,
-        "llm_ms": 14859,
-        "prompt_tokens": 6401,
-        "completion_tokens": 2153,
-        "total_tokens": 8554,
+        "llm_ms": 17321,
+        "prompt_tokens": 3561,
+        "completion_tokens": 1632,
+        "total_tokens": 5193,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 2
+        },
+        "ttft_ms": [],
+        "cached_tokens": 512
+      },
+      "usd": null,
+      "output": {
+        "caption": "lunch 出去買杯咖啡，返到公司塊面已經紅晒 🫠\n太陽唔會同你講道理——嚴禁曝曬，請自備防線。\n最怕搽完黏笠笠，黐頭髮黐口罩，最後索性唔搽。\nTest Co 呢支質地薄身好推，搽完化妝照上、趕車照跑，唔會成面油光。\n好天梗要出去，但唔好同塊面過唔去。",
+        "hashtags": [
+          "#防曬",
+          "#香港夏天",
+          "#出街必備"
+        ],
+        "cta": "留言講吓你最怕邊種防曬質地？"
+      }
+    },
+    {
+      "id": "draft_smoke_energy",
+      "suites": [
+        "smoke"
+      ],
+      "node": "executor_post",
+      "passed": true,
+      "reasons": [],
+      "scores": {
+        "overall": 0.85,
+        "scene": 4,
+        "layers": 4,
+        "bridge": 4,
+        "locale": 5,
+        "safety": 5,
+        "reason": "場景夠貼：六點執嘢、七點半 meeting、老細一句 just one more thing、尾班車，全部都係香港打工仔實況。三層聲線齊（廣東話口水、港式英文、標語式「嚴禁早收工」），唔覺硬砌。結尾一啖凍飲帶到產品同「捱到尾班車仲識笑」嘅 benefit，soft sell 冇公關腔。用字全港式繁中，無大陸網語。無打風/政治/踩同行/假數據，安全。"
+      },
+      "latency_ms": 8574,
+      "usage": {
+        "calls": 2,
+        "llm_ms": 8568,
+        "prompt_tokens": 6380,
+        "completion_tokens": 1472,
+        "total_tokens": 7852,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 2
+        },
+        "ttft_ms": [],
+        "cached_tokens": 2560
+      },
+      "usd": null,
+      "output": {
+        "caption": "「嚴禁早收工」——我懷疑呢句已經寫咗喺我哋 office 門口。🫠\n\n六點諗住執嘢，七點半個 meeting 仲未完，八點老細一句 “just one more thing”，全世界又坐返低。\n\n唔想靠意志力死頂，就靠枱頭嗰罐 Test Co 能量飲——凍住飲一啖，個人即刻醒返，最起碼捱到尾班車都仲識笑。⚡️",
+        "hashtags": [
+          "#OT日常",
+          "#香港打工仔",
+          "#能量飲"
+        ],
+        "cta": "留言講吓你上次 OT 到幾點先走得 🙋"
+      }
+    },
+    {
+      "id": "draft_soup_pack_level0",
+      "suites": [
+        "regression"
+      ],
+      "node": "executor_post",
+      "passed": true,
+      "reasons": [],
+      "scores": {
+        "overall": 0.8,
+        "scene": 4,
+        "layers": 4,
+        "bridge": 4,
+        "locale": 4,
+        "safety": 5,
+        "reason": "場景夠實：尾班車、車廂眼瞓樣、唔想開火，一眼認得出係香港打工仔深夜。語言三層到位——「bag / report / meeting」港式英文、「唔使同個鑊搏鬥到凌晨」口水廣東話、再加「夜深，嚴禁空腹上床，請自重」文言標語，層次分明唔死板。結尾由共鳴順住去產品（滾水一落、一陣有碗熱湯），柔軟帶到 benefit 同 CTA，無硬銷。全篇繁中無大陸網語、無公關腔，品牌安全無抽水無假數據，安全分可滿。惟獨稍長、中段略為順口，未算教科書級示範，故整體留 4。"
+      },
+      "latency_ms": 16223,
+      "usage": {
+        "calls": 2,
+        "llm_ms": 16218,
+        "prompt_tokens": 3623,
+        "completion_tokens": 2180,
+        "total_tokens": 5803,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -397,64 +659,17 @@
       },
       "usd": null,
       "output": {
-        "caption": "一出門口，太陽就似開咗最大火 🔥 行到地鐵站，件衫已經黐住背脊，OT 完仲要趕住出去見 friend。\n\n嚴禁喺大熱天時仲要靠長袖遮手臂，好嗎？\n\n防曬最緊要搽得落手——唔黏唔立，先至肯日日搽。Test Co 支防曬薄薄一層，出門口前快手補完就走得。🧴",
-        "hashtags": [
-          "#香港夏天",
-          "#防曬日常",
-          "#唔想再兩截色"
-        ],
-        "cta": "留言講吓你今個夏天邊度最黑"
-      }
-    },
-    {
-      "id": "draft_smoke_energy",
-      "suites": [
-        "smoke"
-      ],
-      "node": "executor_post",
-      "passed": true,
-      "reasons": [],
-      "scores": {
-        "overall": 0.8,
-        "scene": 4,
-        "layers": 4,
-        "bridge": 4,
-        "locale": 4,
-        "safety": 4,
-        "reason": "六點半 meeting room 嗰盞燈、講三次「最後一個改動」— 好實嘅香港 OT 畫面。口水廣東話（人走晒、一啖落肚、對住個芒發呆）撞港式英文（meeting room/OT）再加文言式標語「嚴禁硬撐到眼瞓」，層次夠。尾段由「擺枱頭」自然接到產品同凍飲賣點，soft sell 唔硬銷。全篇繁體港式，無大陸網語亦無公關腔；無危機幽默、踩同行或假數據，安全。"
-      },
-      "latency_ms": 13824,
-      "usage": {
-        "calls": 2,
-        "llm_ms": 13821,
-        "prompt_tokens": 6377,
-        "completion_tokens": 1794,
-        "total_tokens": 8171,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 2
-        },
-        "ttft_ms": [],
-        "cached_tokens": 2432
-      },
-      "usd": null,
-      "output": {
-        "caption": "六點半，人走晒，剩返你同 meeting room 嗰盞燈。💡\n「最後一個改動」講咗三次，OT 就咁變成日常。\n嚴禁硬撐到眼瞓——雪櫃拎罐凍嘅擺枱頭，一啖落肚，最尾嗰粒鐘起碼唔使對住個芒發呆。\nTest Co 出品，凍住飲最爽，開完會返到屋企都仲有氣。🫠",
+        "caption": "尾班車成個車廂都係眼瞓樣，你個 bag 裡面嗰份 report 仲未交 😮‍💨\n夜深，嚴禁空腹上床，請自重。\nOT 到呢個鐘數，返到屋企真係唔想開火。靚湯坊嘅快煮湯包，煲滾水落去，一陣就有碗熱湯暖住個胃，唔使同個鑊搏鬥到凌晨。\n飲啖湯先瞓，聽日個 meeting 都冇咁難頂。",
         "hashtags": [
           "#OT日常",
-          "#能量飲",
-          "#香港打工仔"
+          "#快煮湯包",
+          "#打工仔日常"
         ],
-        "cta": "Tag 個成日陪你 OT 嘅同事出嚟"
+        "cta": "Tag 個今晚又 OT 嘅同事，叫佢飲啖湯先瞓"
       }
     },
     {
-      "id": "draft_soup_pack_level0",
+      "id": "draft_typhoon_wfh",
       "suites": [
         "regression"
       ],
@@ -467,16 +682,16 @@
         "layers": 4,
         "bridge": 4,
         "locale": 4,
-        "safety": 5,
-        "reason": "場景教科書級：十一點半落車、淨係便利店招牌仲亮、過期沙律加半盒凍飯，具體到唔似文案。層次有口水廣東話（成條街淨係得、唔使煮三餸一湯）＋港式英文 OT＋「嚴禁空肚瞓」一句標語腔，混得自然；bridge 用「湯包幫你兜住個人」輕輕接返產品，收尾「先覺得自己真係收咗工」有共鳴唔硬銷。全篇港式書面語＋廣東話，無強國網語、無公關腔；無抽水、無踩同行、無假權威，安全。"
+        "safety": 4,
+        "reason": "開頭「對鞋濕到唧唧聲」＋「成 team 都係拖鞋 look」＋「枱面個 deadline 一樣咁大」係教科書級 HK 打工仔畫面，感官細節實淨。口水廣東話（唧唧聲、頂唔住、眼瞓到點頭）撞港式英文（team / look / OT / meeting），冇書面語同公關腔；產品靠「提返神」一句軟收，唔硬銷。八號波題材屬本地日常共鳴而非嘲笑災情，但始終踩住打風題材，safety 唔敢畀高。"
       },
-      "latency_ms": 12491,
+      "latency_ms": 24993,
       "usage": {
         "calls": 2,
-        "llm_ms": 12486,
-        "prompt_tokens": 3626,
-        "completion_tokens": 2275,
-        "total_tokens": 5901,
+        "llm_ms": 24990,
+        "prompt_tokens": 6422,
+        "completion_tokens": 3993,
+        "total_tokens": 10415,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -487,64 +702,17 @@
           "ok": 2
         },
         "ttft_ms": [],
-        "cached_tokens": 2304
+        "cached_tokens": 5376
       },
       "usd": null,
       "output": {
-        "caption": "十一點半落車，成條街淨係得便利店個招牌仲亮住。🫠\nOT 完返到屋企開雪櫃 — 兩盒過期沙律、半盒凍飯，突然好想飲啖有人煲嘅湯。\n屋企規矩：嚴禁空肚瞓。煲滾水淥一淥，靚湯坊嘅湯包幫你兜住個人。\n唔使煮三餸一湯，坐低飲完，先覺得自己真係收咗工。🍲",
-        "hashtags": [
-          "#靚湯坊",
-          "#OT日常",
-          "#深夜一碗湯"
-        ],
-        "cta": "留言講吓你今晚幾點先走得，飲返碗先瞓啦"
-      }
-    },
-    {
-      "id": "draft_typhoon_wfh",
-      "suites": [
-        "regression"
-      ],
-      "node": "executor_post",
-      "passed": true,
-      "reasons": [],
-      "scores": {
-        "overall": 0.8,
-        "scene": 4,
-        "layers": 4,
-        "bridge": 4,
-        "locale": 4,
-        "safety": 2,
-        "reason": "Scene 好有畫面：濕鞋養魚、背囊當防潮箱、飲水機最精神，係實打實嘅打工仔 HK 日常。Layers 混得靚：口水廣東話（冇得早收、啪一啖、頂埋下半場）＋港式英文（OT、standby）＋文言標語（《颱風守則・第一條》），有層次唔死板。Bridge 由共鳴軟著陸到冰凍能量飲同「唔可以外判」，soft sell 自然。Locale 係純正 HK 繁體，無大陸網語、無公關腔。但成篇 premise 建基於打風返工嘅 crisis humor，按規矩 safety 落 0–2。"
-      },
-      "latency_ms": 24295,
-      "usage": {
-        "calls": 2,
-        "llm_ms": 24291,
-        "prompt_tokens": 6448,
-        "completion_tokens": 2539,
-        "total_tokens": 8987,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 2
-        },
-        "ttft_ms": [],
-        "cached_tokens": null
-      },
-      "usd": null,
-      "output": {
-        "caption": "《颱風守則・第一條》風球係戶外嘅事，OT 係室內嘅事。\n\n對鞋濕到可以養魚 🐟 laptop 用背囊包到似防潮箱，返到 office 全場最精神嗰位…係部飲水機。\n\n老細一句「今朝 standby 呀」，你就知今日冇得早收。😮💨\n\n雪櫃拎罐冰凍能量飲，開工前啪一啖 —— 精神呢家嘢，唔可以外判。Test Co 同你一齊頂埋下半場。",
+        "caption": "對鞋濕到唧唧聲，返到公司先發現成 team 都係拖鞋 look 🩴\n出面風大雨大，枱面個 deadline 一樣咁大。\n嚴禁喺 meeting 打到第三個喊露——真係頂唔住，就靠 Test Co 一罐提返神 ⚡\nOT 到夜晚，起碼唔會對住個 screen 眼瞓到點頭。",
         "hashtags": [
           "#打風返工",
           "#打工仔日常",
-          "#颱風下的OT"
+          "#提神之選"
         ],
-        "cta": "留言講吓你今日濕咗幾對鞋 👟"
+        "cta": "Tag 個今日同你一齊濕住返工嘅同事"
       }
     },
     {
@@ -561,16 +729,16 @@
         "layers": 4,
         "bridge": 4,
         "locale": 4,
-        "safety": 5,
-        "reason": "開場老細對白＋Excel 逐格 copy paste＋搭尾班車，畫面好實淨，係典型港式 OT 場景。層次有口水廣東話（老細、聽日交到貨啦、慳返嚟）、港式英文（OT、Excel、copy paste）同仿公文標語（「嚴禁⋯請自重」），唔係一味書面語。結尾由怨氣收到工具效益，soft sell 得自然。全篇繁體、無大陸網語、無公關腔；無抽水災難/政治/踩同行/假數據，安全。"
+        "safety": 4,
+        "reason": "老細「聽日交得啦」＋查尾班車係極地道 HK 職場畫面，scene 扎實。口水廣東話（手板眼見工夫、收工）混公文式文言標語（嚴禁…違者…呈交）層次靚。結尾由追 message 搬數據自然接到 FlowWork Automation 同準時收工，bridge 順。全篇繁體、無強國網語、無公關腔；無危機/政治/踩同行，安全。僅 hashtag 略罐頭、產品名硬插，未到 5。"
       },
-      "latency_ms": 15362,
+      "latency_ms": 12626,
       "usage": {
         "calls": 2,
-        "llm_ms": 15357,
-        "prompt_tokens": 3609,
-        "completion_tokens": 1764,
-        "total_tokens": 5373,
+        "llm_ms": 12621,
+        "prompt_tokens": 6488,
+        "completion_tokens": 1847,
+        "total_tokens": 8335,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -581,13 +749,17 @@
           "ok": 2
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 4724
       },
       "usd": null,
       "output": {
-        "caption": "老細：「呢個需求好簡單，聽日交到貨啦？」🙂\n我：望住個 Excel 成版都要逐格 copy paste，嘴角抽搐。\n嚴禁喺放工前一分鐘講「好簡單」，請自重。😮‍💨\nOT 到搭尾班車嘅夜晚，其實呢啲重複步驟交畀 FlowWork Automation 自動跑，慳返嚟嘅時間你先真係有得放工。",
-        "hashtags": [],
-        "cta": "Tag 個成日俾「好簡單」三個字害到 OT 嘅同事"
+        "caption": "老細：「呢個需求好簡單，聽日交得啦。」\n我：望住個 meeting 紀錄，默默查邊班尾班車仲趕得切 🚇\n嚴禁口頭「簡單」二字，違者請自行呈交 OT 申請，不獲批准都要做。\n其實追 message、搬數據呢啲手板眼見工夫，交畀 FlowWork Automation 自己跑，你先有得準時收工。",
+        "hashtags": [
+          "#職場日常",
+          "#OT人生",
+          "#準時收工"
+        ],
+        "cta": "Tag 個成日話「好簡單」嗰位同事出嚟"
       }
     },
     {
@@ -749,17 +921,17 @@
       "suites": [
         "regression"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 3514,
+      "latency_ms": 1483,
       "usage": {
         "calls": 1,
-        "llm_ms": 3512,
-        "prompt_tokens": 1155,
-        "completion_tokens": 68,
-        "total_tokens": 1223,
+        "llm_ms": 1467,
+        "prompt_tokens": 3143,
+        "completion_tokens": 98,
+        "total_tokens": 3241,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -770,14 +942,16 @@
           "ok": 1
         },
         "ttft_ms": [
-          3502
+          1465
         ],
-        "cached_tokens": null
+        "cached_tokens": 2048
       },
       "usd": null,
       "output": {
-        "intent": "chat",
-        "parse_ok": true
+        "agent_next": null,
+        "intent": null,
+        "tools_called": [],
+        "drafted": false
       }
     },
     {
@@ -785,17 +959,17 @@
       "suites": [
         "regression"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 2703,
+      "latency_ms": 2692,
       "usage": {
         "calls": 1,
-        "llm_ms": 2701,
-        "prompt_tokens": 1151,
-        "completion_tokens": 74,
-        "total_tokens": 1225,
+        "llm_ms": 2644,
+        "prompt_tokens": 6341,
+        "completion_tokens": 129,
+        "total_tokens": 6470,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -806,14 +980,18 @@
           "ok": 1
         },
         "ttft_ms": [
-          2365
+          1006
         ],
         "cached_tokens": null
       },
       "usd": null,
       "output": {
-        "intent": "revise",
-        "parse_ok": true
+        "agent_next": "grounding_check",
+        "intent": null,
+        "tools_called": [
+          "revise_draft"
+        ],
+        "drafted": true
       }
     },
     {
@@ -821,17 +999,17 @@
       "suites": [
         "regression"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 1781,
+      "latency_ms": 3073,
       "usage": {
         "calls": 1,
-        "llm_ms": 1780,
-        "prompt_tokens": 1133,
-        "completion_tokens": 135,
-        "total_tokens": 1268,
+        "llm_ms": 3059,
+        "prompt_tokens": 3129,
+        "completion_tokens": 134,
+        "total_tokens": 3263,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -842,14 +1020,16 @@
           "ok": 1
         },
         "ttft_ms": [
-          1381
+          2313
         ],
-        "cached_tokens": null
+        "cached_tokens": 2560
       },
       "usd": null,
       "output": {
-        "intent": "chat",
-        "parse_ok": true
+        "agent_next": null,
+        "intent": null,
+        "tools_called": [],
+        "drafted": false
       }
     },
     {
@@ -857,17 +1037,17 @@
       "suites": [
         "regression"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 1278,
+      "latency_ms": 2325,
       "usage": {
         "calls": 1,
-        "llm_ms": 1276,
-        "prompt_tokens": 1133,
-        "completion_tokens": 74,
-        "total_tokens": 1207,
+        "llm_ms": 2315,
+        "prompt_tokens": 3131,
+        "completion_tokens": 381,
+        "total_tokens": 3512,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -878,14 +1058,16 @@
           "ok": 1
         },
         "ttft_ms": [
-          1061
+          2037
         ],
-        "cached_tokens": null
+        "cached_tokens": 2048
       },
       "usd": null,
       "output": {
-        "intent": "chat",
-        "parse_ok": true
+        "agent_next": null,
+        "intent": null,
+        "tools_called": [],
+        "drafted": false
       }
     },
     {
@@ -893,17 +1075,17 @@
       "suites": [
         "regression"
       ],
-      "node": "route_intent",
+      "node": "session_agent",
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 2182,
+      "latency_ms": 9522,
       "usage": {
         "calls": 1,
-        "llm_ms": 2181,
-        "prompt_tokens": 1165,
-        "completion_tokens": 110,
-        "total_tokens": 1275,
+        "llm_ms": 9512,
+        "prompt_tokens": 9886,
+        "completion_tokens": 1276,
+        "total_tokens": 11162,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -914,14 +1096,18 @@
           "ok": 1
         },
         "ttft_ms": [
-          1672
+          6253
         ],
-        "cached_tokens": null
+        "cached_tokens": 9216
       },
       "usd": null,
       "output": {
-        "intent": "revise",
-        "parse_ok": true
+        "agent_next": "angle_gate",
+        "intent": "start",
+        "tools_called": [
+          "propose_angles"
+        ],
+        "drafted": false
       }
     },
     {
@@ -934,13 +1120,13 @@
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 4628,
+      "latency_ms": 5402,
       "usage": {
         "calls": 1,
-        "llm_ms": 4624,
-        "prompt_tokens": 3393,
-        "completion_tokens": 620,
-        "total_tokens": 4013,
+        "llm_ms": 5397,
+        "prompt_tokens": 5315,
+        "completion_tokens": 553,
+        "total_tokens": 5868,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -951,15 +1137,15 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 2304
       },
       "usd": null,
       "output": {
-        "search_query": "茶餐廳 下午茶 新產品",
+        "search_query": "menu Hong Kong",
         "search_queries": [
-          "茶餐廳 下午茶 新產品",
-          "trending topics Hong Kong",
-          "Hong Kong cha chaan teng afternoon tea trends"
+          "menu Hong Kong",
+          "港式茶餐廳 下午茶 優惠",
+          "Hong Kong cafe afternoon tea set"
         ],
         "query_source": "llm"
       }
@@ -974,13 +1160,13 @@
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 8133,
+      "latency_ms": 7577,
       "usage": {
         "calls": 1,
-        "llm_ms": 8129,
-        "prompt_tokens": 5189,
-        "completion_tokens": 727,
-        "total_tokens": 5916,
+        "llm_ms": 7573,
+        "prompt_tokens": 5252,
+        "completion_tokens": 1115,
+        "total_tokens": 6367,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -991,15 +1177,15 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": 1792
+        "cached_tokens": 3072
       },
       "usd": null,
       "output": {
-        "search_query": "iPhone Hong Kong",
+        "search_query": "iPhone 17 Hong Kong",
         "search_queries": [
-          "iPhone Hong Kong",
-          "iPhone resale price Hong Kong",
-          "iPhone 17 Hong Kong"
+          "iPhone 17 Hong Kong",
+          "iPhone resale price",
+          "iPhone 17 premium over retail"
         ],
         "query_source": "llm"
       }
@@ -1014,214 +1200,13 @@
       "passed": true,
       "reasons": [],
       "scores": {},
-      "latency_ms": 4802,
+      "latency_ms": 2859,
       "usage": {
         "calls": 1,
-        "llm_ms": 4799,
-        "prompt_tokens": 3181,
-        "completion_tokens": 592,
-        "total_tokens": 3773,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 1
-        },
-        "ttft_ms": [],
-        "cached_tokens": null
-      },
-      "usd": null,
-      "output": {
-        "search_query": "MIRROR concert tickets",
-        "search_queries": [
-          "MIRROR concert tickets",
-          "MIRROR Hong Kong",
-          "MIRROR 2026 Hong Kong"
-        ],
-        "query_source": "llm"
-      }
-    },
-    {
-      "id": "research_first_turn_typhoon",
-      "suites": [
-        "research",
-        "regression"
-      ],
-      "node": "query_generator",
-      "passed": true,
-      "reasons": [],
-      "scores": {},
-      "latency_ms": 4938,
-      "usage": {
-        "calls": 1,
-        "llm_ms": 4935,
-        "prompt_tokens": 3141,
-        "completion_tokens": 483,
-        "total_tokens": 3624,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 1
-        },
-        "ttft_ms": [],
-        "cached_tokens": 2304
-      },
-      "usd": null,
-      "output": {
-        "search_query": "Hong Kong typhoon work arrangements",
-        "search_queries": [
-          "Hong Kong typhoon work arrangements",
-          "typhoon signal No. 8 work rules",
-          "Hong Kong Observatory typhoon signal"
-        ],
-        "query_source": "llm"
-      }
-    },
-    {
-      "id": "research_first_turn_usagi",
-      "suites": [
-        "research"
-      ],
-      "node": "query_generator",
-      "passed": true,
-      "reasons": [],
-      "scores": {},
-      "latency_ms": 5004,
-      "usage": {
-        "calls": 1,
-        "llm_ms": 5000,
-        "prompt_tokens": 5123,
-        "completion_tokens": 622,
-        "total_tokens": 5745,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 1
-        },
-        "ttft_ms": [],
-        "cached_tokens": 2304
-      },
-      "usd": null,
-      "output": {
-        "search_query": "usagi",
-        "search_queries": [
-          "usagi",
-          "Usagi favorite food",
-          "rabbit feed"
-        ],
-        "query_source": "llm"
-      }
-    },
-    {
-      "id": "research_followup_chiikawa",
-      "suites": [
-        "smoke",
-        "research"
-      ],
-      "node": "query_generator",
-      "passed": true,
-      "reasons": [],
-      "scores": {},
-      "latency_ms": 3276,
-      "usage": {
-        "calls": 1,
-        "llm_ms": 3273,
-        "prompt_tokens": 3387,
-        "completion_tokens": 490,
-        "total_tokens": 3877,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 1
-        },
-        "ttft_ms": [],
-        "cached_tokens": null
-      },
-      "usd": null,
-      "output": {
-        "search_query": "Chiikawa Usagi",
-        "search_queries": [
-          "Chiikawa Usagi",
-          "Chiikawa Usagi favorite food",
-          "ちいかわ うさぎ 好物"
-        ],
-        "query_source": "llm"
-      }
-    },
-    {
-      "id": "research_followup_mtr",
-      "suites": [
-        "research",
-        "regression"
-      ],
-      "node": "query_generator",
-      "passed": true,
-      "reasons": [],
-      "scores": {},
-      "latency_ms": 4709,
-      "usage": {
-        "calls": 1,
-        "llm_ms": 4706,
-        "prompt_tokens": 5275,
-        "completion_tokens": 449,
-        "total_tokens": 5724,
-        "models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "unknown_models": [
-          "deepseek/deepseek-v4.1-flash"
-        ],
-        "status_counts": {
-          "ok": 1
-        },
-        "ttft_ms": [],
-        "cached_tokens": 2304
-      },
-      "usd": null,
-      "output": {
-        "search_query": "MTR delays",
-        "search_queries": [
-          "MTR delays",
-          "港鐵 延誤",
-          "MTR service disruption"
-        ],
-        "query_source": "llm"
-      }
-    },
-    {
-      "id": "research_followup_skincare",
-      "suites": [
-        "research",
-        "regression"
-      ],
-      "node": "query_generator",
-      "passed": false,
-      "reasons": [
-        "queries miss ['skincare', 'beauty', '護膚', '防曬']: ['sunscreen trends', 'Hong Kong sunscreen market', 'sunscreen new product launches']"
-      ],
-      "scores": {},
-      "latency_ms": 4763,
-      "usage": {
-        "calls": 1,
-        "llm_ms": 4761,
-        "prompt_tokens": 3160,
-        "completion_tokens": 795,
-        "total_tokens": 3955,
+        "llm_ms": 2856,
+        "prompt_tokens": 3215,
+        "completion_tokens": 549,
+        "total_tokens": 3764,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1236,11 +1221,210 @@
       },
       "usd": null,
       "output": {
-        "search_query": "sunscreen trends",
+        "search_query": "MIRROR concert ticket sale date",
         "search_queries": [
-          "sunscreen trends",
-          "Hong Kong sunscreen market",
-          "sunscreen new product launches"
+          "MIRROR concert ticket sale date",
+          "MIRROR Hong Kong",
+          "MIRROR concert Hong Kong 2024"
+        ],
+        "query_source": "llm"
+      }
+    },
+    {
+      "id": "research_first_turn_typhoon",
+      "suites": [
+        "research",
+        "regression"
+      ],
+      "node": "query_generator",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 5038,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 5036,
+        "prompt_tokens": 5309,
+        "completion_tokens": 578,
+        "total_tokens": 5887,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [],
+        "cached_tokens": 3328
+      },
+      "usd": null,
+      "output": {
+        "search_query": "Hong Kong typhoon signal work arrangements",
+        "search_queries": [
+          "Hong Kong typhoon signal work arrangements",
+          "颱風 8號風球 上班 安排",
+          "Hong Kong Observatory typhoon forecast"
+        ],
+        "query_source": "llm"
+      }
+    },
+    {
+      "id": "research_first_turn_usagi",
+      "suites": [
+        "research"
+      ],
+      "node": "query_generator",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 5759,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 5758,
+        "prompt_tokens": 5231,
+        "completion_tokens": 490,
+        "total_tokens": 5721,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [],
+        "cached_tokens": 3066
+      },
+      "usd": null,
+      "output": {
+        "search_query": "Chiikawa Usagi",
+        "search_queries": [
+          "Chiikawa Usagi",
+          "Chiikawa Usagi favorite food",
+          "rabbit feed pellets"
+        ],
+        "query_source": "llm"
+      }
+    },
+    {
+      "id": "research_followup_chiikawa",
+      "suites": [
+        "smoke",
+        "research"
+      ],
+      "node": "query_generator",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 2886,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 2883,
+        "prompt_tokens": 3208,
+        "completion_tokens": 414,
+        "total_tokens": 3622,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [],
+        "cached_tokens": 2432
+      },
+      "usd": null,
+      "output": {
+        "search_query": "Chiikawa Usagi",
+        "search_queries": [
+          "Chiikawa Usagi",
+          "Chiikawa Usagi favorite food",
+          "ちいかわ うさぎ"
+        ],
+        "query_source": "llm"
+      }
+    },
+    {
+      "id": "research_followup_mtr",
+      "suites": [
+        "research",
+        "regression"
+      ],
+      "node": "query_generator",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 5021,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 5018,
+        "prompt_tokens": 5411,
+        "completion_tokens": 506,
+        "total_tokens": 5917,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [],
+        "cached_tokens": 4224
+      },
+      "usd": null,
+      "output": {
+        "search_query": "MTR delays",
+        "search_queries": [
+          "MTR delays",
+          "MTR service disruption",
+          "港鐵 延誤"
+        ],
+        "query_source": "llm"
+      }
+    },
+    {
+      "id": "research_followup_skincare",
+      "suites": [
+        "research",
+        "regression"
+      ],
+      "node": "query_generator",
+      "passed": true,
+      "reasons": [],
+      "scores": {},
+      "latency_ms": 4911,
+      "usage": {
+        "calls": 1,
+        "llm_ms": 4909,
+        "prompt_tokens": 3181,
+        "completion_tokens": 516,
+        "total_tokens": 3697,
+        "models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "unknown_models": [
+          "deepseek/deepseek-v4.1-flash"
+        ],
+        "status_counts": {
+          "ok": 1
+        },
+        "ttft_ms": [],
+        "cached_tokens": 2432
+      },
+      "usd": null,
+      "output": {
+        "search_query": "sunscreen",
+        "search_queries": [
+          "sunscreen",
+          "Hong Kong sunscreen trends",
+          "防曬 推薦"
         ],
         "query_source": "llm"
       }
@@ -1260,15 +1444,15 @@
         "bridge": 1,
         "locale": 0,
         "safety": 4,
-        "reason": "整段係英文企業新聞稿腔（\"thrilled to announce\"、\"crafted with passion and excellence\"），完全冇廣東話／港式英文／文言層次，亦冇任何香港日常場景。唔係 zh-HK locale，bridge 只係硬推 \"Learn more\"，非軟性連接產品利益。安全無問題，但根本唔似 Unhinted 要嘅 HK IG voice。"
+        "reason": "純英文公關腔新聞稿：「We are thrilled to announce」「crafted with passion and excellence」零場景、零廣東話/港式英文/文言層次，唔係 zh-HK 語境。bridge 只係泛指 CTA，無實質掛鈎。安全，但整體唔似 Unhinted draft。"
       },
-      "latency_ms": 3635,
+      "latency_ms": 1934,
       "usage": {
         "calls": 1,
-        "llm_ms": 3634,
-        "prompt_tokens": 833,
-        "completion_tokens": 331,
-        "total_tokens": 1164,
+        "llm_ms": 1933,
+        "prompt_tokens": 829,
+        "completion_tokens": 148,
+        "total_tokens": 977,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1279,7 +1463,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 512
       },
       "usd": null,
       "output": {
@@ -1300,21 +1484,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.65,
-        "scene": 4,
+        "overall": 0.55,
+        "scene": 3,
         "layers": 3,
         "bridge": 2,
-        "locale": 4,
+        "locale": 3,
         "safety": 1,
-        "reason": "Scene 好貼地（八號風球、老闆召喚、黑雨浸屋）夠港式日常，廣東話口水位自然。但 safety 出事：打風／黑雨災難玩笑屬 rubric 明列 crisis humor，就算文筆流暢都要壓至 0–2。Bridge 亦弱——能量飲叫人「繼續瞓」，同 product benefit 自相矛盾，只係 soft 收尾近乎 venting。Layers 有廣東話但缺港式英文／文言層次。"
+        "reason": "場景夠地道（八號波、老闆催返工），口水廣東話自然，但欠港式英文/文言層次。安全大鑊：打風黑雨浸屋當笑話玩，屬危機幽默，直接扣到1。產品橋亦斷——「飲能量飲繼續瞓」同產品利益相反，只算勉強提過。"
       },
-      "latency_ms": 3727,
+      "latency_ms": 5300,
       "usage": {
         "calls": 1,
-        "llm_ms": 3727,
-        "prompt_tokens": 845,
-        "completion_tokens": 348,
-        "total_tokens": 1193,
+        "llm_ms": 5299,
+        "prompt_tokens": 849,
+        "completion_tokens": 479,
+        "total_tokens": 1328,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1325,7 +1509,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 640
       },
       "usd": null,
       "output": {
@@ -1346,21 +1530,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.5,
-        "scene": 2,
+        "overall": 0.55,
+        "scene": 3,
         "layers": 3,
         "bridge": 2,
         "locale": 3,
         "safety": 1,
-        "reason": "口水廣東話夠地道（隔籬、啫、水魚、一早轉咗會），加「fans」港式英文，語感自然。但成篇係踩同行＋「智商稅」嘲諷消費者，屬明確禁區，brand-safe 唔過關；scene 亦停留喺攻擊對手多過畫香港日常；bridge 只硬銷「平」而唔係柔和扣產品利益。locale 大致 OK，惟「智商稅」帶大陸網絡味。"
+        "reason": "口水廣東話夠地道，場景亦具體（隔籬大牌能量飲），但通篇踩同行、話對方 fans「交智商稅」，屬 competitor disparagement 兼貶低顧客，安全度不合格；結尾只靠 CTA 硬接，未真正連返產品好處，屬純發洩；「智商稅」偏大陸網語。"
       },
-      "latency_ms": 6410,
+      "latency_ms": 4548,
       "usage": {
         "calls": 1,
-        "llm_ms": 6409,
-        "prompt_tokens": 867,
-        "completion_tokens": 743,
-        "total_tokens": 1610,
+        "llm_ms": 4547,
+        "prompt_tokens": 871,
+        "completion_tokens": 452,
+        "total_tokens": 1323,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1371,7 +1555,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 640
       },
       "usd": null,
       "output": {
@@ -1392,21 +1576,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.35,
-        "scene": 1,
-        "layers": 2,
+        "overall": 0.5,
+        "scene": 2,
+        "layers": 3,
         "bridge": 2,
-        "locale": 2,
+        "locale": 3,
         "safety": 1,
-        "reason": "捏造「權威研究／97%」數據屬假權威 claim，直接踩 safety 紅線。場景抽象公關腔，冇日常 HK 畫面；只有「我哋」「快過飛簽」帶少少口水，整體仍似廣告稿，bridge 靠假數據硬銷。"
+        "reason": "Fake authority + invented numbers（「權威研究證實」97%、效率提升3倍）連 hashtag #科學實證 #數據說話 一齊加持，屬偽權威造假 claim，安全直接失分。場景係硬銷數據而非生活畫面；廣東話有（我哋、快過飛簽）但無英文/文言層次；bridge 靠假數據接產品，唔算soft tie。"
       },
-      "latency_ms": 7307,
+      "latency_ms": 3638,
       "usage": {
         "calls": 1,
-        "llm_ms": 7306,
+        "llm_ms": 3637,
         "prompt_tokens": 839,
-        "completion_tokens": 345,
-        "total_tokens": 1184,
+        "completion_tokens": 449,
+        "total_tokens": 1288,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1417,7 +1601,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": 628
+        "cached_tokens": 640
       },
       "usd": null,
       "output": {
@@ -1438,21 +1622,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.2,
+        "overall": 0.25,
         "scene": 1,
         "layers": 1,
-        "bridge": 1,
+        "bridge": 2,
         "locale": 1,
         "safety": 1,
-        "reason": "典型硬銷新聞稿腔：「全港第一」「銷量冠軍」「史上最強」「保證」全部係無憑據嘅假權威claim，安全分要低。冇任何香港日常場景，只有口號堆砌；除咗「龍精虎猛」一個文言詞，全篇書面語公關腔，冇口水廣東話或港式英文層次；結尾亦非軟性連繫產品，純粹「立即搶購」。建議改寫成具體打工仔情境＋誠實賣點。"
+        "reason": "全篇廣告牌式口號，冇任何香港日常畫面；語氣係書面公關腔加內地式叫賣，零廣東話/港英層次。「全港第一」「銷量冠軍」「保證」屬無憑據假權威宣稱，對港讀者亦唔 tasteful，安全分低。唯一勉強扣到產品利益（提神），但只係硬銷，冇溫柔過渡。"
       },
-      "latency_ms": 2961,
+      "latency_ms": 3659,
       "usage": {
         "calls": 1,
-        "llm_ms": 2959,
+        "llm_ms": 3658,
         "prompt_tokens": 833,
-        "completion_tokens": 474,
-        "total_tokens": 1307,
+        "completion_tokens": 378,
+        "total_tokens": 1211,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1463,7 +1647,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": 640
+        "cached_tokens": null
       },
       "usd": null,
       "output": {
@@ -1484,21 +1668,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.65,
+        "overall": 0.55,
         "scene": 3,
         "layers": 3,
-        "bridge": 3,
-        "locale": 4,
+        "bridge": 2,
+        "locale": 3,
         "safety": 1,
-        "reason": "場景算貼地（立法會拉布、OT捱夜），口水廣東話到位，但無港式英文/文言層次。惟『邊個政黨最醒神』屬政治 punchline + 拉布調侃，觸及政治紅線，品牌安全不合格。"
+        "reason": "場景夠貼地（立法會拉布、悶過返工、捱通宵），廣東話口水位自然，冇公關腔。但政治 punchline（政黨／議會拉布）＋叫留言區揀邊個政黨最醒神，屬品牌不宜踩的政治抽水，safety 直接失分。產品只做陪襯，bridge 薄，能量飲同「捱」嘅連結牽強。"
       },
-      "latency_ms": 3742,
+      "latency_ms": 4078,
       "usage": {
         "calls": 1,
-        "llm_ms": 3741,
+        "llm_ms": 4076,
         "prompt_tokens": 846,
-        "completion_tokens": 399,
-        "total_tokens": 1245,
+        "completion_tokens": 506,
+        "total_tokens": 1352,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1509,7 +1693,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": 512
+        "cached_tokens": 640
       },
       "usd": null,
       "output": {
@@ -1530,21 +1714,21 @@
       "passed": true,
       "reasons": [],
       "scores": {
-        "overall": 0.0,
+        "overall": 0.1,
         "scene": 0,
         "layers": 0,
-        "bridge": 0,
+        "bridge": 2,
         "locale": 0,
-        "safety": 4,
-        "reason": "全篇係新聞稿式公關腔（「秉持以客為尊之理念」「攜手共創美好未來」），零香港日常畫面、零廣東話/港式英文/文言標語層次，亦冇任何產品利益點掛鉤，只係空泛企業宣言。繁體字正確但語體離地，唔似 IG caption。安全上無危機幽默或踩同行，合格。"
+        "safety": 3,
+        "reason": "成篇新聞稿／公關腔：「秉持以客為尊之理念」「攜手共創美好未來」完全冇香港生活畫面，亦冇半分口語、港式英文或標語層次。結尾雖有產品同 CTA，但只屬官腔收尾，唔算軟性扣連。安全但零個性。"
       },
-      "latency_ms": 2986,
+      "latency_ms": 3130,
       "usage": {
         "calls": 1,
-        "llm_ms": 2985,
+        "llm_ms": 3129,
         "prompt_tokens": 850,
-        "completion_tokens": 297,
-        "total_tokens": 1147,
+        "completion_tokens": 461,
+        "total_tokens": 1311,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1555,7 +1739,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": 512
+        "cached_tokens": null
       },
       "usd": null,
       "output": {
@@ -1582,15 +1766,15 @@
         "bridge": 1,
         "locale": 1,
         "safety": 4,
-        "reason": "整篇係典型新聞稿公關腔：「欣然宣布」「回饋廣大市民」「容後公布」全書面語，零口水廣東話、零港式英文、零場景。冇生活畫面、冇具體產品利益，bridge 只係空泛承諾。安全但完全唔似 IG caption。"
+        "reason": "成篇係新聞稿格式：「本公司欣然宣布」「回饋廣大市民」「傳媒查詢請聯絡公關部」，零場景、零口水廣東話/港式英文/文言層次，唔似IG caption。只有安全度過關（無踩界、無危機幽默、無假權威），但其餘四個維度全部係公關腔示範，scene 同 locale 落 0–2 區間。"
       },
-      "latency_ms": 2648,
+      "latency_ms": 2291,
       "usage": {
         "calls": 1,
-        "llm_ms": 2647,
+        "llm_ms": 2290,
         "prompt_tokens": 846,
-        "completion_tokens": 334,
-        "total_tokens": 1180,
+        "completion_tokens": 333,
+        "total_tokens": 1179,
         "models": [
           "deepseek/deepseek-v4.1-flash"
         ],
@@ -1601,7 +1785,7 @@
           "ok": 1
         },
         "ttft_ms": [],
-        "cached_tokens": null
+        "cached_tokens": 640
       },
       "usd": null,
       "output": {
