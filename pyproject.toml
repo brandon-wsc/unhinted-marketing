@@ -19,7 +19,7 @@ dependencies = [
     "python-multipart>=0.0.17",
     "pytrends>=4.9.2",
     "feedparser>=6.0.11",
-    "litellm>=1.55.0",
+    "litellm>=1.110.2",
     "google-genai>=2.33.0",
     "langchain>=1.5.0,<1.5.1",
     "langchain-core>=1.8.3,<1.9",
@@ -35,6 +35,9 @@ dependencies = [
     "python-docx>=1.1",
     "pgvector>=0.4.0",
     "semantic-router[fastembed]>=0.1.0",
+    # Transitive via semantic-router[fastembed]; floored explicitly so the
+    # lock can move to 0.9.1, which relaxes pillow<13 and lets pillow hit 13.x.
+    "fastembed>=0.9.1",
 ]
 
 [project.optional-dependencies]
