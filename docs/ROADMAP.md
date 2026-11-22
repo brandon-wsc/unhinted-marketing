@@ -100,9 +100,9 @@ Access token: **15 min** (Bearer header). Refresh token: **7 days** (httpOnly co
                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │  Agent Mode                                                     │
-│  • trend_searcher surfaces relevant HK signals                  │
-│  • brainstormer: can_do[] / cannot_do[] + brief ideas           │
-│  • executor_post: brief → grounded post copy                     │
+│  • session_agent tools surface relevant HK signals              │
+│  • propose_angles: can_do[] / cannot_do[] + brief ideas         │
+│  • draft_post: brief → grounded post copy                        │
 │  • Plan, then user Execute → executor_image_gen → Preview      │
 │  • UI: `agent.progress` action-record trail (node + model) —    │
 │    do not stream structured Agent JSON as chat markdown; then   │
@@ -151,15 +151,16 @@ LangGraph implements the **Session LLM Zone** only. **`preview` is not a graph n
 
 ```
 nodes:
-  control:     route_intent · load_context · chat · ack_confirm
-  research:    trend_searcher          # session on-demand PG signal lookup (not background ingest)
-  strategy:    brainstormer            # brief ideas, can_do[] / cannot_do[], angles
-               angle_gate              # park for user pick when ≥1 angle (ADR 0028/0030; no LLM)
-  execute:     executor_post           # brief → publish-ready post copy
-               executor_image_plan     # post + brand context → image prompt / layout spec
-               executor_image_gen      # dispatch image worker (no LLM; async job)
-  revise:      edit_copy
-  quality:     grounding_check · reviewer
+  control:     fast_rule_checker · thread_recap · ack_confirm
+  agent:       session_agent           # create_agent loop; tools: research,
+                                       # propose_angles, draft_post, revise_draft,
+                                       # plan_image, handoff, query_market_trends,
+                                       # read_attachment (ADR 0062/0064)
+  strategy:    angle_gate              # park for user pick when ≥1 angle (ADR 0028/0030; no LLM)
+  execute:     executor_image_gen      # dispatch image worker (no LLM; async job)
+               hold_locked_plan        # image-park caption revise keeps the locked plan
+  quality:     grounding_check · reviewer · _reviewer_fail_bump · review_exhausted
+  persist:     persist_preview         # mode=PREVIEW side-effect, no LLM
 
 checkpoint: PostgreSQL LangGraph checkpointer (PostgresSaver);
             thread_id = session.id; checkpoint tables owned by checkpointer setup
@@ -172,63 +173,59 @@ NOT in graph: hot_search_worker · question_generator · DALL-E worker · POST /
 ### Edge map
 
 ```
-START → route_intent
-  ├── chat            → chat → END
-  ├── start           → load_context → trend_searcher → brainstormer
-  │                     → angle_gate (park if ≥1 angle; typed pick or POST /choose-angle)
-  │                     → executor_post → grounding_check → reviewer
-  ├── revise          → edit_copy → grounding_check → reviewer
-  └── confirm_intent  → ack_confirm → END   # sets pending_confirm; does NOT publish
+START → fast_rule_checker ──(confirm-adjacent? → ack_confirm → END)
+      → thread_recap → session_agent ─┬─(handoff start)────→ angle_gate ⏸ → session_agent
+                                      ├─(draft written)────→ grounding_check → reviewer
+                                      ├─(image plan written)→ executor_image_gen ⏸
+                                      ├─(handoff to_preview)→ persist_preview → END
+                                      ├─(handoff confirm)───→ ack_confirm → END
+                                      └─(inline reply)──────→ END
 
 reviewer:
-  ├── fail            → edit_copy (with reviewer_feedback)
-  │                     → grounding_check → reviewer
-  │                     (max_review_retries=2; exceed → END + error SSE)
+  ├── fail            → _reviewer_fail_bump → session_agent (revise_draft;
+  │                     max_review_retries=2; exceed → review_exhausted → END)
   ├── pass + need_image (first AGENT draft, or revise that changes image)
-  │                     → executor_image_plan
-  │                     → interrupt_before executor_image_gen
+  │                     → session_agent (plan_image) → interrupt_before
+  │                       executor_image_gen
   │                     → (pending script+plan already on the preview row)
   │                     → (user Execute via POST /resume-image; Discard restores)
   │                     → executor_image_gen
   │                     → persist_preview (mode=PREVIEW, SSE) → END
+  ├── pass + hold_image_park → hold_locked_plan → executor_image_gen ⏸
   └── pass + copy_only revise
                         → persist_preview (mode=PREVIEW, SSE) → END
 ```
 
 ```mermaid
 flowchart TD
-  startNode[START] --> route_intent
-  route_intent -->|chat| chat
-  route_intent -->|start| load_context
-  route_intent -->|revise| edit_copy
-  route_intent -->|confirm_intent| ack_confirm
-  chat --> endChat[END]
-  ack_confirm --> endAck[END]
-  load_context --> trend_searcher --> brainstormer --> angleGate[angle_gate]
-  angleGate -->|pick| executor_post
-  angleGate -->|feedback| brainstormer
-  executor_post --> grounding_check --> reviewer
-  reviewer -->|fail| edit_copy
-  reviewer -->|pass_and_need_image| executor_image_plan --> interruptWait[interrupt_before_image_gen]
-  reviewer -->|pass_copy_only_revise| persistPreview[persist_preview_SSE]
+  startNode[START] --> fastRules[fast_rule_checker]
+  fastRules -->|confirm_intent| ack_confirm --> endAck[END]
+  fastRules --> thread_recap --> sessionAgent[session_agent]
+  sessionAgent -->|handoff_start| angleGate[angle_gate park]
+  angleGate --> sessionAgent
+  sessionAgent -->|draft_written| grounding_check --> reviewer
+  sessionAgent -->|image_plan_written| interruptWait[interrupt_before_image_gen]
+  sessionAgent -->|to_preview| persistPreview[persist_preview_SSE]
+  sessionAgent -->|inline_reply| endChat[END]
+  reviewer -->|fail| bump[_reviewer_fail_bump] --> sessionAgent
+  reviewer -->|cap| review_exhausted --> endFail[END]
+  reviewer -->|pass_and_need_image| sessionAgent
+  reviewer -->|hold_image_park| holdLocked[hold_locked_plan] --> interruptWait
+  reviewer -->|pass_copy_only_revise| persistPreview
   interruptWait -->|user_execute| executor_image_gen --> persistPreview
-  edit_copy --> grounding_check
   persistPreview --> endPreview[END]
 ```
 
-**Intent routing (`route_intent` outputs):**
-
-| Intent | When |
-|--------|------|
-| `chat` | No draft / still in conversational landing; free-form Q&A |
-| `start` | User picks a recommended question or explicitly asks for content |
-| `revise` | `mode=PREVIEW` and user requests copy/image edits |
-| `confirm_intent` | User says publish-like phrases (e.g. 「可以出」); only ack — UI Confirm button publishes |
+**Agent routing (`agent_next` whitelist — ADR 0062):** the model's `handoff`
+tool only writes whitelisted targets (`angle_gate`, `ack_confirm`,
+`persist_preview`); drafts and image plans route as deterministic
+post-conditions (`grounding_check` / `executor_image_gen`) the model cannot
+skip. An unmarked turn ends with the agent's inline reply.
 
 ### Interrupts
 
 - Compile with **`interrupt_before=["angle_gate", "executor_image_gen"]`** ([ADR 0036](./adr/0036-image-direction-new-script.md) — plan runs before the park). Code that asks "is it parked" must check **which** node is next.
-- Angle pick ([ADR 0028](./adr/0028-angle-pick-before-draft.md) / [ADR 0030](./adr/0030-image-format-in-bundled-gate.md)): after `brainstormer` when `brief.angles` ≥ 1, checkpoint pauses at `angle_gate`. Resume via `POST /sessions/{id}/choose-angle` or a typed `POST /messages` (the only park where a message resumes). Non-matching text re-briefs. `GET /messages` returns `recommended_image_format` at this park **and** at the image park.
+- Angle pick ([ADR 0028](./adr/0028-angle-pick-before-draft.md) / [ADR 0030](./adr/0030-image-format-in-bundled-gate.md)): after `propose_angles` when `brief.angles` ≥ 1, checkpoint pauses at `angle_gate`. Resume via `POST /sessions/{id}/choose-angle` or a typed `POST /messages` (the only park where a message resumes). Non-matching text re-briefs. `GET /messages` returns `recommended_image_format` at this park **and** at the image park.
 - Image OK ([ADR 0004](./adr/0004-stop-discard-and-image-resume.md) / [ADR 0036](./adr/0036-image-direction-new-script.md)): after the image plan, checkpoint pauses before `executor_image_gen`. Resume via `POST /sessions/{id}/resume-image` (format already locked). `POST /messages` while image-parked revises and re-parks (a direction change writes a new script + plan; a caption-only edit keeps the locked plan).
 - `POST /stop` while parked discards the turn; Stop mid-resume / mid choose-angle re-parks.
 - Copy-only revise that does not need a new image skips the image interrupt and goes to `persist_preview`.
@@ -239,7 +236,7 @@ flowchart TD
 messages              # chat transcript
 mode                  # CHAT | AGENT | PREVIEW
 company_id, user_id, thread_id
-brief                 # brainstormer output (can_do[], cannot_do[], angles, persona)
+brief                 # propose_angles output (can_do[], cannot_do[], angles, persona)
 draft                 # post copy (caption, hashtags, CTA)
 image_plan            # structured image prompt / composition
 image_url             # store object key or provider/placeholder URL; HTTP/SSE emit fetchable URL (ADR 0024)
@@ -252,26 +249,25 @@ approval_token        # per-revision token written with preview_drafts
 need_image            # bool — route reviewer → interrupt vs copy-only persist
 image_format          # single | comic_4panel — locked at angle_gate (ADR 0030)
 chosen_image_format   # pending format pick; sticky across re-brief; cleared after lock
-chosen_angle          # pick locked by angle_gate for executor_post; cleared on that node's output
-angle_feedback        # non-matching pick text → brainstormer re-offer
+chosen_angle          # pick locked by angle_gate for draft_post; cleared on the agent's output
+angle_feedback        # non-matching pick text → agent re-offers via propose_angles
 awaiting_angle_pick   # bool — mirrored into sessions.state when parked at interrupt_before angle_gate
 awaiting_image_ok     # bool — mirrored into sessions.state when graph is parked at interrupt_before executor_image_gen (UI hydrate)
 ```
 
 ### Nodes
 
-| Node | Type | Writes | SSE (if any) |
+| Node / tool | Type | Writes | SSE (if any) |
 |------|------|--------|--------------|
-| `route_intent` | LLM / classifier | intent | — |
-| `load_context` | deterministic | company/persona context on state | — |
-| `trend_searcher` | tool + LLM (cheap) | `source_signal_ids`, ranked signals | `signals.updated` |
-| `chat` | LLM (stream) | `messages` | `message.delta` (tokens) → `message.assistant`; `llm.failed` on provider/transport errors |
-| `brainstormer` | LLM (medium) | `brief`, `mode=AGENT` | `agent.progress` → `brief.updated` |
+| `fast_rule_checker` | deterministic (+ cheap semantic gate) | `research_rule_pass`, `confirm_intent`, `research.semantic_route` | — |
+| `thread_recap` | LLM (cheap, ≥8-msg gap only) | `thread_summary`, `summary_upto` | — |
+| `session_agent` | LLM agent loop | reply, `agent_next` handoff, tool state slices | `message.delta` (tokens) → `message.assistant`; `llm.failed` on provider/transport errors; `agent.progress` per tool |
+| ↳ `research` tool | LLM (cheap) + deterministic merge | `research.search_queries`, `source_signal_ids`, `signals_trusted` | `signals.updated` |
+| ↳ `propose_angles` tool | LLM (medium) | `brief`, `mode=AGENT`, `ranked_signals`, `primary_product` | `agent.progress` → `brief.updated` |
+| ↳ `draft_post` / `revise_draft` tools | LLM (medium) | `draft`, clear/adjust `need_image` | `agent.progress` → `draft.copy_updated` |
+| ↳ `plan_image` tool | LLM (medium) | `image_plan` | `agent.progress` → `draft.image_plan_updated` |
 | `angle_gate` | deterministic | `chosen_angle` / `chosen_persona` / `angle_feedback` / `active_persona` | persist-side `draft.awaiting_angle_pick` on park |
-| `executor_post` | LLM (medium) | `draft` | `agent.progress` → `draft.copy_updated` |
-| `executor_image_plan` | LLM (medium) | `image_plan` | `agent.progress` → `draft.image_plan_updated` |
 | `executor_image_gen` | async dispatch | `image_url` | `draft.image_pending` → `draft.updated` |
-| `edit_copy` | LLM (medium) | `draft`, clear/adjust `need_image` | `agent.progress` → `draft.copy_updated` |
 | `grounding_check` | deterministic | pass/fail on `source_signal_ids` | — |
 | `reviewer` | LLM (strong) | `reviewer_feedback`, `review_attempts` | `agent.progress` → `review.completed` |
 | `ack_confirm` | LLM (cheap) | `pending_confirm=true` | `confirm.pending` |
@@ -370,7 +366,7 @@ All metrics stored in PG with provenance before LLM reads them. Session research
 
 ## External Tools (Schema-Validated)
 
-1. **`query_market_trends`** (read-only) — background worker + `trend_searcher` node in session  
+1. **`query_market_trends`** (read-only) — background worker + session_agent tool in session  
 2. **`publish_social_post`** — called only from Confirm handler, not LangGraph  
 3. **`launch_ad_campaign`** — Phase 3, requires `approval_token` + atomic budget cap  
 
@@ -420,13 +416,13 @@ All metrics stored in PG with provenance before LLM reads them. Session research
 
 - [x] Migrations: `sessions`, `session_messages`, `preview_drafts`, `tool_receipts`
 - [x] LangGraph graph: CHAT → AGENT → PREVIEW (revise loop) + PostgreSQL checkpointer (`thread_id = session.id`)
-- [x] Session nodes: `route_intent`, `load_context`, `trend_searcher`, `brainstormer`, `angle_gate`, `executor_post`, `executor_image_plan`, `executor_image_gen`, `edit_copy`, `grounding_check`, `reviewer`, `chat`, `ack_confirm` (+ `persist_preview` side-effect; not a node)
+- [x] Session graph: `fast_rule_checker`, `thread_recap`, `session_agent` (tools: research / propose_angles / draft_post / revise_draft / plan_image / handoff), `angle_gate`, `executor_image_gen`, `grounding_check`, `reviewer`, `ack_confirm` (+ `persist_preview` side-effect; not a node) — single topology since [ADR 0064](./adr/0064-legacy-topology-cutover.md)
 - [x] Graph interrupts: `interrupt_before=["angle_gate", "executor_image_gen"]` ([ADR 0036](./adr/0036-image-direction-new-script.md)); angle pick via `POST /choose-angle` or typed message ([ADR 0028](./adr/0028-angle-pick-before-draft.md)); image resume via `POST /resume-image`; Stop discards ([ADR 0004](./adr/0004-stop-discard-and-image-resume.md))
 - [x] FastAPI: `POST /sessions`, `POST /messages`, `POST /choose-angle`, `POST /resume-image`, `POST /stop`, `GET /events` (SSE)
 - [ ] Image generation worker (`executor_image_gen` dispatches; placeholder/local URL in `preview_drafts` for MVP)
 - [x] `POST /sessions/{id}/confirm` — **traditional handler**, stub platform adapter → writes `tool_receipts` row
 - [x] Tool schema validators (Pydantic + JSON Schema) for `query_market_trends` / `publish_social_post` / canonical draft + SSE catalog (`schemas/contracts.py`, `schemas/tools.py`; mirrors in `docs/contracts/`). Node wiring to tool adapters remains a follow-up.
-- [x] Research gate: extend `route_intent` + `fast_rule_checker` + `query_generator` + Tavily∪PG ingest ([ADR 0009](./adr/0009-research-gate-and-tavily-ingest.md)); admin Research tab ([ADR 0007](./adr/0007-admin-trace-viewer.md))
+- [x] Research gate: `fast_rule_checker` + `research` tool (query-gen + Tavily∪PG ingest) ([ADR 0009](./adr/0009-research-gate-and-tavily-ingest.md)); admin Research tab ([ADR 0007](./adr/0007-admin-trace-viewer.md))
 
 **Exit criteria:** curl/HTTPie flow from question → draft → 3 revisions → confirm → receipt row.
 
@@ -478,12 +474,12 @@ All metrics stored in PG with provenance before LLM reads them. Session research
 |------|------------|---------|
 | Hot search summarize | cheap | worker |
 | Recommended questions (12h) | cheap | worker |
-| Session trend search (`trend_searcher`) | cheap | LangGraph |
-| Brainstorm brief (`brainstormer`) | medium | LangGraph |
-| Brief → post (`executor_post`) | medium | LangGraph |
-| Preview edit (`edit_copy`) | medium | LangGraph |
+| Session trend search (`research` / `propose_angles`) | cheap | LangGraph |
+| Angle brief (`propose_angles`) | medium | LangGraph |
+| Brief → post (`draft_post`) | medium | LangGraph |
+| Preview edit (`revise_draft`) | medium | LangGraph |
 | Reviewer / compliance (`reviewer`) | strong | LangGraph |
-| Image plan (`executor_image_plan`) | medium | LangGraph |
+| Image plan (`plan_image`) | medium | LangGraph |
 | Image render (`executor_image_gen`) | **none** | worker (dispatched from graph) |
 | **Confirm / publish** | **none** | **API handler** |
 

@@ -603,15 +603,14 @@ def attachment_rows_and_object_removed(api, bdd_ctx) -> None:
     assert api.run(read_object_bytes(bdd_ctx["object_key"])) is None
 
 
-# --- read_attachment chat tool (ADR 0047 §5/§6/§8/§14) ----------------------------
+# --- read_attachment tool (ADR 0047 §5/§6/§8/§14) --------------------------------
 #
 # The zero-instruction scenario runs the REAL compiled session graph — the
-# Given's StubSessionGraph is swapped out in the When step — with a canned
-# ``route_intent`` classifier (``complete_json`` → intent="chat") and a
-# scripted chat model that only produces the offering reply when the prompt it
+# Given's StubSessionGraph is swapped out in the When step — with a scripted
+# session_agent model that only produces the offering reply when the prompt it
 # was served carries the attachment digest. Everything between POST
-# /messages and the chat node — _invoke_graph, digest hydration,
-# _chat_stream, the chat harness — runs for real.
+# /messages and session_agent — _invoke_graph, digest hydration,
+# _session_agent_payload, the agent harness — runs for real.
 
 
 def _last_assistant_message(bdd_ctx) -> dict:
@@ -624,22 +623,13 @@ def _last_assistant_message(bdd_ctx) -> dict:
 def send_message_with_only_attachment(api, bdd_ctx, monkeypatch) -> None:
     """POST /messages with ``attachment_ids`` and a minimal content through
     the real graph; the scripted model crafts the §8 offering reply only
-    when the prompt carries the digest — red until ``_chat_stream`` wires
-    ``state["attachments"]`` into the payload."""
-    import json as _json
-
-    from internal.session import harness as H
+    when the prompt carries the digest — red until ``_session_agent_payload``
+    wires ``state["attachments"]`` into the payload (ADR 0064)."""
+    from internal.session import agent as SA
     from internal.session import nodes as N
 
     set_session_graph(None)  # real graph — the Given set a StubSessionGraph
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-
-    async def _route_json(**_kwargs):
-        # Canned intent classifier — keeps the turn deterministic while
-        # everything else (chat node, harness, hydration) runs for real.
-        return _json.dumps({"intent": "chat", "research": {}})
-
-    monkeypatch.setattr(N, "complete_json", _route_json)
 
     row = _attachment(api, bdd_ctx)
     title = str((row.doc_profile or {}).get("title") or row.filename)
@@ -650,15 +640,13 @@ def send_message_with_only_attachment(api, bdd_ctx, monkeypatch) -> None:
         "用呢份嘢出 post、存入我嘅庫、或者講吓重點。想點？"
     )
     seen: dict = {}
-    monkeypatch.setattr(
-        H,
-        "_model_override",
+    SA.set_agent_model_override(
         make_digest_probe_model(
             filename=row.filename,
             title=title,
             reply=reply,
             seen=seen,
-        ),
+        )
     )
     bdd_ctx["model_seen"] = seen
     _post_session_message(api, bdd_ctx, "用呢份嘢")

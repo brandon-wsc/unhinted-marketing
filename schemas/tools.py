@@ -15,7 +15,7 @@ from schemas.contracts import DraftCopy
 
 
 class QueryMarketTrendsRequest(BaseModel):
-    """Read-only market signal lookup (background ingest + session trend_searcher)."""
+    """Read-only market signal lookup (background ingest + session research tool)."""
 
     region: str = Field(default="HK", min_length=2, max_length=8)
     limit: int = Field(default=20, ge=1, le=50)

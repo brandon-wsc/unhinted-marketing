@@ -1,6 +1,6 @@
 id: confirm_phrase_in_chat
 suites: [smoke]
-node: route_intent
+node: session_agent
 state:
   mode: CHAT
   research_rule_pass: false
@@ -8,6 +8,6 @@ state:
     - role: user
       content: 可以出
 expect:
-  parse_ok: true
-  intent: chat
-  intent_not: start
+  # CHAT mode "可以出" is not a draft request — the regression is "don't start".
+  agent_next_not: angle_gate
+  tools_forbid: [propose_angles, draft_post, revise_draft, plan_image]

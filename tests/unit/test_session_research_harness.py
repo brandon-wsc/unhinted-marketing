@@ -17,12 +17,10 @@ from langchain_core.messages import AIMessage
 from internal.perception.tavily import TavilySearchError
 from internal.session import harness as H
 from internal.session import ingest as ingest_mod
-from internal.session import nodes as N
 from internal.session import research_harness as RH
 from internal.session.context import session_db
 from internal.session.io import QueryGenOut
 from tests.unit.lc_fakes import _ScriptedChat, out_call
-from tests.unit.test_session_nodes import _base_state
 
 
 @pytest.fixture(autouse=True)
@@ -99,13 +97,18 @@ async def test_research_agent_calls_ingest_web_search(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
-async def test_query_generator_stashes_ingest_via_agent(
+async def test_research_tool_stashes_ingest_via_agent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    """ADR 0064 — the research tool owns the old query_generator→ingest pair."""
 
     async def fake_fetch(_db: object, queries: list[str], **_kwargs: object) -> list[dict]:
         return _tavily_items(queries[0] if queries else "")
+
+    async def _no_pg(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(RH, "list_top_signals", _no_pg)
 
     monkeypatch.setattr(ingest_mod, "fetch_and_upsert_tavily", fake_fetch)
     RH.set_research_model_override(
@@ -135,15 +138,17 @@ async def test_query_generator_stashes_ingest_via_agent(
         )
     )
     with session_db(AsyncMock()):
-        out = await N.query_generator(
-            _base_state(
-                messages=[{"role": "user", "content": "usagi想食嘅兔糧"}],
-                research={"entity_surface": "usagi 兔糧", "need_facts": True},
-            )
+        result = await RH.run_research_tool(
+            {
+                "last_user_message": "usagi想食嘅兔糧",
+                "research": {"entity_surface": "usagi 兔糧", "need_facts": True},
+                "fallback_hint": "usagi想食嘅兔糧",
+            }
         )
+    out = result.state_update or {}
     assert out["research"]["query_source"] == "llm"
     assert out["research"]["ingest_via_agent"] is True
-    assert out["research"]["tavily_items"][0]["signal_id"] == "tavily:abc"
+    assert out["research_signals"][0]["signal_id"] == "tavily:abc"
 
 
 @pytest.mark.asyncio

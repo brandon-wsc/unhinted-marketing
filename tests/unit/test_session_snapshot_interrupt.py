@@ -2,17 +2,17 @@ from cmd.api.routes.sessions import _parked_node_from_snapshot
 
 
 def test_running_graph_next_is_not_image_interrupt() -> None:
-    assert _parked_node_from_snapshot({}, ("brainstormer",)) is None
+    assert _parked_node_from_snapshot({}, ("session_agent",)) is None
     assert _parked_node_from_snapshot({}, ()) is None
     assert (
-        _parked_node_from_snapshot({"awaiting_image_ok": False}, ("route_intent",))
+        _parked_node_from_snapshot({"awaiting_image_ok": False}, ("session_agent",))
         is None
     )
 
 
 def test_parked_state_is_image_interrupt() -> None:
     assert (
-        _parked_node_from_snapshot({"awaiting_image_ok": True}, ("brainstormer",))
+        _parked_node_from_snapshot({"awaiting_image_ok": True}, ("session_agent",))
         == "executor_image_gen"
     )
     assert (
@@ -26,7 +26,7 @@ def test_image_gen_checkpoint_is_image_interrupt() -> None:
         _parked_node_from_snapshot({}, ("executor_image_gen",))
         == "executor_image_gen"
     )
-    assert _parked_node_from_snapshot({}, ("executor_image_plan",)) is None
+    assert _parked_node_from_snapshot({}, ("session_agent",)) is None
 
 
 def test_parked_state_is_angle_interrupt() -> None:

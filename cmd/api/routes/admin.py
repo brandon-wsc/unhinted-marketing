@@ -318,6 +318,8 @@ async def get_session_research(
         "route_intent",
         "query_generator",
         "research_ingest",
+        # ADR 0064 — research tool output lands inside the session_agent step.
+        "session_agent",
     }
     turns_map: dict[uuid.UUID, ResearchTurn] = {}
     turn_order: list[uuid.UUID] = []
@@ -337,6 +339,9 @@ async def get_session_research(
         out = step.output if isinstance(step.output, dict) else {}
         research = out.get("research") if isinstance(out.get("research"), dict) else {}
 
+        # route_intent / query_generator / research_ingest branches read
+        # recorded steps from pre-cutover turns (ADR 0064) — keep them so the
+        # Research tab still renders historical sessions.
         if step.node == "fast_rule_checker":
             if "research_rule_pass" in out:
                 turn.research_rule_pass = bool(out.get("research_rule_pass"))
@@ -363,6 +368,44 @@ async def get_session_research(
                 turn.search_queries = [str(q) for q in qs if q]
             elif turn.search_query:
                 turn.search_queries = [turn.search_query]
+        elif step.node == "session_agent":
+            # Only research-bearing invocations count — a plain reply carries
+            # no research slice.
+            if research.get("search_queries"):
+                turn.ran_research_ingest = True
+            if out.get("search_query"):
+                turn.search_query = str(out.get("search_query"))
+            qs = research.get("search_queries") or out.get("search_queries")
+            if isinstance(qs, list) and qs:
+                turn.search_queries = [str(q) for q in qs if q]
+            if research.get("query_source"):
+                turn.query_source = str(research.get("query_source"))
+            if "signals_trusted" in research:
+                turn.signals_trusted = bool(research.get("signals_trusted"))
+            ids = out.get("source_signal_ids")
+            if isinstance(ids, list):
+                turn.source_signal_ids = [str(i) for i in ids if i]
+            signals_raw = out.get("research_signals")
+            if isinstance(signals_raw, list):
+                hits: list[ResearchSignalHit] = []
+                for row in signals_raw:
+                    if not isinstance(row, dict):
+                        continue
+                    sid = row.get("signal_id")
+                    if not sid:
+                        continue
+                    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+                    hits.append(
+                        ResearchSignalHit(
+                            signal_id=str(sid),
+                            source=str(row.get("source") or ""),
+                            title=str(row.get("title") or ""),
+                            url=str(row["url"]) if row.get("url") else None,
+                            excerpt=str(row["excerpt"]) if row.get("excerpt") else None,
+                            query=str(metrics["query"]) if metrics.get("query") else None,
+                        )
+                    )
+                turn.signals = hits
         elif step.node == "research_ingest":
             turn.ran_research_ingest = True
             if out.get("search_query"):

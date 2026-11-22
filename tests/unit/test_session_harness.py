@@ -16,6 +16,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
+from internal.session import agent as SA
 from internal.session import harness as H
 from internal.session import nodes as N
 from internal.session.trace import node_trace_recording
@@ -26,8 +27,10 @@ from tests.unit.test_session_nodes import _base_state
 @pytest.fixture(autouse=True)
 def _clear_chat_model_override() -> None:
     H.set_chat_model_override(None)
+    SA.set_agent_model_override(None)
     yield
     H.set_chat_model_override(None)
+    SA.set_agent_model_override(None)
 
 
 def test_chat_agent_allowlist_excludes_publish() -> None:
@@ -50,7 +53,10 @@ def test_slow_probe_is_opt_in() -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_node_streams_delta_with_fake_model(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_session_agent_streams_delta_with_fake_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0064 — the inline reply path streams message.delta like chat did."""
     published: list[tuple[str, dict]] = []
 
     async def _capture(_session_id: uuid.UUID, event_type: str, data: dict | None = None) -> None:
@@ -58,12 +64,12 @@ async def test_chat_node_streams_delta_with_fake_model(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     monkeypatch.setattr(H.session_event_bus, "publish", _capture)
-    H.set_chat_model_override(
+    SA.set_agent_model_override(
         _ScriptedChat(messages=iter([AIMessage(content="你好，我可以幫你睇熱話。")]))
     )
     thread = str(uuid.uuid4())
     with node_trace_recording() as steps:
-        out = await N.chat(
+        out = await N.session_agent(
             _base_state(
                 thread_id=thread,
                 messages=[{"role": "user", "content": "你好"}],
@@ -72,7 +78,7 @@ async def test_chat_node_streams_delta_with_fake_model(monkeypatch: pytest.Monke
     assert out["messages"][-1]["content"].startswith("你好")
     assert any(etype == "message.delta" for etype, _ in published)
     assert all(etype != "confirm.completed" for etype, _ in published)
-    assert steps[-1].node == "chat"
+    assert steps[-1].node == "session_agent"
 
 
 @pytest.mark.asyncio

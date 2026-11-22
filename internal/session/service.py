@@ -283,16 +283,21 @@ async def _repark_graph_at_image_interrupt(
     db: AsyncSession,
     session: Session,
 ) -> None:
-    """as_node=executor_image_plan schedules executor_image_gen (ADR 0036).
+    """as_node=session_agent + agent_next=executor_image_gen re-seats the park.
 
-    The plan is already in session state. Re-seating via reviewer would run
-    the plan node again on the next resume.
+    ADR 0064: the image-plan vertex is gone — the whitelist router schedules
+    executor_image_gen from the agent's own conditional edge, which pauses
+    again via ``interrupt_before``. The plan is already in session state.
     """
     await _repark_graph_at_interrupt(
         db,
         session,
-        as_node="executor_image_plan",
-        extra_values={"need_image": True, "reviewer_passed": True},
+        as_node="session_agent",
+        extra_values={
+            "agent_next": "executor_image_gen",
+            "need_image": True,
+            "reviewer_passed": True,
+        },
     )
 
 
@@ -300,16 +305,18 @@ async def _repark_graph_at_angle_gate(
     db: AsyncSession,
     session: Session,
 ) -> None:
-    """as_node="brainstormer" with ``chosen_angle=None`` re-seats ``angle_gate``.
+    """as_node="session_agent" with agent_next=angle_gate re-seats the park.
 
-    Clearing the pick is required so a leftover match does not auto-advance
-    through the gate on Retry; ≥1 angles already route there regardless.
+    ADR 0064: the brainstormer vertex is gone — the whitelist router
+    schedules ``angle_gate`` from the agent's conditional edge, which pauses
+    again via ``interrupt_before``. Clearing the pick is still required so a
+    leftover match does not read as chosen on Retry.
     """
     await _repark_graph_at_interrupt(
         db,
         session,
-        as_node="brainstormer",
-        extra_values={"chosen_angle": None},
+        as_node="session_agent",
+        extra_values={"agent_next": "angle_gate", "chosen_angle": None},
     )
 
 
@@ -559,7 +566,7 @@ async def _persist_after_invoke(
         # ADR 0047 — digest list hydrated this turn; resume paths without a
         # fresh hydration fall back to the persisted digests.
         "attachments": values.get("attachments") or (session.state or {}).get("attachments") or [],
-        # ADR 0057 — rolling recap pair; folds older turns for routing context.
+        # ADR 0057 — rolling recap pair; folds older turns for agent context.
         "thread_summary": values.get("thread_summary") or "",
         "summary_upto": values.get("summary_upto") or 0,
         # UI hydrate: interrupt_before angle_gate / executor_image_gen
@@ -990,11 +997,11 @@ async def run_session_turn(
         )
         if hold_image_park and parked_node != IMAGE_PARK_NODE:
             # ADR 0036: a typed send while image-parked must end back on the
-            # Discard | Execute park. Legacy re-parks deterministically via
-            # reviewer → hold_locked_plan; the agent topology can legitimately
+            # Discard | Execute park. A caption-only revise re-parks via
+            # reviewer → hold_locked_plan, but the agent can legitimately
             # exit elsewhere (inline reply, ack_confirm), so the service —
             # which owns the park — re-seats the interrupt rather than
-            # trusting the model to re-park.
+            # trusting the model.
             await _repark_graph(db, session, "image")
             still_interrupted = True
             parked_node = IMAGE_PARK_NODE

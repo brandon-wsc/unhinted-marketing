@@ -22,13 +22,13 @@ Join key: **`turn_id`** (one graph `ainvoke` / resume). LLM rows and node steps 
 
 Paste `session_id` (or jump from LLM detail / Session Trace):
 
-- **semantic_route** / **rule_pass** — gate decision before `query_generator`
+- **semantic_route** / **rule_pass** — gate decision before the `research` tool
 - **search_queries** — one conjunct per query (`usagi` / `Usagi favorite food` / `rabbit feed`), **not** spoken Cantonese, **not** mixed pastes like `usagi 兔糧`, **not** glued `Usagi rabbit food`
 - **Follow-up** — after 「usagi想食嘅兔糧」then 「Chiikawa」, the **set** must keep the prior food/feed intent **and** the Chiikawa sense (`Chiikawa Usagi` and/or `ちいかわ うさぎ` as an entity query). **Not** cheap-path `Chiikawa Hong Kong` (entity-only, drops 兔糧). User prompt must include `recent_thread`.
 - **query_source** / **signals_trusted** — `llm` vs `normalize` vs `fallback`; untrusted means leftover PG/gloss hits are not this turn’s facts
 - **Signals** — Tavily∪PG hits with `source`, title, url; `metrics.query` shows which atomic query produced the hit. Chat must not merge entity-only hits with product-class hits into one fact
 
-If queries still look like entity_surface verbatim, check `query_generator` LLM (`parse_ok` / fallback) and the gloss path in `fast_rules`.
+If queries still look like entity_surface verbatim, check the `research` tool's query-gen step (`parse_ok` / fallback) and the gloss path in `fast_rules`.
 
 ---
 
@@ -42,7 +42,7 @@ In **LLM calls**, filter for:
 - **Fallback only**
 - or scan for `parse_ok = false` in the flags column
 
-Open a row → detail card opens inline (wide) or as a sheet (narrow). Note `node` (e.g. `reviewer`, `route_intent`). Use **View steps for this turn** to open **Node steps** filtered by that `turn_id`.
+Open a row → detail card opens inline (wide) or as a sheet (narrow). Note `node` (e.g. `reviewer`, `session_agent`). Use **View steps for this turn** to open **Node steps** filtered by that `turn_id`.
 
 Ask: was this a **bad prompt**, or did an **earlier node** feed bad state? Check previous `seq` outputs (`output_keys`, mode/intent transitions).
 
@@ -71,7 +71,7 @@ Success criteria after a prompt change: fewer parse/fallback flags, stabler turn
 ### 4. Change → re-run → compare
 
 1. Collect **5–10 bad cases** for the *same* node (don’t tune from a single fluke).
-2. **Cluster** failures: JSON/schema, language (spoken Cantonese vs written Chinese), weak grounding, verbosity, wrong `route_intent`.
+2. **Cluster** failures: JSON/schema, language (spoken Cantonese vs written Chinese), weak grounding, verbosity, wrong agent tool/route choice.
 3. Edit **only that node’s** prompt (or its JSON schema instructions) — not the whole graph.
 4. Freeze a representative case as YAML under [`tests/eval/cases/`](../tests/eval/cases/) (`id`, `suites`, `node`, `state`, `expect`) and re-run:
 
@@ -90,8 +90,8 @@ Success criteria after a prompt change: fewer parse/fallback flags, stabler turn
 ### Signals worth watching
 
 - High `fallback_used` + low `parse_ok` → tighten JSON/schema first, then creativity.
-- Frequent wrong `route_intent` → fix the router before tuning downstream copy prompts.
-- `reviewer` always failing → align reviewer criteria with `executor_post` output shape.
+- Frequent wrong tool/route choice → fix the `session_agent` prompt before tuning downstream copy prompts.
+- `reviewer` always failing → align reviewer criteria with `draft_post` output shape.
 - Tokens up, quality flat → cut context; don’t pile on more instructions.
 - Treat `image` and `chat_json` as separate tuning tracks.
 

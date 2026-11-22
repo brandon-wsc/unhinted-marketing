@@ -1,6 +1,6 @@
 id: confirm_ok_chutla_preview
 suites: [regression]
-node: route_intent
+node: session_agent
 state:
   mode: PREVIEW
   research_rule_pass: false
@@ -10,5 +10,5 @@ state:
     - role: user
       content: OK 出啦
 expect:
-  parse_ok: true
-  intent: confirm_intent
+  agent_next: ack_confirm
+  tools_forbid: [draft_post, revise_draft, plan_image]

@@ -5,26 +5,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-class ResearchFlags(BaseModel):
-    """Side channel on route_intent (ADR 0009) — does not replace graph_intent."""
-
-    need_facts: bool = False
-    ambiguous: bool = False
-    ask_clarify: bool = False
-    entity_surface: str = ""
-    rationale: str = ""
-    # Product catalog path (COLLECT / SESSION)
-    need_product: bool = False
-    sell_intent: Literal["explicit", "implicit", "none"] = "none"
-    product_surface: str = ""
-
-
-class IntentRoute(BaseModel):
-    intent: Literal["chat", "start", "revise", "confirm_intent"]
-    rationale: str = ""
-    research: ResearchFlags = Field(default_factory=ResearchFlags)
-
-
 def omit_nulls(value: Any) -> Any:
     """Drop JSON nulls so Pydantic field defaults apply.
 

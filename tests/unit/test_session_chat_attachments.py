@@ -1,18 +1,18 @@
-"""Chat-node attachment wiring (ADR 0047 §5/§6/§14) — no DB.
+"""Session-agent attachment wiring (ADR 0047 §5/§6/§14 + ADR 0064) — no DB.
 
-Pins the two ``_chat_stream`` changes the read_attachment step needs:
+Pins the two agent-path behaviours the read_attachment step needs:
 
 - the JSON payload gains ``"attachments": [{id, filename, title,
   kind_guess, status, partial}]`` hydrated from ``state["attachments"]``
   (digests only — a planted full-text sentinel must never reach the
   prompt), and
-- ``deps=ChatDeps(company_id=…, user_id=…)`` pulls ``user_id`` from
-  ``state["user_id"]`` so the tool can re-check owner scope (§14).
+- ``deps=SessionAgentDeps(company_id=…, user_id=…)`` pulls ``user_id``
+  from ``state["user_id"]`` so the tool can re-check owner scope (§14).
 
-The chat node runs the REAL harness — ``has_llm_credentials`` is patched
-where ``nodes`` imports it and a scripted ``GenericFakeChatModel`` probes
-the prompt / issues real ``read_attachment`` tool calls through
-``set_chat_model_override``.
+The session_agent node runs the REAL harness — ``has_llm_credentials`` is
+patched where ``nodes`` imports it and a scripted ``GenericFakeChatModel``
+probes the prompt / issues real ``read_attachment`` tool calls through
+``set_agent_model_override``.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from internal.session import harness as H
+from internal.session import agent as SA
 from internal.session import nodes as N
 from internal.session.context import session_db
 from internal.session.state import MODE_CHAT
@@ -49,21 +49,21 @@ FINAL_TEXT = "睇完份嘢，重點係優惠期到三月底。"
 
 @pytest.fixture(autouse=True)
 def _clear_chat_model_override() -> None:
-    H.set_chat_model_override(None)
+    SA.set_agent_model_override(None)
     yield
-    H.set_chat_model_override(None)
+    SA.set_agent_model_override(None)
 
 
 @pytest.fixture(autouse=True)
 def _llm_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Chat gates on the symbol ``nodes`` imported — patch it there."""
+    """session_agent gates on the symbol ``nodes`` imported — patch it there."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
 
 
 def _attachment_digest() -> dict:
     """State digest shape per ``service._attachment_digest``: id/filename/
     status + lifted doc_profile subset. ``full_text`` is a planted leak
-    canary — a correct ``_chat_stream`` whitelists digest fields only."""
+    canary — a correct ``_session_agent_payload`` whitelists digest fields only."""
     return {
         "id": str(ATTACHMENT_ID),
         "filename": ATTACHMENT_FILENAME,
@@ -99,9 +99,9 @@ def _chat_state(**extra) -> dict:
 async def test_chat_payload_carries_attachment_digests() -> None:
     """The scripted model emits the crafted offering ONLY when the prompt
     carries the digest (attachments key + filename + title) and no
-    full-text sentinel — red until ``_chat_stream`` wires it."""
+    full-text sentinel — red until ``_session_agent_payload`` wires it."""
     seen: dict = {}
-    H.set_chat_model_override(
+    SA.set_agent_model_override(
         make_digest_probe_model(
             filename=ATTACHMENT_FILENAME,
             title=ATTACHMENT_TITLE,
@@ -109,13 +109,13 @@ async def test_chat_payload_carries_attachment_digests() -> None:
             seen=seen,
         )
     )
-    out = await N.chat(_chat_state())
+    out = await N.session_agent(_chat_state())
     reply = out["messages"][-1]["content"]
     assert seen.get("saw_full_text") is not True, (
         "prompt leaked a non-digest field (full text) — §5 violation"
     )
     assert reply == OFFER_REPLY, (
-        f"digest never reached the chat prompt: {reply!r} (model saw {seen})"
+        f"digest never reached the agent prompt: {reply!r} (model saw {seen})"
     )
 
 
@@ -147,7 +147,7 @@ async def test_read_attachment_tool_gets_company_and_user_from_state(
 
     patch_read_document_seam(monkeypatch, stub)
     returns_seen: list[str] = []
-    H.set_chat_model_override(
+    SA.set_agent_model_override(
         make_read_attachment_driver(
             calls=[{"attachment_id": str(ATTACHMENT_ID), "query": "優惠期"}],
             returns_seen=returns_seen,
@@ -155,7 +155,7 @@ async def test_read_attachment_tool_gets_company_and_user_from_state(
         )
     )
     with session_db(AsyncMock()):
-        out = await N.chat(_chat_state())
+        out = await N.session_agent(_chat_state())
 
     assert seam_calls, (
         "read_document seam never called — tool/deps wiring missing "
@@ -179,7 +179,7 @@ async def test_read_attachment_untrusted_id_returns_error_not_exception(
 
     patch_read_document_seam(monkeypatch, stub)
     returns_seen: list[str] = []
-    H.set_chat_model_override(
+    SA.set_agent_model_override(
         make_read_attachment_driver(
             calls=[{"attachment_id": str(uuid.uuid4()), "query": "優惠期"}],
             returns_seen=returns_seen,
@@ -187,7 +187,7 @@ async def test_read_attachment_untrusted_id_returns_error_not_exception(
         )
     )
     with session_db(AsyncMock()):
-        out = await N.chat(_chat_state())
+        out = await N.session_agent(_chat_state())
 
     assert returns_seen, "tool call never returned — run died inside the agent"
     data = json.loads(returns_seen[0])
@@ -216,7 +216,7 @@ async def test_read_attachment_budget_enforced_through_agent(
 
     patch_read_document_seam(monkeypatch, stub)
     returns_seen: list[str] = []
-    H.set_chat_model_override(
+    SA.set_agent_model_override(
         make_read_attachment_driver(
             calls=[
                 {"attachment_id": str(ATTACHMENT_ID), "query": f"q{i}"}
@@ -227,7 +227,7 @@ async def test_read_attachment_budget_enforced_through_agent(
         )
     )
     with session_db(AsyncMock()):
-        out = await N.chat(_chat_state())
+        out = await N.session_agent(_chat_state())
 
     assert len(returns_seen) == MAX_ATTACHMENT_READS + 1, (
         f"expected {MAX_ATTACHMENT_READS + 1} tool returns, "

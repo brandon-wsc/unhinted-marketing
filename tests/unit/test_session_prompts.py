@@ -1,4 +1,4 @@
-"""Lock ROUTE_INTENT / QUERY_GENERATOR / CHAT snippets that encode research policy."""
+"""Lock prompt snippets that encode research policy (ADR 0064: ROUTE_INTENT retired)."""
 
 from internal.session.prompts import (
     BRAINSTORM,
@@ -6,18 +6,8 @@ from internal.session.prompts import (
     EXECUTOR_POST,
     QUERY_GENERATOR,
     REVIEWER,
-    ROUTE_INTENT,
     TREND_SEARCH,
 )
-
-
-def test_route_intent_need_facts_is_topic_gate_not_knowledge_check() -> None:
-    assert "TOPIC gate" in ROUTE_INTENT
-    assert "NEVER set need_facts false" in ROUTE_INTENT
-    assert "usagi想食嘅兔糧" in ROUTE_INTENT
-    assert "evergreen creative brainstorming" not in ROUTE_INTENT
-    assert "answering well needs current/market/web facts" not in ROUTE_INTENT
-    assert "research_rule_pass true" in ROUTE_INTENT
 
 
 def test_query_generator_splits_entity_from_product() -> None:
@@ -30,11 +20,6 @@ def test_query_generator_follow_up_rewrites_from_prior_question() -> None:
     assert "prior「usagi想食嘅兔糧」+ now「Chiikawa」" in QUERY_GENERATOR
     assert 'NOT ["Chiikawa Hong Kong"]' in QUERY_GENERATOR
     assert "recent_thread" in QUERY_GENERATOR
-
-
-def test_route_intent_follow_up_stays_chat() -> None:
-    assert "keep intent=chat" in ROUTE_INTENT
-    assert "Chiikawa Usagi 兔糧" in ROUTE_INTENT
 
 
 def test_chat_does_not_fuse_across_search_queries() -> None:

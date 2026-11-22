@@ -5,12 +5,30 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from langchain_core.messages import AIMessage
 
+from internal.llm.router import LlmProviderError
 from internal.memory import repos
 from internal.memory.models import Session
+from internal.session import agent as SA
 from internal.session import nodes as N
 from internal.session.graph import set_session_graph
 from tests.api.helpers import auth_header, register_user, seed_preview_session
+from tests.unit.lc_fakes import _ScriptedChat
+
+
+def _no_live_llm(*_args, **_kwargs):
+    """Raise at model resolve — research/execute sub-agents catch and fall back."""
+    raise LlmProviderError("no live LLM in test")
+
+
+async def _no_typed_parse(*_args, **_kwargs):
+    """Parse miss — propose_angles / plan_image take their offline fallback."""
+    return None
+
+
+async def _no_text(*_args, **_kwargs):
+    return None
 
 DIRECTION = "唔要黃色雨傘，改成藍色天空"
 
@@ -25,6 +43,13 @@ async def _passing_reviewer(state: dict) -> dict:
 
 async def _skip_research(_state: dict) -> dict:
     return {"research_rule_pass": False, "research": {"need_facts": False}}
+
+
+def _tool_call(name: str, args: dict, call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args, "id": call_id}],
+    )
 
 
 @pytest.mark.asyncio
@@ -49,10 +74,34 @@ async def test_reviewer_retry_keeps_image_pipeline(
             "review_attempts": int(state.get("review_attempts") or 0),
         }
 
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: False)
+    # ADR 0064: the scripted agent drives the tool loop; the harness
+    # sub-agents resolve no live model so every tool takes its fallback path.
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    monkeypatch.setattr(N, "complete_text", _no_text)
+    monkeypatch.setattr("internal.session.harness.live_lc_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.live_lc_chat_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.run_typed", _no_typed_parse)
     monkeypatch.setattr("internal.llm.router.has_llm_credentials", lambda: False)
+    monkeypatch.setattr(N, "resolve_image_model", lambda: "placeholder")
     monkeypatch.setattr(N, "reviewer", _fail_once_reviewer)
     monkeypatch.setattr(N, "fast_rule_checker", _skip_research)
+    SA.set_agent_model_override(
+        _ScriptedChat(
+            messages=iter(
+                [
+                    _tool_call("propose_angles", {"notes": ""}, "p1"),
+                    _tool_call("handoff", {"intent": "start"}, "h1"),
+                    AIMessage("揀個角度先"),
+                    _tool_call("draft_post", {}, "d1"),
+                    AIMessage("寫緊個稿"),
+                    _tool_call("revise_draft", {}, "e1"),
+                    AIMessage("改緊"),
+                    _tool_call("plan_image", {}, "i1"),
+                    AIMessage("規劃緊圖"),
+                ]
+            )
+        )
+    )
     set_session_graph(None)
 
     data = await register_user(client)
@@ -112,6 +161,7 @@ async def test_reviewer_retry_keeps_image_pipeline(
         assert final.image_url
         assert final.media_ids
     finally:
+        SA.set_agent_model_override(None)
         set_session_graph(None)
 
 
@@ -119,10 +169,28 @@ async def test_reviewer_retry_keeps_image_pipeline(
 async def test_chat_direction_change_stages_script_then_execute(
     client, db_session, monkeypatch
 ) -> None:
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: False)
+    # ADR 0064: scripted agent; direction change → revise_draft → plan_image.
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    monkeypatch.setattr(N, "complete_text", _no_text)
+    monkeypatch.setattr("internal.session.harness.live_lc_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.live_lc_chat_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.run_typed", _no_typed_parse)
     monkeypatch.setattr("internal.llm.router.has_llm_credentials", lambda: False)
+    monkeypatch.setattr(N, "resolve_image_model", lambda: "placeholder")
     monkeypatch.setattr(N, "reviewer", _passing_reviewer)
     monkeypatch.setattr(N, "fast_rule_checker", _skip_research)
+    SA.set_agent_model_override(
+        _ScriptedChat(
+            messages=iter(
+                [
+                    _tool_call("revise_draft", {}, "e1"),
+                    AIMessage("改緊"),
+                    _tool_call("plan_image", {}, "i1"),
+                    AIMessage("規劃緊圖"),
+                ]
+            )
+        )
+    )
     set_session_graph(None)
 
     data = await register_user(client)
@@ -196,6 +264,7 @@ async def test_chat_direction_change_stages_script_then_execute(
         assert "藍色天空" in (final.copy or {}).get("caption", "")
         assert final.image_url
     finally:
+        SA.set_agent_model_override(None)
         set_session_graph(None)
 
 
@@ -204,10 +273,31 @@ async def test_chat_caption_only_while_parked_keeps_plan(
     client, db_session, monkeypatch
 ) -> None:
     """Caption-only Send stays on Discard | Execute and does not rewrite the plan."""
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: False)
+    # ADR 0064: direction change → revise_draft + plan_image → park; then the
+    # caption-only Send re-parks through revise_draft → hold_locked_plan.
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    monkeypatch.setattr(N, "complete_text", _no_text)
+    monkeypatch.setattr("internal.session.harness.live_lc_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.live_lc_chat_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.run_typed", _no_typed_parse)
     monkeypatch.setattr("internal.llm.router.has_llm_credentials", lambda: False)
+    monkeypatch.setattr(N, "resolve_image_model", lambda: "placeholder")
     monkeypatch.setattr(N, "reviewer", _passing_reviewer)
     monkeypatch.setattr(N, "fast_rule_checker", _skip_research)
+    SA.set_agent_model_override(
+        _ScriptedChat(
+            messages=iter(
+                [
+                    _tool_call("revise_draft", {}, "e1"),
+                    AIMessage("改緊"),
+                    _tool_call("plan_image", {}, "i1"),
+                    AIMessage("規劃緊圖"),
+                    _tool_call("revise_draft", {}, "e2"),
+                    AIMessage("改緊"),
+                ]
+            )
+        )
+    )
     set_session_graph(None)
 
     data = await register_user(client)
@@ -263,6 +353,7 @@ async def test_chat_caption_only_while_parked_keeps_plan(
         assert restored["copy"]["caption"] == "seed"
         assert "改成短啲" not in restored["copy"]["caption"]
     finally:
+        SA.set_agent_model_override(None)
         set_session_graph(None)
 
 
@@ -271,10 +362,28 @@ async def test_chat_direction_discard_restores_accepted_preview(
     client, db_session, monkeypatch
 ) -> None:
     """Chat pending revision N+1 → Discard → revision N caption and image."""
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: False)
+    # ADR 0064: scripted agent; direction change → revise_draft → plan_image → park.
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    monkeypatch.setattr(N, "complete_text", _no_text)
+    monkeypatch.setattr("internal.session.harness.live_lc_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.live_lc_chat_model", _no_live_llm)
+    monkeypatch.setattr("internal.session.harness.run_typed", _no_typed_parse)
     monkeypatch.setattr("internal.llm.router.has_llm_credentials", lambda: False)
+    monkeypatch.setattr(N, "resolve_image_model", lambda: "placeholder")
     monkeypatch.setattr(N, "reviewer", _passing_reviewer)
     monkeypatch.setattr(N, "fast_rule_checker", _skip_research)
+    SA.set_agent_model_override(
+        _ScriptedChat(
+            messages=iter(
+                [
+                    _tool_call("revise_draft", {}, "e1"),
+                    AIMessage("改緊"),
+                    _tool_call("plan_image", {}, "i1"),
+                    AIMessage("規劃緊圖"),
+                ]
+            )
+        )
+    )
     set_session_graph(None)
 
     data = await register_user(client)
@@ -315,6 +424,7 @@ async def test_chat_direction_discard_restores_accepted_preview(
         assert restored.revision == 1
         assert (restored.copy or {}).get("caption") == "seed"
     finally:
+        SA.set_agent_model_override(None)
         set_session_graph(None)
 
 

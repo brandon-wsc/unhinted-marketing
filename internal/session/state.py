@@ -60,16 +60,16 @@ class SessionState(TypedDict, total=False):
     product_context_ids: NotRequired[list[str]]
     product_candidates: NotRequired[list[dict[str, Any]]]
     error: NotRequired[str]
-    # Visual format for executor_image_plan (default single). Set via the
+    # Visual format for plan_image (default single). Set via the
     # bundled angle_gate pick (ADR 0030), resume-image body, or revise.
     image_format: NotRequired[Literal["single", "comic_4panel"]]
     # Pending format submitted with choose-angle; consumed by angle_gate.
     chosen_image_format: NotRequired[str | None]
-    # Landing-card handoff (ADR 0018) — warm trend_searcher with question signal refs.
+    # Landing-card handoff (ADR 0018) — warm propose_angles with question signal refs.
     handoff_signal_ids: NotRequired[list[str]]
-    # ADR 0028 / 0029 angle pick — set by choose-angle resume; consumed by executor_post.
+    # ADR 0028 / 0029 angle pick — set by choose-angle resume; consumed by draft_post.
     chosen_angle: NotRequired[str | None]
-    # Non-matching pick text → brainstormer regenerates angles.
+    # Non-matching pick text → the agent re-briefs angles.
     angle_feedback: NotRequired[str | None]
     # ADR 0029 — optional persona slug submitted with the bundled card; sticky
     # across re-brief cycles. Omitted typed picks fall back to brief.persona.
