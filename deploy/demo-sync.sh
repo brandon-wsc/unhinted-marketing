@@ -12,10 +12,19 @@
 # Run it from a dedicated clone. A dirty tracked tree aborts; deploy/.env is
 # ignored by git and is kept. WEB_BASE_URL / CORS_ORIGINS live in that .env.
 # A tunnel is only needed when Meta must reach this host.
+#
+# The sha that last built successfully is recorded in deploy/.demo-deployed.
+# A run that fast-forwards but fails the build leaves the marker stale, so the
+# next run retries the build instead of reporting "nothing to do".
 set -euo pipefail
+
+# docker is not on PATH under non-interactive SSH on the Synology.
+command -v docker >/dev/null 2>&1 || export PATH="/usr/local/bin:$PATH"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+DEPLOYED_FILE="$ROOT/deploy/.demo-deployed"
 
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "demo-sync: $ROOT is not a git checkout." >&2
@@ -31,16 +40,20 @@ git fetch origin main
 
 if git show-ref --verify --quiet refs/heads/main; then
   git checkout main
-  if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
-    echo "demo-sync: already at origin/main — nothing to do"
-    exit 0
+  if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    git merge --ff-only origin/main
   fi
-  git merge --ff-only origin/main
 else
   git checkout -b main --track origin/main
 fi
 
-sha="$(git rev-parse --short HEAD)"
+head_sha="$(git rev-parse HEAD)"
+sha="$(git rev-parse --short "$head_sha")"
+if [ -f "$DEPLOYED_FILE" ] && [ "$(cat "$DEPLOYED_FILE")" = "$head_sha" ]; then
+  echo "demo-sync: main @ ${sha} already deployed — nothing to do"
+  exit 0
+fi
+
 echo "demo-sync: building on-prem stack from main @ ${sha}"
 
 cd "$ROOT/deploy"
@@ -50,4 +63,5 @@ if ! docker compose "$@" config -q; then
   echo "demo-sync: compose failed validation — aborting, stack left untouched" >&2
   exit 1
 fi
-exec docker compose "$@" up -d --build
+docker compose "$@" up -d --build
+echo "$head_sha" > "$DEPLOYED_FILE"
