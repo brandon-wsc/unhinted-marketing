@@ -64,8 +64,9 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0059](./0059-release-branches-demo-track-split.md) | Release branches off `main` on demand; hosted demo on releases, NAS/local on `main` | Accepted |
 | [0060](./0060-langchain-inner-harness.md) | LangChain inner harness; supersedes the Pydantic AI loop | Accepted (§1 no-nested-graph clause superseded by 0061) |
 | [0061](./0061-create-agent-inner-loop.md) | `create_agent` inner loop — leaf graph, ToolStrategy, closure deps | Accepted |
-| [0062](./0062-session-main-agent.md) | Session main agent — collapse cognition pipeline; graph keeps guarantees | Accepted |
+| [0062](./0062-session-main-agent.md) | Session main agent — collapse cognition pipeline; graph keeps guarantees | Accepted (rollout flag removed by 0064) |
 | [0063](./0063-session-agent-end-replies.md) | Session agent replies land only at END; continuation replies stream live-only | Accepted |
+| [0064](./0064-legacy-topology-cutover.md) | Legacy session topology cutover — delete the `route_intent` pipeline | Accepted |
 
 ## Format
 

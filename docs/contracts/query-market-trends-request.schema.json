@@ -1,5 +1,5 @@
 {
-  "description": "Read-only market signal lookup (background ingest + session trend_searcher).",
+  "description": "Read-only market signal lookup (background ingest + session research tool).",
   "properties": {
     "region": {
       "default": "HK",

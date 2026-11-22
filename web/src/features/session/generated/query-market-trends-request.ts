@@ -6,7 +6,7 @@ export type CompanyId = string | null;
 export type UserRequest = string | null;
 
 /**
- * Read-only market signal lookup (background ingest + session trend_searcher).
+ * Read-only market signal lookup (background ingest + session research tool).
  */
 export interface QueryMarketTrendsRequest {
   region?: Region;

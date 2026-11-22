@@ -27,7 +27,7 @@ expect:
 _LLM_CASE = """
 id: needs_llm
 suites: [smoke]
-node: route_intent
+node: session_agent
 state: {}
 expect:
   intent: chat
@@ -38,7 +38,7 @@ def test_is_deterministic() -> None:
     assert EA._is_deterministic({"node": "grounding_check"}, skip_judge=False)
     assert EA._is_deterministic({"node": "voice_fixture"}, skip_judge=True)
     assert not EA._is_deterministic({"node": "voice_fixture"}, skip_judge=False)
-    assert not EA._is_deterministic({"node": "route_intent"}, skip_judge=True)
+    assert not EA._is_deterministic({"node": "session_agent"}, skip_judge=True)
 
 
 def test_keyless_run_refuses_llm_cases(tmp_path, monkeypatch, capsys) -> None:

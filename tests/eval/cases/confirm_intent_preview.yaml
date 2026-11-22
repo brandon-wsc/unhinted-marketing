@@ -1,6 +1,6 @@
 id: confirm_intent_preview
 suites: [smoke]
-node: route_intent
+node: session_agent
 state:
   mode: PREVIEW
   research_rule_pass: false
@@ -10,5 +10,7 @@ state:
     - role: user
       content: 可以出
 expect:
-  parse_ok: true
-  intent: confirm_intent
+  # Confirm-adjacent wording reaching the agent (intercept lives upstream at
+  # fast_rule_checker) still hands off — never publishes inline.
+  agent_next: ack_confirm
+  tools_forbid: [draft_post, revise_draft, plan_image]

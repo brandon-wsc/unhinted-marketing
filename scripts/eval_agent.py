@@ -139,25 +139,21 @@ def _tool_stubs(signals: list[dict[str, Any]]) -> Iterator[None]:
 
 
 async def _run_query_generator(state: dict[str, Any]) -> dict[str, Any]:
-    out = await N.query_generator(state)
-    return dict(out)
+    """ADR 0064: the query_generator vertex is gone — drive the research tool.
 
+    ``run_research_tool`` owns query-gen + ingest now; its ``state_update``
+    carries the same ``research``/``search_query`` keys the grader reads.
+    PG merge is stubbed empty so the cassette's Tavily stub is the only signal
+    source, matching the old node's eval shape.
+    """
 
-async def _run_route_intent(state: dict[str, Any]) -> dict[str, Any]:
-    parsed_ok = False
-    orig = N._parse_llm_json
+    async def _no_pg_signals(*_args: Any, **_kwargs: Any) -> list[Any]:
+        return []
 
-    async def _spy(*args: Any, **kwargs: Any) -> Any:
-        nonlocal parsed_ok
-        result = await orig(*args, **kwargs)
-        parsed_ok = result is not None
-        return result
-
-    with patch.object(N, "_parse_llm_json", _spy):
-        out = await N.route_intent(state)
-    payload = dict(out)
-    payload["_eval_parse_ok"] = parsed_ok
-    return payload
+    payload = N._research_in_payload(state, N._last_user_text(state))
+    with patch.object(RH, "list_top_signals", _no_pg_signals):
+        result = await RH.run_research_tool(payload)
+    return dict(result.state_update or {})
 
 
 async def _run_executor_post(state: dict[str, Any]) -> dict[str, Any]:
@@ -180,10 +176,10 @@ async def _run_executor_post(state: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _run_grounding_check(case: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
-    """grounding_check is DB-backed but deterministic — stub the repo reads.
+    """grounding_check is DB-backed but deterministic — stub the repo read.
 
     Case-level ``db_signal_ids`` lists what Postgres "contains"; the node then
-    sees those ids via patched ``list_top_signals`` / ``get_signals_by_ids``.
+    sees those ids via patched ``get_signals_by_ids``.
     """
     known = {str(sid) for sid in (case.get("db_signal_ids") or [])}
     rows = [
@@ -191,17 +187,11 @@ async def _run_grounding_check(case: dict[str, Any], state: dict[str, Any]) -> d
         for sid in sorted(known)
     ]
 
-    async def fake_list(*_args: Any, **_kwargs: Any) -> list[Any]:
-        return rows
-
     async def fake_get(_db: Any, ids: list[str]) -> list[Any]:
         wanted = {str(sid) for sid in ids}
         return [r for r in rows if r.signal_id in wanted]
 
-    with (
-        patch.object(N, "list_top_signals", fake_list),
-        patch.object(N, "get_signals_by_ids", fake_get),
-    ):
+    with patch.object(N, "get_signals_by_ids", fake_get):
         out = await N.grounding_check(state)
     return dict(out)
 
@@ -300,8 +290,6 @@ async def _run_case(case: dict[str, Any]) -> dict[str, Any]:
         return await _run_session_agent(state)
     if node == "query_generator":
         return await _run_query_generator(state)
-    if node == "route_intent":
-        return await _run_route_intent(state)
     if node == "executor_post":
         return await _run_executor_post(state)
     if node == "grounding_check":
@@ -335,11 +323,6 @@ def _summarize_output(node: str, output: dict[str, Any]) -> dict[str, Any]:
             "search_query": output.get("search_query"),
             "search_queries": research.get("search_queries"),
             "query_source": research.get("query_source"),
-        }
-    if node == "route_intent":
-        return {
-            "intent": output.get("intent"),
-            "parse_ok": output.get("_eval_parse_ok"),
         }
     if node in ("executor_post", "voice_fixture"):
         parsed = output.get("parsed") or {}

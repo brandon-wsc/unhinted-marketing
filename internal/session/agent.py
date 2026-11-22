@@ -88,7 +88,7 @@ async def _emit_tool_progress(deps: SessionAgentDeps, name: str, tier_key: str) 
     """Per-tool ``agent.progress`` — keeps the SSE beat count the outer nodes had.
 
     ``node`` carries the legacy vertex name so the trail label and persisted
-    ``agent_actions`` read identically under both topologies.
+    ``agent_actions`` read identically to pre-cutover turns.
     """
     if not deps.session_id:
         return

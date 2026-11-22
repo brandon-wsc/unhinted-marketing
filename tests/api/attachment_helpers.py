@@ -598,11 +598,11 @@ MAX_ATTACHMENT_READS = 3
 cap as ``harness.MAX_ATTACHMENT_READS_PER_TURN``."""
 
 PAYLOAD_ATTACHMENTS_KEY = "attachments"
-"""``_chat_stream`` JSON payload key for the per-turn digest list:
+"""``_session_agent_payload`` JSON payload key for the per-turn digest list:
 ``[{id, filename, title, kind_guess, status, partial}]`` (§5/§13)."""
 
 FULL_TEXT_SENTINEL = "FULL-TEXT-LEAK-SENTINEL-全文外洩照出嚟"
-"""Canary planted in a fake state-digest field a correct ``_chat_stream``
+"""Canary planted in a fake state-digest field a correct ``_session_agent_payload``
 must never forward: the prompt carries digest fields only, never raw
 document/chunk text (§5)."""
 
@@ -674,7 +674,7 @@ def make_digest_probe_model(
     The model emits ``reply`` ONLY when the prompt it was served carries the
     attachment digest (``"attachments"`` key + ``filename`` + ``title``) and
     no ``sentinel`` full-text leak — otherwise a ``MISSING-DIGEST`` marker,
-    so assertions stay red until ``_chat_stream`` wires digests in (§5).
+    so assertions stay red until ``_session_agent_payload`` wires digests in (§5).
     ``seen`` records what the model observed for Then-step assertions.
     """
     from langchain_core.messages import AIMessage

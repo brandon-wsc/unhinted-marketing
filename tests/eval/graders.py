@@ -97,20 +97,6 @@ def grade_session_agent(output: dict[str, Any], expect: dict[str, Any]) -> list[
     return reasons
 
 
-def grade_intent(output: dict[str, Any], expect: dict[str, Any]) -> list[str]:
-    reasons: list[str] = []
-    if expect.get("parse_ok") and not output.get("_eval_parse_ok"):
-        reasons.append("route_intent LLM parse missed (heuristic fallback)")
-    intent = output.get("intent")
-    want = expect.get("intent")
-    if want and intent != want:
-        reasons.append(f"intent={intent!r} want {want!r}")
-    banned = expect.get("intent_not")
-    if banned and intent == banned:
-        reasons.append(f"intent must not be {banned!r}")
-    return reasons
-
-
 def _draft_blob(parsed: dict[str, Any]) -> str:
     parts = [str(parsed.get("caption") or ""), str(parsed.get("cta") or "")]
     parts.extend(str(tag) for tag in (parsed.get("hashtags") or []))
@@ -230,8 +216,6 @@ def grade_case(case: dict[str, Any], output: dict[str, Any]) -> list[str]:
         return grade_session_agent(output, expect)
     if node == "query_generator":
         return grade_query_generator(output, expect)
-    if node == "route_intent":
-        return grade_intent(output, expect)
     if node in ("executor_post", "voice_fixture"):
         return grade_draft(output, expect)
     if node == "grounding_check":

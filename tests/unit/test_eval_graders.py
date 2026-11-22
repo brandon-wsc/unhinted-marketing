@@ -10,7 +10,6 @@ from tests.eval.graders import (
     grade_case,
     grade_draft,
     grade_grounding,
-    grade_intent,
     grade_query_generator,
 )
 
@@ -29,7 +28,6 @@ def test_eval_cases_yaml_shape() -> None:
         ids.add(cid)
         assert data.get("node") in {
             "query_generator",
-            "route_intent",
             "executor_post",
             "voice_fixture",
             "grounding_check",
@@ -154,28 +152,6 @@ def test_query_too_many() -> None:
     assert any("want <=3" in r for r in reasons)
 
 
-def test_intent_confirm_and_parse() -> None:
-    assert (
-        grade_intent(
-            {"intent": "confirm_intent", "_eval_parse_ok": True},
-            {"intent": "confirm_intent", "parse_ok": True},
-        )
-        == []
-    )
-    reasons = grade_intent(
-        {"intent": "confirm_intent", "_eval_parse_ok": False},
-        {"intent": "confirm_intent", "parse_ok": True},
-    )
-    assert any("parse missed" in r for r in reasons)
-
-
-def test_intent_chat_must_not_start() -> None:
-    reasons = grade_intent(
-        {"intent": "start", "_eval_parse_ok": True},
-        {"intent": "chat", "intent_not": "start", "parse_ok": True},
-    )
-    assert any("want 'chat'" in r for r in reasons)
-    assert any("must not be 'start'" in r for r in reasons)
 
 
 def test_draft_simplified_and_slang() -> None:

@@ -182,7 +182,7 @@ async def test_run_session_turn_graph_error_persists_and_clears_registry() -> No
     user_msg = SimpleNamespace(id=uuid.uuid4(), metadata_={})
 
     async def boom_ainvoke(*_a, **_k):
-        raise RuntimeError("research_ingest exploded")
+        raise RuntimeError("session_agent exploded")
 
     graph = SimpleNamespace(ainvoke=boom_ainvoke, aget_state=AsyncMock())
 

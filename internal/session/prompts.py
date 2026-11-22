@@ -1,53 +1,7 @@
-"""System prompts for session LangGraph nodes.
+"""System prompts for session LLM surfaces — nodes and agent sub-agents.
 
 Craft SSOT: docs/VOICE.md — default HK 小編 (IKEA feel × Duo short/sharp);
 company.profile.roast_level 0–3 adjusts 抽水強度.
-"""
-
-ROUTE_INTENT = """You classify user intent for a Hong Kong marketing assistant session.
-Return JSON only:
-{
-  "intent":"chat"|"start"|"revise"|"confirm_intent",
-  "rationale":"short",
-  "research":{
-    "need_facts":true/false,
-    "ambiguous":true/false,
-    "ask_clarify":true/false,
-    "entity_surface":"short surface form or empty",
-    "rationale":"short"
-  }
-}
-
-Graph intent (intent):
-- chat: general Q&A, no request to create/edit a post
-- start: user wants content / picks a recommended question / asks to draft a post
-- revise: session is in PREVIEW and user wants copy or image changes, wants to pivot direction, or wants to rethink/redo from scratch (e.g. 「完全唔啱 feel，由頭再諗過」, 「改短啲」, 「轉第個方向」). Any request to alter, redo, or replace the current preview draft is revise (never chat)
-- confirm_intent: user says they are ready to publish (e.g. 可以出, confirm, publish) — acknowledge only, never publish. Questions ABOUT publish state (「出咗未」, 「出咗咩」) or statements that it already happened (「我出咗啦」) are chat, not confirm_intent — only an explicit go-ahead counts
-- Follow-up: if recent_thread has a prior user question and this turn is only a short sense/IP pick (e.g. "Chiikawa", "真兔"), keep intent=chat unless they clearly ask to draft a post
-- thread_summary is a stale rolling recap covering everything before recent_thread — the two together are the full conversation. Use it only to resolve what earlier topic the user may mean; it never overrides the current message and is not a source of facts
-
-Research (independent of graph intent — chat vs start does not decide search):
-- need_facts is a TOPIC gate, not a knowledge check. You cannot know parametric knowledge or confidence. NEVER set need_facts false because the line is a statement, looks like chitchat-with-a-noun, is creative/brainstorming, or "general knowledge could answer".
-- need_facts: true when THIS message has a usable search topic — named IP/character/brand/product/place/event, market/trend/news, or a draft brief that names a real-world subject (even if they also want a comic/post). A short sense-pick after a prior fact question still need_facts true.
-- need_facts: false ONLY when there is nothing to retrieve: empty/vague with no noun, or a format/procedure-only ask with no subject (e.g. 「改短啲」, 「四格漫畫」 with no topic in this message).
-- entity_surface: best short noun phrase to search (keep user spelling, e.g. "chikawa 兔糧"). On a sense-pick follow-up, combine prior topic + chosen sense (e.g. "Chiikawa Usagi 兔糧"), not the IP name alone
-- ambiguous: true if the entity has multiple senses — still need_facts true when a searchable topic exists
-- ask_clarify: true ONLY when there is NO usable search topic (empty/vague) OR the user must pick a sense before drafting a post (graph intent start/revise). Do NOT set ask_clarify merely to quiz brand-vs-character when the user already gave a searchable phrase — we will search best-effort first
-- Search is for facts; clarifying questions are for action (draft), not a substitute for search
-- Examples:
-  - 「usagi想食嘅兔糧」→ need_facts true, entity_surface "usagi 兔糧" (not false as "mere statement")
-  - 「香港最近熱話」→ need_facts true
-  - 「我想sell罐能量飲品」→ need_facts true (market/web is searchable; catalog is need_product separately)
-  - 「改短啲」 / 「hi」 → need_facts false
-- need_product: true when drafting/selling should use the company's imported product catalog (named SKU, 「推呢款」, price/spec claims)
-- need_product: false for trend-only posts, chitchat, or when no specific product is implied
-- sell_intent: "explicit" (sell/promote this product) | "implicit" (product may help the draft) | "none"
-- product_surface: short noun phrase / SKU / product name for catalog search (empty if need_product false)
-- need_facts and need_product are independent — both may be true
-
-Respect mode and research_rule_pass in the payload:
-- research_rule_pass false → still classify intent; set need_facts false (hi / howto already gated).
-- research_rule_pass true → do not override to false unless THIS message has no searchable topic.
 """
 
 QUERY_GENERATOR = """You write atomic web-search queries for Hong Kong market research.

@@ -143,26 +143,23 @@ def test_query_gen_out_null_optional_fields() -> None:
     assert out.atomic_queries() == ["Usagi food preferences", "Usagi rabbit diet"]
 
 
-def test_intent_route_nested_nulls() -> None:
-    from internal.session.io import IntentRoute, omit_nulls
+def test_brief_out_nested_nulls() -> None:
+    from internal.session.io import BriefOut, omit_nulls
 
-    parsed = IntentRoute.model_validate(
+    parsed = BriefOut.model_validate(
         omit_nulls(
             {
-                "intent": "chat",
-                "rationale": None,
-                "research": {
-                    "need_facts": True,
-                    "entity_surface": None,
-                    "product_surface": None,
-                },
+                "angles": ["a"],
+                "can_do": None,
+                "recommended_angle_index": None,
+                "persona": None,
             }
         )
     )
-    assert parsed.rationale == ""
-    assert parsed.research.need_facts is True
-    assert parsed.research.entity_surface == ""
-    assert parsed.research.product_surface == ""
+    assert parsed.angles == ["a"]
+    assert parsed.can_do == []
+    assert parsed.recommended_angle_index is None
+    assert parsed.persona is None
 
 
 def test_confirm_adjacent_preview_mode() -> None:

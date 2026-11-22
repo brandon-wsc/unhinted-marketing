@@ -40,9 +40,7 @@ from internal.session.trace import drain as drain_node_steps
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     pool, checkpointer = await open_postgres_checkpointer()
-    graph = build_session_graph(
-        checkpointer=checkpointer, main_agent=settings.session_main_agent
-    )
+    graph = build_session_graph(checkpointer=checkpointer)
     set_session_graph(graph)
     app.state.checkpoint_pool = pool
     app.state.checkpointer = checkpointer
@@ -65,6 +63,8 @@ async def lifespan(app: FastAPI):
             # audit-allow(ERR-03): startup seeding/migration is best-effort —
             # the three handlers here log and continue so optional init work
             # cannot keep the API from serving.
+            # audit-allow(ERR-01): the app serving after a failed seed is the
+            # intended outcome; each failure is logged with exc_info.
             logging.getLogger(__name__).warning("instance settings seed failed", exc_info=True)
         try:
             await ensure_storage_config_seeded(db)

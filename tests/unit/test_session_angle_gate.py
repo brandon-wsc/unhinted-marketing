@@ -16,36 +16,42 @@ FEEDBACK = "都唔啱，想偏溫柔少抽水啲"
 
 
 def _angle_resume_graph(angles: list[str] | None = None):
-    """brainstormer → angle_gate park → executor_post, same edges as production."""
+    """agent → angle_gate park → agent → draft, same edges as production (ADR 0064)."""
     visits: list[str] = []
     seen_formats: list[Any] = []
     offered = list(ANGLES if angles is None else angles)
 
-    async def brainstormer(state: SessionState) -> dict[str, Any]:
-        visits.append("brainstormer")
-        return {"brief": {"angles": list(offered)}, "angle_feedback": None}
+    async def agent(state: SessionState) -> dict[str, Any]:
+        visits.append("agent")
+        if state.get("angle_feedback"):
+            # feedback → re-brief → re-park (propose_angles then handoff start)
+            return {
+                "brief": {"angles": list(offered)},
+                "angle_feedback": None,
+                "agent_next": "angle_gate",
+            }
+        if str(state.get("chosen_angle") or "").strip():
+            # locked pick → draft_post wrote a draft → grounding_check
+            return {"agent_next": "grounding_check"}
+        return {"brief": {"angles": list(offered)}, "agent_next": "angle_gate"}
 
-    async def executor_post(state: SessionState) -> dict[str, Any]:
-        visits.append("executor_post")
+    async def draft(state: SessionState) -> dict[str, Any]:
+        visits.append("draft")
         seen_formats.append(state.get("image_format"))
         return {"draft": {"caption": str(state.get("chosen_angle") or "")}}
 
     g: StateGraph = StateGraph(SessionState)
-    g.add_node("brainstormer", brainstormer)
+    g.add_node("agent", agent)
     g.add_node("angle_gate", N.angle_gate)
-    g.add_node("executor_post", executor_post)
-    g.add_edge(START, "brainstormer")
+    g.add_node("draft", draft)
+    g.add_edge(START, "agent")
     g.add_conditional_edges(
-        "brainstormer",
-        N.route_after_brainstormer,
-        {"angle_gate": "angle_gate", "executor_post": "executor_post"},
+        "agent",
+        N.route_after_session_agent,
+        {"angle_gate": "angle_gate", "grounding_check": "draft"},
     )
-    g.add_conditional_edges(
-        "angle_gate",
-        N.route_after_angle_gate,
-        {"executor_post": "executor_post", "brainstormer": "brainstormer"},
-    )
-    g.add_edge("executor_post", END)
+    g.add_edge("angle_gate", "agent")
+    g.add_edge("draft", END)
     graph = g.compile(checkpointer=MemorySaver(), interrupt_before=["angle_gate"])
     return graph, visits, seen_formats
 
@@ -126,14 +132,14 @@ async def test_feedback_keeps_chosen_persona() -> None:
 
 @pytest.mark.asyncio
 async def test_feedback_update_state_still_runs_angle_gate() -> None:
-    """UAT 2026-09-17: Other text must not skip the gate via brainstormer edges."""
+    """UAT 2026-09-17: Other text must not skip the gate via agent edges."""
     graph, visits, _seen = _angle_resume_graph()
     config = {"configurable": {"thread_id": "angle-feedback"}}
 
     await graph.ainvoke({"messages": [{"role": "user", "content": "推廣咖啡店"}]}, config)
     snap = await graph.aget_state(config)
     assert snap.next == ("angle_gate",)
-    assert visits == ["brainstormer"]
+    assert visits == ["agent"]
 
     await graph.aupdate_state(config, {"chosen_angle": FEEDBACK})
     snap = await graph.aget_state(config)
@@ -141,8 +147,8 @@ async def test_feedback_update_state_still_runs_angle_gate() -> None:
 
     await graph.ainvoke(None, config)
     snap = await graph.aget_state(config)
-    assert visits == ["brainstormer", "brainstormer"]
-    assert "executor_post" not in visits
+    assert visits == ["agent", "agent"]
+    assert "draft" not in visits
     assert snap.next == ("angle_gate",)
     assert not (snap.values.get("chosen_angle") or "").strip()
     assert (snap.values.get("draft") or {}).get("caption") != FEEDBACK
@@ -160,7 +166,7 @@ async def test_matching_update_state_drafts_locked_angle() -> None:
 
     await graph.ainvoke(None, config)
     snap = await graph.aget_state(config)
-    assert visits == ["brainstormer", "executor_post"]
+    assert visits == ["agent", "agent", "draft"]
     assert snap.values["draft"]["caption"] == ANGLES[0]
     assert snap.next == ()
 
@@ -239,7 +245,7 @@ async def test_typed_format_words_are_angle_feedback_only() -> None:
     await graph.aupdate_state(config, {"chosen_angle": "想睇4格漫畫"})
     await graph.ainvoke(None, config)
     snap = await graph.aget_state(config)
-    assert "executor_post" not in visits
+    assert "draft" not in visits
     assert not snap.values.get("image_format")
 
 
@@ -254,7 +260,7 @@ async def test_card_pick_with_format_locks_before_draft() -> None:
     )
     await graph.ainvoke(None, config)
     snap = await graph.aget_state(config)
-    assert visits == ["brainstormer", "executor_post"]
+    assert visits == ["agent", "agent", "draft"]
     assert seen == ["comic_4panel"]
     assert snap.values["image_format"] == "comic_4panel"
     assert not snap.values.get("chosen_image_format")
@@ -269,4 +275,4 @@ async def test_single_angle_brief_still_parks() -> None:
     await graph.ainvoke({"messages": [{"role": "user", "content": "推廣咖啡店"}]}, config)
     snap = await graph.aget_state(config)
     assert snap.next == ("angle_gate",)
-    assert visits == ["brainstormer"]
+    assert visits == ["agent"]

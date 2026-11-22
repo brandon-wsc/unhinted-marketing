@@ -358,7 +358,7 @@ async def test_draft_post_requires_brief(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_draft_post_allows_zero_angle_brief(monkeypatch) -> None:
-    """0-angle brief drafts directly — the route_after_brainstormer rule."""
+    """0-angle brief drafts directly — no park when there is nothing to pick."""
     async def fake_draft(payload: dict) -> DH.DraftWriteResult:
         return DH.DraftWriteResult(
             reply="{}",
@@ -427,23 +427,31 @@ async def test_agent_fallback_reply_without_llm(monkeypatch) -> None:
     assert out["messages"][-1]["content"]
 
 
-def test_graph_topology_switch() -> None:
-    legacy = {(e.source, e.target) for e in build_session_graph().get_graph().edges}
-    agent = {
-        (e.source, e.target)
-        for e in build_session_graph(main_agent=True).get_graph().edges
-    }
-    assert ("thread_recap", "route_intent") in legacy
-    assert ("thread_recap", "session_agent") not in legacy
-    assert ("thread_recap", "session_agent") in agent
-    assert ("thread_recap", "route_intent") not in agent
-    # Agent entry + re-plan edges; legacy keeps its pipeline.
-    assert ("session_agent", "angle_gate") in agent
-    assert ("angle_gate", "session_agent") in agent
-    assert ("angle_gate", "brainstormer") in legacy
-    assert ("angle_gate", "session_agent") not in legacy
-    # Migrated-away vertices are unreachable from START in the agent topology.
+def test_graph_topology() -> None:
+    """ADR 0064 — single topology: agent cognition + outer guarantees only."""
+    edges = {(e.source, e.target) for e in build_session_graph().get_graph().edges}
+    # Entry: fast_rule_checker gates confirm before any LLM spend.
+    assert ("fast_rule_checker", "ack_confirm") in edges
+    assert ("fast_rule_checker", "thread_recap") in edges
+    assert ("thread_recap", "session_agent") in edges
+    # Agent hands off through the whitelisted markers only.
+    assert ("session_agent", "angle_gate") in edges
+    assert ("session_agent", "grounding_check") in edges
+    assert ("session_agent", "executor_image_gen") in edges
+    assert ("session_agent", "persist_preview") in edges
+    assert ("session_agent", "ack_confirm") in edges
+    # Parks and review loop re-enter the agent.
+    assert ("angle_gate", "session_agent") in edges
+    assert ("reviewer", "session_agent") in edges
+    assert ("_reviewer_fail_bump", "session_agent") in edges
+    # Guarantees stay outer.
+    assert ("grounding_check", "reviewer") in edges
+    assert ("hold_locked_plan", "executor_image_gen") in edges
+    assert ("executor_image_gen", "persist_preview") in edges
+    assert ("persist_preview", "__end__") in edges
+    # Legacy vertices are gone — nothing left of the old pipeline.
     for gone in (
+        ("thread_recap", "route_intent"),
         ("query_generator", "research_ingest"),
         ("load_context", "trend_searcher"),
         ("product_matcher", "brainstormer"),
@@ -453,26 +461,9 @@ def test_graph_topology_switch() -> None:
         ("_reviewer_fail_bump", "edit_copy"),
         ("executor_image_plan", "executor_image_gen"),
         ("reviewer", "executor_image_plan"),
+        ("session_agent", "chat"),
     ):
-        assert gone in legacy
-        assert gone not in agent
-    # Confirm intercept only exists in the agent topology.
-    assert ("fast_rule_checker", "ack_confirm") in agent
-    assert ("fast_rule_checker", "ack_confirm") not in legacy
-    for edges in (legacy, agent):
-        assert ("fast_rule_checker", "thread_recap") in edges
-    # Agent-owned draft legs: drafts enter grounding inline; reviewer retries
-    # and the image-plan hop re-enter the agent, not legacy vertices.
-    assert ("session_agent", "grounding_check") in agent
-    assert ("session_agent", "executor_image_gen") in agent
-    assert ("session_agent", "persist_preview") in agent
-    assert ("_reviewer_fail_bump", "session_agent") in agent
-    assert ("reviewer", "session_agent") in agent
-    # Shared downstream topology untouched in both variants.
-    for edges in (legacy, agent):
-        assert ("grounding_check", "reviewer") in edges
-        assert ("executor_image_gen", "persist_preview") in edges
-        assert ("hold_locked_plan", "executor_image_gen") in edges
+        assert gone not in edges
 
 
 def _plan_call() -> AIMessage:

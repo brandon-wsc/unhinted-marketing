@@ -2,32 +2,33 @@
 
 > **Parent:** [README.md](./README.md) · **What knowledge is:** [MODEL.md](./MODEL.md)
 
-How LangGraph **loads**, **slices**, and **grounds** knowledge per turn. K1–K5 session packs + `product_matcher` shipped; see [Current code](#current-code-shipped-baseline).
+How the session turn **loads**, **slices**, and **grounds** knowledge. Since [ADR 0064](../adr/0064-legacy-topology-cutover.md) the cognition steps are `session_agent` tools, not graph vertices — the field producers below name the tool / harness step that writes them. K1–K5 session packs + catalog matching shipped; see [Current code](#current-code-shipped-baseline).
 
 ---
 
-## Graph placement (target)
+## Turn placement (ADR 0064 — tools, not vertices)
 
 ```
-load_context          → voice_pack, audience_catalog, slim company_context
-trend_searcher        → ranked_signals, source_signal_ids
-product_matcher       → primary_product, related_products[], product_clarify?
-brainstormer          → brief (incl. pain_points), active_persona
+session_agent payload → slim company_context (identity only)
+propose_angles tool   → voice_pack, audience_catalog, ranked_signals,
+                        source_signal_ids, trend_notes,
+                        primary_product, related_products[],
+                        product_clarify?, brief (incl. pain_points)
 angle_gate            → PARK for user pick when brief.angles ≥ 1 (ADR 0028/0030)
-executor_post         → draft (chosen_angle direction), refine product_context_ids
+draft_post tool       → draft (chosen_angle direction), refine product_context_ids
 grounding_check       → source_signal_ids + product claims vs retrieved rows
 reviewer              → voice + grounding + craft
 ```
 
-Revise path (`edit_copy`): reuse turn state; re-run `product_matcher` only when user changes product (future `need_product` gate).
+Revise path (`revise_draft` tool): reuse turn state; catalog re-match rides inside the next `propose_angles` / tool call.
 
-If `product_clarify` is true after matcher → short-circuit to **chat** (ask which SKU) — do not enter executor with a guessed primary.
+If `product_clarify` is true after the match step → `propose_angles` returns `{"clarify": true}` and the agent asks which SKU — no drafting on a guessed primary.
 
 ### Angle pick gate ([ADR 0029](../adr/0029-angle-persona-bundled-gate.md) / [ADR 0030](../adr/0030-image-format-in-bundled-gate.md))
 
 - `brief.angles` ≥ 1 → graph parks at `interrupt_before=["angle_gate"]` (the gate validates any pending `chosen_angle`; a non-empty value is not a skip). Only a 0-angle brief drafts immediately. `draft.awaiting_angle_pick` carries the offered angles, `personas` (audience catalog), `recommended_persona`, `image_format_options`, and `recommended_image_format`; `session.state.awaiting_angle_pick` hydrates the bundled card.
 - Pick: `POST /sessions/{id}/choose-angle` (`angle_index` or `angle` text, optional `persona` + `image_format`), or a typed `POST /messages` while angle-parked (angle only — persona / format are card fields). A typed message while image-parked revises and re-parks ([ADR 0036](../adr/0036-image-direction-new-script.md)): a direction change writes a new script + plan; a caption-only edit keeps the locked plan. Not 409.
-- `angle_gate` resolves angle picks (exact / 1-based index / CJK numeral / substring). Match → `chosen_angle` + resolved `active_persona` + locked `image_format` → `executor_post` (pick fields cleared on output). Non-match → `angle_feedback` → `brainstormer` regenerates angles and parks again; submitted `chosen_persona` / `chosen_image_format` survive the loop.
+- `angle_gate` resolves angle picks (exact / 1-based index / CJK numeral / substring). Match → `chosen_angle` + resolved `active_persona` + locked `image_format` → the agent re-enters and `draft_post` writes the draft (pick fields cleared on output). Non-match → `angle_feedback` → the agent re-runs `propose_angles` and parks again; submitted `chosen_persona` / `chosen_image_format` survive the loop.
 - Reload at the **image park** returns `recommended_image_format` from `session.state.image_format` — the locked vehicle for that version ([ADR 0036](../adr/0036-image-direction-new-script.md)). The pending caption is the latest `preview_drafts` row, written before Execute.
 - Stop while parked discards the turn (ADR 0004); Stop mid `choose-angle` re-parks at `angle_gate`.
 
@@ -37,22 +38,22 @@ If `product_clarify` is true after matcher → short-circuit to **chat** (ask wh
 
 | Field | Producer | Consumers |
 |-------|----------|-----------|
-| `voice_pack` | `load_context` | chat†, brainstormer, executor_post, edit_copy, reviewer |
-| `audience_catalog` | `load_context` | trend_searcher†, brainstormer |
-| `ranked_signals` | `trend_searcher` | brainstormer, executor_post, edit_copy |
-| `trend_notes` | `trend_searcher` | optional via slim company LLM slice |
-| `primary_product` | `product_matcher` | brainstormer, executor_post, reviewer, grounding_check |
-| `related_products` | `product_matcher` | brainstormer (optional) |
-| `product_clarify` | `product_matcher` | route → chat |
-| `product_context_ids` | matcher → executor/edit | grounding_check, reviewer, preview persist |
-| `product_candidates` | `product_matcher` | chat (clarify) |
-| `active_persona` | `brainstormer` / `angle_gate` | executor_post, reviewer, image_plan† |
-| `source_signal_ids` | research_ingest, trend_searcher, executor, edit | grounding_check, reviewer |
-| `chosen_angle` | choose-angle resume / typed pick | `angle_gate` (match check), `executor_post` (payload) |
+| `voice_pack` | `propose_angles` | agent payloads†, reviewer |
+| `audience_catalog` | `propose_angles` | signal rank†, brief gen |
+| `ranked_signals` | `propose_angles` (signal rank) | `propose_angles`, `draft_post`, `revise_draft` |
+| `trend_notes` | `propose_angles` (signal rank) | optional via slim company LLM slice |
+| `primary_product` | `propose_angles` (catalog match) | brief gen, `draft_post`, reviewer, grounding_check |
+| `related_products` | `propose_angles` (catalog match) | brief gen (optional) |
+| `product_clarify` | `propose_angles` (catalog match) | agent clarify reply |
+| `product_context_ids` | match → draft/revise | grounding_check, reviewer, preview persist |
+| `product_candidates` | `propose_angles` (catalog match) | agent (clarify) |
+| `active_persona` | `propose_angles` brief / `angle_gate` | `draft_post`, reviewer, `plan_image`† |
+| `source_signal_ids` | `research`, `propose_angles`, draft/revise | grounding_check, reviewer |
+| `chosen_angle` | choose-angle resume / typed pick | `angle_gate` (match check), `draft_post` (payload) |
 | `chosen_persona` | choose-angle card field | `angle_gate` (locks `active_persona`); sticky on re-brief |
 | `chosen_image_format` | choose-angle card field | `angle_gate` (locks `image_format`); sticky on re-brief |
-| `image_format` | `angle_gate` / direction-change revise / edit-image stage ([ADR 0036](../adr/0036-image-direction-new-script.md)) | `executor_post`, `executor_image_plan`, hydrate. Resume does not switch format. |
-| `angle_feedback` | `angle_gate` on non-matching text | `brainstormer` (regenerate angles) |
+| `image_format` | `angle_gate` / direction-change revise / edit-image stage ([ADR 0036](../adr/0036-image-direction-new-script.md)) | `draft_post`, `plan_image`, hydrate. Resume does not switch format. |
+| `angle_feedback` | `angle_gate` on non-matching text | `propose_angles` (regenerate angles) |
 
 † minimal slice only.
 
@@ -68,30 +69,22 @@ Identity only — do not pass full `profile` or `personas[]` to LLM payloads:
 }
 ```
 
-`trend_notes` (from `trend_searcher`) and `ranked_signals` are **top-level** SessionState fields (K2), not nested under `company_context`.
+`trend_notes` (from `propose_angles`' signal-rank step) and `ranked_signals` are **top-level** SessionState fields (K2), not nested under `company_context`.
 ### `research` (ADR 0009 — shipped today)
 
-Side channel on `route_intent` output (`ResearchFlags` in `internal/session/io.py`). Controls **open-web / market** ingest — not product catalog (K3).
+State side channel written by `fast_rule_checker` (`semantic_route`, `research_rule_pass`) and the `research` tool. Controls **open-web / market** ingest — not product catalog (K3). The agent decides whether to call `research`; the deterministic gate still fails closed inside the tool (`research_allowed` mirrors `research_rule_pass`).
 
 **Shipped fields:**
 
 | Field | Meaning |
 |-------|---------|
-| `need_facts` | Turn needs current market / web facts → may run `query_generator` + Tavily∪PG |
-| `ambiguous` | Entity has multiple senses; does not block search |
-| `ask_clarify` | User must pick a sense before **drafting** (not a substitute for search) |
-| `entity_surface` | Short noun phrase hint for `query_generator`. Sense-pick follow-up should combine prior topic + chosen sense (e.g. `Chiikawa Usagi 兔糧`), not the IP name alone |
-| `rationale` | Debug / trace |
-
-Same `research` dict, written later (not on `ResearchFlags`):
-
-| Field | Meaning |
-|-------|---------|
+| `semantic_route` | `fast_rule_checker` semantic classification for the gate |
+| `research_rule_pass` | Deterministic gate bit — the `research` tool refuses closed when false |
 | `search_queries` | 1–3 atomic queries, **one conjunct each** (entity vs intent vs product class — do not glue `Usagi rabbit food`) |
-| `query_source` | `llm` \| `normalize` \| `fallback` — set by `query_generator` |
-| `signals_trusted` | Consumer bit (set by `research_ingest`): `false` if fallback queries or no Tavily items this turn |
+| `query_source` | `llm` \| `normalize` \| `fallback` — set by the `research` tool's query-gen step |
+| `signals_trusted` | Consumer bit (set by the `research` tool): `false` if fallback queries or no Tavily items this turn |
 
-Follow-up turns: `route_intent` / `query_generator` see `recent_thread`. A short sense pick after a fact question stays `chat`, skips the cheap `normalize` path (so `Chiikawa` does not become `Chiikawa Hong Kong`), and rewrites queries from the prior question. The **set** must still cover that prior intent (e.g. 兔糧 / favorite food) plus the new sense; a JP entity query such as `ちいかわ うさぎ` may be one slot, not a substitute for the food/feed queries. **One search hop per user turn** — no loop-until-enough.
+Follow-up turns: the agent sees the trimmed live thread; the query-gen sub-agent rewrites queries from prior context. The **set** must still cover the prior intent (e.g. 兔糧 / favorite food) plus the new sense; a JP entity query such as `ちいかわ うさぎ` may be one slot, not a substitute for the food/feed queries. **One search hop per `research` call** — no loop-until-enough.
 
 Example (market-only turn — no catalog):
 
@@ -105,28 +98,9 @@ Example (market-only turn — no catalog):
 }
 ```
 
-### `research` — product catalog (shipped with K3 matcher)
+### `research` — product catalog (K3 matcher)
 
-Same `research` object / `ResearchFlags` — catalog path is independent of market facts:
-
-| Field | Meaning |
-|-------|---------|
-| `need_product` | Turn needs user-owned catalog retrieve → `product_matcher` |
-| `sell_intent` | `explicit` \| `implicit` \| `none` |
-| `product_surface` | Short noun phrase for catalog search (when `need_product`) |
-
-Example (sell explicit — catalog path, market optional):
-
-```json
-{
-  "need_facts": false,
-  "need_product": true,
-  "sell_intent": "explicit",
-  "product_surface": "SKU-2048"
-}
-```
-
-`need_facts` and `need_product` are **independent** — both may be true in one turn.
+Catalog retrieve now runs inside `propose_angles` whenever the tool executes — the agent's tool choice replaced the `need_product` / `sell_intent` / `product_surface` classifier flags (deleted with `ResearchFlags`, ADR 0064). The matcher's ambiguity contract is unchanged: no confident primary → `product_clarify`, never draft on a guess.
 
 ### `brief` extension (planned)
 
@@ -162,22 +136,17 @@ String values are zh-HK user-facing copy in production; ellipses here are placeh
 
 ---
 
-## Node payload budget
+## Payload budget (per tool / node)
 
-| Node | Include | Exclude |
-|------|---------|---------|
-| `route_intent` | `company_name` | voice, products, signals |
-| `query_generator` | `company_name`, `need_product` | full context |
-| `chat` | `voice.roast_level`, `research_signals[:8]`, optional `primary_product` if resolved | full voice_pack, catalog |
-| `trend_searcher` | `company_name`, `audience_catalog`, `signals[:20]` | products |
-| `product_matcher` | *(no LLM)* `company_id` + queries | — |
-| `brainstormer` | `voice_pack`, `audience_catalog`, `signals[:8]`, `primary_product?`, `related_products[:2]`, pains from extract | raw profile JSONB |
-| `executor_post` | `voice_pack`, `active_persona`, `primary_product`, `signals[:8]`, brief | full catalog |
+| Consumer | Include | Exclude |
+|----------|---------|---------|
+| `session_agent` payload | slim company, attachments digests, thread window | raw profile JSONB |
+| `research` tool | `company_name`, entity hint | full context |
+| `propose_angles` brief gen | `voice_pack`, `audience_catalog`, `signals[:8]`, `primary_product?`, `related_products[:2]`, pains from extract | raw profile JSONB |
+| `draft_post` | `voice_pack`, `active_persona`, `primary_product`, `signals[:8]`, brief | full catalog |
 | `reviewer` | `voice_pack`, draft, `primary_product?`, ids | catalog, history |
-| `edit_copy` | `voice_pack`, `primary_product?`, allowed signal/product ids | company blob |
-| `executor_image_plan` | `company_name`, `product_name?`, roast mood | full voice_pack |
-
-Implementation target: `node_payload(node, state)` in `internal/session/knowledge_payload.py`.
+| `revise_draft` | `voice_pack`, `primary_product?`, allowed signal/product ids | company blob |
+| `plan_image` | `company_name`, `product_name?`, roast mood | full voice_pack |
 
 ---
 
@@ -199,7 +168,7 @@ Draft schema (planned): `product_context_ids` on `DraftOut` / `EditOut`; persist
 
 ## Current code (shipped baseline)
 
-Today `load_context` emits top-level `voice_pack` + `audience_catalog` and identity-only `company_context` (K1). `trend_searcher` writes top-level `ranked_signals` + `trend_notes` (K2). `product_matcher` (no LLM) resolves `primary_product` with org-wins cover + hybrid lexical/vector retrieve (K4); ambiguous matches route to `chat` via `product_clarify`. When `ranked_signals` exist, it also runs a **signal-keyed** retrieve whose hits feed `related_products` only — never primary or clarify ([ADR 0040](../adr/0040-signal-keyed-product-retrieve.md)).
+Today `propose_angles` (`run_propose_angles` in `internal/session/draft_harness.py`) emits top-level `voice_pack` + `audience_catalog` and the agent payload carries identity-only `company_context` (K1). Its signal-rank step writes top-level `ranked_signals` + `trend_notes` (K2). The catalog-match step (no LLM) resolves `primary_product` with org-wins cover + hybrid lexical/vector retrieve (K4); ambiguous matches return `product_clarify` for the agent to ask. When `ranked_signals` exist, it also runs a **signal-keyed** retrieve whose hits feed `related_products` only — never primary or clarify ([ADR 0040](../adr/0040-signal-keyed-product-retrieve.md)).
 
 ---
 

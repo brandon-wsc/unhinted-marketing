@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from internal.session import ingest as ingest_mod
 from internal.session import nodes as N
-from internal.session.io import IntentRoute
+from internal.session import research_harness as RH
+from internal.session.context import session_db
 from internal.session.state import MODE_CHAT
 
 
@@ -134,18 +136,18 @@ async def test_recap_no_credentials(no_llm: None, monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_route_intent_payload_includes_thread_summary(
+async def test_session_agent_payload_includes_thread_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     captured: dict[str, str] = {}
 
-    async def fake_complete_json(**kwargs):
-        captured["user"] = kwargs["user"]
-        return IntentRoute(intent="chat", rationale="x").model_dump_json()
+    async def fake_stream(*, user_prompt, session_id, deps, extra_tools=()):
+        captured["user"] = user_prompt
+        return "收到"
 
-    monkeypatch.setattr(N, "complete_json", fake_complete_json)
-    await N.route_intent(
+    monkeypatch.setattr(N.SA, "stream_session_agent", fake_stream)
+    out = await N.session_agent(
         _state(
             research_rule_pass=True,
             thread_summary="之前傾緊 Chiikawa 兔糧",
@@ -154,54 +156,42 @@ async def test_route_intent_payload_includes_thread_summary(
     )
     payload = json.loads(captured["user"])
     assert payload["thread_summary"] == "之前傾緊 Chiikawa 兔糧"
+    assert out["messages"][-1]["content"] == "收到"
 
 
 @pytest.mark.asyncio
-async def test_query_generator_payload_includes_thread_summary(
+async def test_research_payload_includes_thread_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    """ADR 0064 — the research tool's query-gen payload carries the recap."""
     captured: dict[str, str] = {}
 
     async def fake_agent(payload, _deps):
         captured["user"] = payload
         return None  # falls through to the fallback path
 
-    monkeypatch.setattr(N.RH, "run_query_generator_agent", fake_agent)
-    await N.query_generator(
-        _state(
-            messages=[
-                {"role": "user", "content": "usagi想食嘅兔糧"},
-                {"role": "assistant", "content": "你講邊個 Usagi？"},
-                {"role": "user", "content": "Chiikawa"},
-            ],
-            research={"entity_surface": "Chiikawa", "need_facts": True},
-            thread_summary="之前研究過兔糧",
-        )
+    async def _no_pg(*_a, **_k):
+        return []
+
+    async def _no_tavily(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(RH, "run_query_generator_agent", fake_agent)
+    monkeypatch.setattr(RH, "list_top_signals", _no_pg)
+    monkeypatch.setattr(ingest_mod, "fetch_and_upsert_tavily", _no_tavily)
+    state = _state(
+        messages=[
+            {"role": "user", "content": "usagi想食嘅兔糧"},
+            {"role": "assistant", "content": "你講邊個 Usagi？"},
+            {"role": "user", "content": "Chiikawa"},
+        ],
+        research={"entity_surface": "Chiikawa", "need_facts": True},
+        thread_summary="之前研究過兔糧",
     )
+    with session_db(AsyncMock()):
+        await RH.run_research_tool(N._research_in_payload(state, "Chiikawa"))
     payload = json.loads(captured["user"])
     assert payload["thread_summary"] == "之前研究過兔糧"
-
-
-@pytest.mark.asyncio
-async def test_chat_payload_includes_thread_summary(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    captured: dict[str, str] = {}
-
-    async def fake_stream(*, user_prompt, session_id, deps):
-        captured["user"] = user_prompt
-        return "收到"
-
-    monkeypatch.setattr(N, "stream_chat_reply", fake_stream)
-    out = await N.chat(
-        _state(
-            messages=[{"role": "user", "content": "頭先嗰個再講吓"}],
-            thread_summary="之前傾過出帖",
-        )
-    )
-    payload = json.loads(captured["user"])
-    assert payload["thread_summary"] == "之前傾過出帖"
-    assert out["messages"][-1]["content"] == "收到"
 
 
 def test_live_window_is_unsummarized_tail() -> None:
@@ -232,45 +222,46 @@ def test_live_window_capped_when_recap_keeps_failing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_route_intent_recent_thread_is_live_tail(
+async def test_session_agent_history_is_live_tail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     captured: dict[str, str] = {}
 
-    async def fake_complete_json(**kwargs):
-        captured["user"] = kwargs["user"]
-        return IntentRoute(intent="chat", rationale="x").model_dump_json()
-
-    monkeypatch.setattr(N, "complete_json", fake_complete_json)
-    msgs = _msgs(14)
-    await N.route_intent(_state(research_rule_pass=True, messages=msgs))
-    payload = json.loads(captured["user"])
-    assert payload["recent_thread"] == [
-        {"role": m["role"], "content": m["content"]} for m in msgs
-    ]
-
-
-@pytest.mark.asyncio
-async def test_chat_history_is_live_tail(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    captured: dict[str, str] = {}
-
-    async def fake_stream(*, user_prompt, session_id, deps):
+    async def fake_stream(*, user_prompt, session_id, deps, extra_tools=()):
         captured["user"] = user_prompt
         return "收到"
 
-    monkeypatch.setattr(N, "stream_chat_reply", fake_stream)
+    monkeypatch.setattr(N.SA, "stream_session_agent", fake_stream)
+    msgs = _msgs(14)
+    await N.session_agent(_state(research_rule_pass=True, messages=msgs))
+    payload = json.loads(captured["user"])
+    assert payload["history"] == msgs
+
+
+@pytest.mark.asyncio
+async def test_session_agent_history_skips_summarized_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    captured: dict[str, str] = {}
+
+    async def fake_stream(*, user_prompt, session_id, deps, extra_tools=()):
+        captured["user"] = user_prompt
+        return "收到"
+
+    monkeypatch.setattr(N.SA, "stream_session_agent", fake_stream)
     msgs = _msgs(20)
-    await N.chat(_state(messages=msgs, summary_upto=8))
+    await N.session_agent(_state(messages=msgs, summary_upto=8))
     payload = json.loads(captured["user"])
     assert payload["history"] == msgs[8:]
 
 
 @pytest.mark.asyncio
-async def test_query_generator_fallback_hint_stays_last_six(
-    no_llm: None, monkeypatch: pytest.MonkeyPatch
+async def test_research_fallback_hint_stays_last_six(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """ADR 0064 — the fallback hint joins prior user turns from the last-6 window."""
     captured: dict[str, str] = {}
 
     def fake_fallback(entity, user, *, max_len: int = 160):
@@ -278,21 +269,36 @@ async def test_query_generator_fallback_hint_stays_last_six(
         captured["hint"] = user
         return ["q-fallback"]
 
-    monkeypatch.setattr(N, "fallback_search_queries", fake_fallback)
+    async def _no_agent(payload, _deps):
+        return None
+
+    async def _no_pg(*_a, **_k):
+        return []
+
+    async def _no_tavily(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(RH, "fallback_search_queries", fake_fallback)
+    monkeypatch.setattr(RH, "run_query_generator_agent", _no_agent)
+    monkeypatch.setattr(RH, "list_top_signals", _no_pg)
+    monkeypatch.setattr(ingest_mod, "fetch_and_upsert_tavily", _no_tavily)
     msgs = [
         {"role": "user", "content": "oldest-topic-xyzzy"},
         {"role": "assistant", "content": "ans-0"},
         *_msgs(6, start=10),
     ]
-    out = await N.query_generator(
-        _state(
-            messages=msgs,
-            research={"entity_surface": "Chiikawa", "need_facts": True},
-        )
+    state = _state(
+        messages=msgs,
+        research={"entity_surface": "Chiikawa", "need_facts": True},
     )
-    assert out["research"]["query_source"] == N.QUERY_SOURCE_FALLBACK
+    with session_db(AsyncMock()):
+        result = await RH.run_research_tool(
+            N._research_in_payload(state, "Chiikawa")
+        )
+    assert (result.state_update or {})["research"]["query_source"] == (
+        RH.QUERY_SOURCE_FALLBACK
+    )
     assert captured["entity"] == "Chiikawa"
-    # The hint joins prior user turns from the last-6 window only.
     assert "oldest-topic-xyzzy" not in captured["hint"]
     assert "msg-10" in captured["hint"]
 
@@ -319,8 +325,7 @@ def test_thread_recap_edges() -> None:
 
     edges = {(e.source, e.target) for e in build_session_graph().get_graph().edges}
     assert ("fast_rule_checker", "thread_recap") in edges
-    assert ("thread_recap", "route_intent") in edges
-    assert ("fast_rule_checker", "route_intent") not in edges
+    assert ("thread_recap", "session_agent") in edges
 
 
 def test_graph_values_carries_recap_pair() -> None:

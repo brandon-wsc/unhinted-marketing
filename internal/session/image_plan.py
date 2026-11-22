@@ -212,7 +212,13 @@ async def _stage_pending_image_draft(
             "pending_confirm": False,
         }
     )
-    await graph.aupdate_state(config, graph_values, as_node="executor_image_plan")
+    # ADR 0064: the image-plan vertex is gone — re-seat through session_agent
+    # with agent_next so the whitelist router re-parks at executor_image_gen.
+    await graph.aupdate_state(
+        config,
+        {**graph_values, "agent_next": "executor_image_gen"},
+        as_node="session_agent",
+    )
 
     return {
         "revision": rev,

@@ -406,6 +406,58 @@ async def test_session_research(client, db_session) -> None:
     assert turn["query_source"] == "llm"
     assert turn["signals_trusted"] is True
 
+    # ADR 0064 — under the agent topology the research tool's output lands
+    # inside the session_agent step; a plain-reply step must not clobber it.
+    turn2 = uuid.uuid4()
+    db_session.add(
+        _step(
+            session_id=session_id,
+            turn_id=turn2,
+            seq=0,
+            node="session_agent",
+            output_keys=["research", "source_signal_ids", "research_signals"],
+            output={
+                "source_signal_ids": ["sig-a1"],
+                "search_query": "hk heat wave",
+                "research": {
+                    "search_queries": ["hk heat wave"],
+                    "query_source": "llm",
+                    "signals_trusted": True,
+                },
+                "research_signals": [
+                    {
+                        "signal_id": "sig-a1",
+                        "source": "pg",
+                        "title": "Heat wave",
+                        "metrics": {"query": "hk heat wave"},
+                    }
+                ],
+            },
+        )
+    )
+    db_session.add(
+        _step(
+            session_id=session_id,
+            turn_id=turn2,
+            seq=1,
+            node="session_agent",
+            output_keys=["messages"],
+            output={"messages": [{"role": "assistant", "content": "hi"}]},
+        )
+    )
+    await db_session.commit()
+
+    res = await client.get(f"/api/admin/sessions/{session_id}/research", headers=headers)
+    assert res.status_code == 200, res.text
+    turn2_body = next(t for t in res.json()["turns"] if t["turn_id"] == str(turn2))
+    assert turn2_body["ran_research_ingest"] is True
+    assert turn2_body["search_queries"] == ["hk heat wave"]
+    assert turn2_body["query_source"] == "llm"
+    assert turn2_body["signals_trusted"] is True
+    assert turn2_body["source_signal_ids"] == ["sig-a1"]
+    assert len(turn2_body["signals"]) == 1
+    assert turn2_body["signals"][0]["query"] == "hk heat wave"
+
     res = await client.get(f"/api/admin/sessions/{uuid.uuid4()}/research", headers=headers)
     assert res.status_code == 404
 

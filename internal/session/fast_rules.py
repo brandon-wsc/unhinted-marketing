@@ -12,7 +12,7 @@ QUERY_SOURCE_LLM = "llm"
 QUERY_SOURCE_NORMALIZE = "normalize"
 QUERY_SOURCE_FALLBACK = "fallback"
 
-# Pure greetings / product-howto — skip Tavily / query_generator (regex fallback).
+# Pure greetings / product-howto — skip Tavily / research (regex fallback).
 _SKIP_RESEARCH = re.compile(
     r"("
     r"^你好[啊阿嗎嘛]?[!！.。]*$"
@@ -105,7 +105,7 @@ def fallback_search_queries(
     *,
     max_len: int = 160,
 ) -> list[str]:
-    """Deterministic Tavily queries when query_generator LLM is unavailable.
+    """Deterministic Tavily queries when the research query-gen LLM is unavailable.
 
     Never paste mixed-script ``entity_surface`` (e.g. ``usagi 兔糧``) as-is.
     Split Latin entity vs glossed CJK product nouns — do not glue into one
@@ -178,7 +178,7 @@ def normalize_search_query(text: str, *, max_len: int = 160) -> str | None:
     """Cheap rewrite only when text is already keyword-like; None = need LLM.
 
     Spoken Cantonese / full clauses must NOT become Tavily queries (e.g.
-    ``usagi想食嘅兔糧`` → None so query_generator can emit atomic keywords).
+    ``usagi想食嘅兔糧`` → None so the query-gen sub-agent emits atomic keywords).
     Mixed Latin+CJK entity pastes (``usagi 兔糧``) also force LLM expansion.
     """
     raw = " ".join((text or "").split())
@@ -228,7 +228,7 @@ def normalize_search_query(text: str, *, max_len: int = 160) -> str | None:
 
 # ADR 0062 / ADR 0003 — pre-agent confirm intercept. Confirm-adjacent wording
 # in PREVIEW mode routes to ack_confirm deterministically; it never reaches
-# the model. Same phrase gate the legacy ``_heuristic_intent`` used, plus the
+# the model. Same phrase gate the pre-cutover intent heuristic used, plus the
 # status-check wording ADR 0062 names (「搞掂未」).
 CONFIRM_PHRASES = ("可以出", "confirm", "publish", "發佈", "发布", "搞掂未")
 

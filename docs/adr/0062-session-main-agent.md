@@ -1,6 +1,6 @@
 # ADR 0062 — Session main agent: collapse the cognition pipeline; supersedes nothing yet
 
-- **Status:** Accepted (draft open questions resolved 2026-11-21 — see §Resolved questions)
+- **Status:** Accepted (draft open questions resolved 2026-11-21 — see §Resolved questions; `SESSION_MAIN_AGENT` rollout flag removed and legacy topology deleted by [ADR 0064](./0064-legacy-topology-cutover.md))
 - **Date:** 2026-11-21
 - **Related:** [ADR 0061](./0061-create-agent-inner-loop.md) (inner loop is `create_agent`); [ADR 0009](./0009-research-gate-and-tavily-ingest.md) (research gate); [ADR 0028](./0028-angle-pick-before-draft.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park + direction change); [ADR 0016](./0016-queue-send-while-turn-in-flight.md) + [ADR 0035](./0035-queue-then-interrupt.md) (queue/interrupt semantics); [ADR 0003](./0003-confirm-without-llm.md) (Confirm stays HTTP); [ADR 0004](./0004-stop-discard-and-image-resume.md) (Stop → abort, no blind resume); [ADR 0047](./0047-session-file-attachments.md) (`read_attachment`); [ADR 0057](./0057-thread-recap-summary.md) (thread recap)
 
