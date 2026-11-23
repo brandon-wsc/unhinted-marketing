@@ -22,8 +22,9 @@ Release-line patches review `origin/release/vX.Y...HEAD` instead (ADR 0059).
 
 ### 1. Pin the diff
 
-`git fetch origin main`, then `git log <point>..HEAD --oneline` and
-`git diff <point>...HEAD`. Confirm `<point>` resolves
+`git fetch origin` for the ref you're diffing against, then
+`git log <point>..HEAD --oneline` and `git diff <point>...HEAD`.
+Confirm `<point>` resolves
 (`git rev-parse <point>`) and the diff is non-empty — a bad ref or empty
 diff fails here, not inside two sub-agents.
 
@@ -106,6 +107,6 @@ clean or every finding is accepted:
 git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
 ```
 
-The hook accepts the stamp while it stays an ancestor of HEAD; rebase or
-amend onto a new line of history invalidates it, so re-run the review after
-reshaping the branch.
+The hook accepts the stamp while it stays an ancestor of HEAD — new
+commits on top keep it valid; rebase or amend onto a new line of history
+invalidates it, so re-run the review after reshaping the branch.

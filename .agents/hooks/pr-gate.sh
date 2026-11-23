@@ -14,11 +14,12 @@ cd "${DEVIN_PROJECT_DIR:-.}" || exit 0
 
 input=$(cat)
 
+command -v jq >/dev/null 2>&1 || exit 0
 GIT_DIR=$(git rev-parse --git-dir 2>/dev/null) || exit 0
 SICKO_STAMP="$GIT_DIR/comment-sicko-stamp"
 GATED_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+create'
 
-stamp_head() {
+stamp_sicko() {
   git rev-parse HEAD > "$SICKO_STAMP" 2>/dev/null
 }
 
@@ -36,8 +37,9 @@ gate_reason() {
       echo "$name has not run on this branch. $run_hint"
       return
     fi
-    if ! git merge-base --is-ancestor "$(cat "$stamp")" HEAD 2>/dev/null; then
-      echo "$name last stamped $(cat "$stamp"), which is not an ancestor of HEAD. $rerun_hint"
+    stamped=$(cat "$stamp")
+    if ! git merge-base --is-ancestor "$stamped" HEAD 2>/dev/null; then
+      echo "$name last stamped $stamped, which is not an ancestor of HEAD. $rerun_hint"
       return
     fi
   done
@@ -50,7 +52,7 @@ if [ -n "$event" ]; then
     PostToolUse)
       profile=$(printf '%s' "$input" | jq -r '.tool_input.profile // empty')
       success=$(printf '%s' "$input" | jq -r '.tool_response.success // false')
-      [ "$profile" = "comment-sicko" ] && [ "$success" = "true" ] && stamp_head
+      [ "$profile" = "comment-sicko" ] && [ "$success" = "true" ] && stamp_sicko
       ;;
     PreToolUse)
       cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
@@ -69,8 +71,8 @@ else
     else
       echo '{"permission": "allow"}'
     fi
-  else
-    stamp_head
+  elif printf '%s' "$input" | jq -e . >/dev/null 2>&1; then
+    stamp_sicko
   fi
 fi
 

@@ -2,7 +2,7 @@
 
 Short map for coding agents. Prefer these sources over inventing parallel docs or shapes.
 
-Execution conventions live in `.agents/skills/` — `git-conventions` (branch/commit/review flags), `no-comments` + `code-review` (the two pre-PR passes the pr-gate hook stamps), `open-pr` (PR open run order + PR rules), `alembic-migrations`, `web-ui-system`, `repo-commands`. Load the matching `SKILL.md` before the work; do not keep a second copy in harness-specific packs (`.cursor/rules`, `CLAUDE.md`, and similar).
+Execution conventions live in `.agents/skills/` — `git-conventions` (branch/commit/review flags), `no-comments` + `code-review` (the two pre-PR passes the pr-gate hook requires stamped), `open-pr` (PR open run order + PR rules), `alembic-migrations`, `web-ui-system`, `repo-commands`. Load the matching `SKILL.md` before the work; do not keep a second copy in harness-specific packs (`.cursor/rules`, `CLAUDE.md`, and similar).
 
 ## What this is
 
