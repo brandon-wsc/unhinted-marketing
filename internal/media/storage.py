@@ -426,6 +426,10 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
         try:
             _put_local_sync(key=key, data=data)
         except Exception:
+            # audit-allow(ERR-01): the S3 primary put already succeeded and
+            # dual_s3_copied reports that copy — the local mirror under a
+            # dual snapshot is best-effort, so a mirror failure stays a
+            # warning rather than failing the whole put.
             logger.warning("dual-write local put failed for key=%s", key, exc_info=True)
     return _PutOutcome(url=public_url_for(key, snap), dual_s3_copied=dual_s3_copied)
 
