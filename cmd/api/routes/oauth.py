@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """OAuth authorization-server endpoints (ADR 0051 §2–§4).
 
 ``GET /api/oauth/authorize`` validates the client + PKCE + resource, then

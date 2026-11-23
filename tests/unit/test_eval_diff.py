@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """eval_diff delta math + thresholds — pure dicts, no live keys."""
 
 from __future__ import annotations

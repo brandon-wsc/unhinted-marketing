@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """Instance settings seeding + Meta BYO creds (ADR 0026 / ADR 0032) — mocked repos."""
 
 from __future__ import annotations

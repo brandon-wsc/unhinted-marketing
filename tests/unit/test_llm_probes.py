@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false, reportUnnecessaryTypeIgnoreComment=false
 """Parse + cache helpers for BYOK model-list proxy (no live network)."""
 
 from __future__ import annotations

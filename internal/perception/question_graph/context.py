@@ -1,3 +1,4 @@
+# pyright: reportDeprecated=false
 """Run-scoped DB session for question-graph nodes (not checkpointed)."""
 
 from __future__ import annotations

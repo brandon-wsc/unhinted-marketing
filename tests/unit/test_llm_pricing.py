@@ -1,3 +1,4 @@
+# pyright: reportOptionalOperand=false
 """USD estimates: LiteLLM cost map first, static gap-fill — never guessed."""
 
 from __future__ import annotations

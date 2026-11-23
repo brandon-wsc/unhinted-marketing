@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Periodic scheduler: enqueues pipeline jobs onto the Postgres queue (ADR 0039).
 
 The scheduler no longer runs pipelines itself — each tick inserts deduped rows

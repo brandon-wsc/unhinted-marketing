@@ -1,3 +1,4 @@
+# pyright: reportOptionalIterable=false, reportOptionalMemberAccess=false
 """Schema tests for session file attachments (ADR 0047 §1 + §13).
 
 The `attachments`, `document_chunks` and `attachment_sessions` tables — and the

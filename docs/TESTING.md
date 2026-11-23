@@ -75,7 +75,7 @@ Workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — runs on 
 | `contract` | `python -m scripts.check_contract_drift <base> <head>` — contract-surface diffs must carry `docs/adr/` or `docs/STATUS.md` (PRs only; `contract-exempt` label skips) |
 | `deps` | Dependency locks cover pyproject + `pip-audit` |
 | `secrets` | `gitleaks` full-history scan (`.gitleaks.toml` allowlists the exact test-fixture values only) |
-| `lint` | `ruff check .` (incl. C901/PLR0912/PLR0915 with the pyproject debt baseline) + `python -m scripts.check_zone_boundary` + `semgrep` web api-transport boundary |
+| `lint` | `ruff check .` (incl. C901/PLR0912/PLR0915 + ANN/TC/RET/ARG/TRY/PERF/FBT/PLR0913/EM with the pyproject debt baseline) + `basedpyright` (strict; see `pyrightconfig.json`, per-file pragma baseline) + `python -m scripts.check_zone_boundary` + `semgrep` web api-transport boundary |
 | `backend-unit` | `pytest tests/unit` + utils cov ≥85%; session nodes mock-LLM cov ≥70% |
 | `backend-api` | `pgvector/pgvector:pg18` service + `pytest tests/api` + routes cov ≥70% |
 | `frontend` | `pnpm install --frozen-lockfile` → `pnpm run lint` (Biome) → `pnpm run test:coverage` → `pnpm run build` |

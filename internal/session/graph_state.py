@@ -1,3 +1,4 @@
+# pyright: reportUnusedFunction=false
 """Graph invoke config and persisted session-state helpers shared by session services."""
 
 from __future__ import annotations

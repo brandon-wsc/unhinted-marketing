@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Company settings routes — voice knobs + exemplar promote (knowledge K1/K5)."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# pyright: reportCallIssue=false, reportUnnecessaryIsInstance=false
 """Publish approval queue — member Confirm parks for owner/admin review (ADR 0041).
 
 Traditional HTTP, mirroring the product-proposal approve/reject plane

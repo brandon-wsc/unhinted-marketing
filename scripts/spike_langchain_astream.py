@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportIncompatibleMethodOverride=false
 """Spike: verify LangChain `astream` semantics for the `complete_json` seam.
 
 Keyless. Three layers:

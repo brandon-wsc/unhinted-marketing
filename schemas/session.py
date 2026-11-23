@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -128,7 +128,7 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     created_at: datetime
-    metadata: dict = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
     # Chats forked from this message (ADR 0017). Empty for most messages.
     forks: list[ForkRef] = Field(default_factory=list)
     # ADR 0047 — digest chips for metadata.attachment_ids refs.
@@ -171,7 +171,7 @@ class PostMessageResponse(BaseModel):
     revision: int | None = None
     pending_confirm: bool = False
     approval_token: str | None = None
-    events: list[dict] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class StopSessionRequest(BaseModel):
@@ -208,7 +208,7 @@ class ChooseAngleResponse(BaseModel):
     revision: int | None = None
     pending_confirm: bool = False
     approval_token: str | None = None
-    events: list[dict] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ResumeImageRequest(BaseModel):
@@ -225,7 +225,7 @@ class ResumeImageResponse(BaseModel):
     revision: int | None = None
     pending_confirm: bool = False
     approval_token: str | None = None
-    events: list[dict] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ConfirmSessionRequest(BaseModel):
@@ -269,12 +269,12 @@ class SessionMediaListResponse(BaseModel):
 
 
 class UpdateImagePlanRequest(BaseModel):
-    plan: dict = Field(default_factory=dict)
+    plan: dict[str, Any] = Field(default_factory=dict)
 
 
 class AddSessionImageRequest(BaseModel):
     format: Literal["single", "comic_4panel"] | str = "single"
-    plan: dict | None = None
+    plan: dict[str, Any] | None = None
 
 
 class PreviewMediaMutationResponse(BaseModel):
@@ -310,7 +310,7 @@ class AttachmentOut(BaseModel):
     content_type: str
     status: AttachmentStatus
     owner_scope: AttachmentScope
-    doc_profile: dict = Field(default_factory=dict)
+    doc_profile: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
     created_at: datetime
 
@@ -349,4 +349,4 @@ class SessionEvent(BaseModel):
     """SSE / turn event envelope. Known `type` values: schemas.contracts.SessionEventType."""
 
     type: str
-    data: dict = Field(default_factory=dict)
+    data: dict[str, Any] = Field(default_factory=dict)

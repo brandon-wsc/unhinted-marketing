@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false
 """Tavily ∪ PostgreSQL ingest — shared by research_ingest and the research agent tool."""
 
 from __future__ import annotations

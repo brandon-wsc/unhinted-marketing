@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportInvalidTypeForm=false, reportOptionalSubscript=false, reportReturnType=false
 """ADR 0062 session_agent vertex + route — mocked LLM, no Postgres."""
 
 from __future__ import annotations

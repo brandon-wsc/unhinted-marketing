@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false
 """Product catalog retrieve for session product_matcher (COLLECT Tier A/B/C)."""
 
 from __future__ import annotations

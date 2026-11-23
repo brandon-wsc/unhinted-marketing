@@ -1,3 +1,4 @@
+# pyright: reportInvalidTypeForm=false, reportReturnType=false
 """ADR 0062 image_harness — plan_image tool body, mocked LLM."""
 
 from __future__ import annotations

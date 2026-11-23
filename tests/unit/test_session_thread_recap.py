@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """thread_recap node (ADR 0057) — deterministic trigger, incremental fold, degrade."""
 
 from __future__ import annotations
@@ -168,7 +169,7 @@ async def test_research_payload_includes_thread_summary(
 
     async def fake_agent(payload, _deps):
         captured["user"] = payload
-        return None  # falls through to the fallback path
+        return  # falls through to the fallback path
 
     async def _no_pg(*_a, **_k):
         return []

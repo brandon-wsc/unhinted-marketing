@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false, reportUnusedFunction=false
 """Session LangGraph nodes — DB + LiteLLM with heuristic fallbacks."""
 
 from __future__ import annotations

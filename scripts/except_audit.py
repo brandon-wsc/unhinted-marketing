@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """Advisory except-handler audit — LLM-judged, never blocks.
 
 Port of cardex's audit-gate (docs/audit-rules.md, ADR 0010 over there):

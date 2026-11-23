@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryComparison=false
 """Parse flexible CSV / Excel product imports into row dicts."""
 
 from __future__ import annotations

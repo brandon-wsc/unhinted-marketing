@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """Media storage (ADR 0024 + 0025) — local disk + S3 driver via snapshot, not env."""
 
 from __future__ import annotations

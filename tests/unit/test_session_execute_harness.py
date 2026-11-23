@@ -1,3 +1,4 @@
+# pyright: reportInvalidTypeForm=false, reportReturnType=false
 """Execute harness (ADR 0060) — scripted chat models, allowlist, DraftOut/EditOut, recorder.
 
 ``bind_tools`` + output-as-tool loop: the model finishes by "calling"

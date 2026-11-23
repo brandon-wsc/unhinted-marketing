@@ -7,6 +7,8 @@ description: Repo command index for Unhinted — install, unit tests, session-gr
 
 ```bash
 pip install -e ".[dev]"
+ruff check .                   # lint incl. ANN/TC/TRY/FBT/PLR0913/EM (debt: pyproject per-file-ignores)
+basedpyright                   # strict type-check (debt: per-file `# pyright:` pragmas; config: pyrightconfig.json)
 pytest tests/unit
 pytest tests/unit/test_session_nodes.py tests/unit/test_session_routing.py \
  tests/unit/test_session_angle_gate.py tests/unit/test_session_trace.py \

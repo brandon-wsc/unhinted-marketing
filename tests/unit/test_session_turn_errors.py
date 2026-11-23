@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAssignmentType=false, reportOptionalMemberAccess=false
 """Graph-turn error handling must not lazy-load an expired Session row."""
 
 from __future__ import annotations
@@ -117,7 +118,7 @@ async def test_invoke_graph_node_error_does_not_touch_expired_session() -> None:
             _duration,
         ) = await _invoke_graph(
             db,
-            session,  # type: ignore[arg-type]
+            session,
             graph_input={},
             user_content="幫我睇下市場",
             message_dicts=[{"role": "user", "content": "幫我睇下市場"}],
@@ -162,7 +163,7 @@ async def test_invoke_graph_llm_error_still_surfaces_provider_copy() -> None:
             _duration,
         ) = await _invoke_graph(
             db,
-            session,  # type: ignore[arg-type]
+            session,
             graph_input={},
             user_content="hello",
             message_dicts=[{"role": "user", "content": "hello"}],
@@ -253,7 +254,7 @@ async def test_registry_second_begin_raises_in_flight() -> None:
     session_id = uuid.uuid4()
     entry = await session_turn_registry.begin(
         session_id,
-        task=asyncio.current_task(),  # type: ignore[arg-type]
+        task=asyncio.current_task(),
         pre_state={},
         user_message_id=uuid.uuid4(),
     )
@@ -261,7 +262,7 @@ async def test_registry_second_begin_raises_in_flight() -> None:
         with pytest.raises(TurnInFlightError):
             await session_turn_registry.begin(
                 session_id,
-                task=asyncio.current_task(),  # type: ignore[arg-type]
+                task=asyncio.current_task(),
                 pre_state={},
                 user_message_id=uuid.uuid4(),
             )

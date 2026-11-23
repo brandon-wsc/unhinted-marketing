@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Platform privilege ladder + gate (ADR 0005)."""
 
 from types import SimpleNamespace

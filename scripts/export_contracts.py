@@ -1,3 +1,4 @@
+# pyright: reportDeprecated=false, reportOptionalMemberAccess=false
 """Export OpenAPI + JSON Schema contract mirrors under docs/.
 
 Usage (repo root, after `pip install -e ".[dev]"`):

@@ -1,3 +1,4 @@
+# pyright: reportOperatorIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportRedeclaration=false, reportUnnecessaryIsInstance=false
 """Admin read APIs (ADR 0005 / Trace viewer) — gated by platform level, never tenant RBAC."""
 
 import uuid

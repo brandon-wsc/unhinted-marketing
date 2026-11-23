@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Unit tests for product catalog retrieve + org-wins cover + hybrid merge."""
 
 from types import SimpleNamespace

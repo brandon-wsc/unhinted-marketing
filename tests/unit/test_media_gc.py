@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Eager media GC on session delete (ADR 0024 §5) — best-effort, refcount-aware."""
 
 from __future__ import annotations

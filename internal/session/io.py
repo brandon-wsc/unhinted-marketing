@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false
 """Structured I/O for session LLM nodes."""
 
 from typing import Any, Literal

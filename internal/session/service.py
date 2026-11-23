@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAssignmentType=false, reportAttributeAccessIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportReturnType=false, reportUnnecessaryComparison=false, reportUnnecessaryIsInstance=false
 """Session service: persist rows + invoke LangGraph with DB context."""
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -424,8 +425,10 @@ async def _repark_graph(db: AsyncSession, session: Session, kind: ParkKind) -> N
     """Re-seat the interrupt for `kind` (module-level fns stay patch points)."""
     if kind == "angle":
         await _repark_graph_at_angle_gate(db, session)
-    else:
+    elif kind == "image":
         await _repark_graph_at_image_interrupt(db, session)
+    else:
+        assert_never(kind)
 
 
 def _park_flag_data(kind: ParkKind | None) -> dict[str, bool]:

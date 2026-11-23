@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportCallIssue=false, reportUnnecessaryTypeIgnoreComment=false, reportUnusedImport=false
 """LiteLLM routing — credentials from the per-turn resolver (ADR 0020)."""
 
 from __future__ import annotations

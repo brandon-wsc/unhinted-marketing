@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 import uuid
 from datetime import UTC, datetime
 

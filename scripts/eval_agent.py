@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportDeprecated=false
 """On-demand live-LLM eval of session harness nodes.
 
 Not a PR gate. Same command for humans and coding agents.

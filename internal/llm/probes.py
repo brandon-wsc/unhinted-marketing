@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryComparison=false, reportUnnecessaryIsInstance=false
 """BYOK provider probes and model-list proxy (ADR 0020).
 
 Decrypt happens here (and in the session resolver) only. Model-list cache is

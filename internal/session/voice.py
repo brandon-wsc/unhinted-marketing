@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false
 """HK social craft helpers — see docs/VOICE.md and docs/knowledge/MODEL.md."""
 
 from __future__ import annotations

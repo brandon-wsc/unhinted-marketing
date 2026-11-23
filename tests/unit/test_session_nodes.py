@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportInvalidTypeForm=false, reportOptionalMemberAccess=false, reportReturnType=false
 """Session LangGraph nodes with mocked LLM / repos — no live API, no Postgres."""
 
 from __future__ import annotations

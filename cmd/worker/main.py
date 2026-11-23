@@ -1,3 +1,4 @@
+# pyright: reportGeneralTypeIssues=false
 """Worker CLI + service: job queue serve mode, hot search ingest, question
 generation, news promotion, admin grants."""
 

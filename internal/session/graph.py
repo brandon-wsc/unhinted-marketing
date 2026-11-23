@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Compile the session LangGraph (ADR 0062/0064 agent topology + outer guarantees)."""
 
 from __future__ import annotations

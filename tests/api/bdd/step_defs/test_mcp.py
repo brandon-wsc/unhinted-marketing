@@ -1,3 +1,4 @@
+# pyright: reportPossiblyUnboundVariable=false
 """Step defs for features/mcp.feature — ADR 0051 remote MCP server.
 
 The invented contract (routes, seams, result shapes) is documented in

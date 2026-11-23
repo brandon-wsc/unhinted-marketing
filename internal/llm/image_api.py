@@ -1,3 +1,4 @@
+# pyright: reportOptionalMemberAccess=false
 """Compat image HTTP shape — catalog ``/images`` vs OpenAI ``/images/generations``.
 
 ``openai_compatible`` clones are not a brand. When ``GET {api_base}/images/models``

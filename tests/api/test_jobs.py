@@ -1,3 +1,4 @@
+# pyright: reportOptionalMemberAccess=false
 """Postgres job queue (ADR 0039): dedupe, SKIP LOCKED claim, backoff, reclaim."""
 
 from __future__ import annotations

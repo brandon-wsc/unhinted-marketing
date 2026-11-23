@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryComparison=false
 """Org BYOK routes — editor-only keys / models / routing (ADR 0020)."""
 
 from __future__ import annotations

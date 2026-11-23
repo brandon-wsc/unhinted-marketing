@@ -1,3 +1,4 @@
+# pyright: reportCallIssue=false
 import uuid
 from datetime import UTC, datetime
 

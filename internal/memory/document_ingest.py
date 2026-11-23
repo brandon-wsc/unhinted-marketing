@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Worker-side attachment ingest (ADR 0047 §5/§7/§10).
 
 Pipeline: object-store bytes → ``parse_document`` → deterministic

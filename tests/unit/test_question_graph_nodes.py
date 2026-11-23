@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Question worker graph nodes — mocked LLM / repos, no live API."""
 
 from __future__ import annotations

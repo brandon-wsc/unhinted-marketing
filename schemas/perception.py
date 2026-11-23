@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,7 +18,7 @@ class SignalResponse(BaseModel):
     url: str | None = None
     excerpt: str | None = None
     region: str
-    metrics: dict = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
     ingested_at: datetime
 
 

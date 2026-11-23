@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportInvalidTypeForm=false, reportReturnType=false
 """Chat harness (ADR 0061) — scripted chat models, allowlist, cancel, SSE deltas.
 
 ``create_agent`` leaf graph streamed via ``stream_mode="messages"``; provider

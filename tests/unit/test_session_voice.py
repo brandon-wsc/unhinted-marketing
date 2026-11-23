@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false
 """Tests for HK social craft / roast_level / voice_pack helpers."""
 
 from types import SimpleNamespace

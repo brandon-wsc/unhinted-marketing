@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """Regression tests for the ADR 0051 branch review (B1–B3).
 
 The 14 BDD scenarios cover the happy contract; these pin down what the

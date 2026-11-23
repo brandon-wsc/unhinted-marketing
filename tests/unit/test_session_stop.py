@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """Unit tests for ADR 0004 stop / parked / resume conflict paths."""
 
 from __future__ import annotations

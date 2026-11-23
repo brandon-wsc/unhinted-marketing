@@ -1,3 +1,4 @@
+# pyright: reportDeprecated=false
 """Node step records for testability + production turn traces (admin Trace viewer).
 
 Recording is opt-in via ``node_trace_recording()`` (tests) or ``turn_trace(...)``

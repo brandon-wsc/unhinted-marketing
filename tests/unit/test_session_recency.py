@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """History recency: a follow-up turn must bump ``sessions.updated_at``."""
 
 from __future__ import annotations

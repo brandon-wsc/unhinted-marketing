@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportUnnecessaryComparison=false
 """Mine → org product proposals (knowledge K6 / ADR 0011)."""
 
 from __future__ import annotations
