@@ -19,7 +19,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import urlencode
 
 import httpx
@@ -43,7 +43,6 @@ ME_FIELDS = "user_id,id,username,account_type"
 
 logger = logging.getLogger(__name__)
 
-OAUTH_MAX_AGE_DAYS = 1
 # Abandoned connect (Instagram never hits the callback) should not stay "pending" forever.
 OAUTH_PENDING_TTL = timedelta(minutes=10)
 CSRF_COOKIE = "meta_oauth_csrf"
@@ -80,7 +79,6 @@ def _graph_version() -> str:
 _CALLBACK_PATH = "/api/social/oauth/callback"
 _RELAY_CALLBACK_PATH = "/meta/callback"
 _RELAY_AUTHORIZE_PATH = "/authorize"
-RELAY_FINISH_PATH = "/api/social/oauth/relay-finish"
 
 # ADR 0033 — Meta Live mode requires these two endpoints on the app.
 _DEAUTHORIZE_PATH = "/api/social/meta/deauthorize"
@@ -110,7 +108,12 @@ def oauth_callback_url() -> str | None:
     return f"{base}{_CALLBACK_PATH}"
 
 
-def meta_platform_callback_urls() -> dict[str, str | None]:
+class MetaPlatformUrls(TypedDict):
+    deauthorize_url: str | None
+    data_deletion_url: str | None
+
+
+def meta_platform_callback_urls() -> MetaPlatformUrls:
     """The two dashboard URLs Meta requires before an app can go Live (ADR 0033).
 
     BYO: derived from ``web_base_url`` — the admin whitelists these exact

@@ -1,4 +1,3 @@
-# pyright: reportOperatorIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportRedeclaration=false, reportUnnecessaryIsInstance=false
 """Admin read APIs (ADR 0005 / Trace viewer) — gated by platform level, never tenant RBAC."""
 
 import uuid
@@ -331,14 +330,39 @@ async def get_session_research(
             turn_order.append(tid)
         return turns_map[tid]
 
+    def _signal_hits(signals_raw: object) -> list[ResearchSignalHit]:
+        hits: list[ResearchSignalHit] = []
+        if not isinstance(signals_raw, list):
+            return hits
+        for row in signals_raw:
+            if not isinstance(row, dict):
+                continue
+            sid = row.get("signal_id")
+            if not sid:
+                continue
+            raw_metrics = row.get("metrics")
+            metrics = raw_metrics if isinstance(raw_metrics, dict) else {}
+            hits.append(
+                ResearchSignalHit(
+                    signal_id=str(sid),
+                    source=str(row.get("source") or ""),
+                    title=str(row.get("title") or ""),
+                    url=str(row["url"]) if row.get("url") else None,
+                    excerpt=str(row["excerpt"]) if row.get("excerpt") else None,
+                    query=str(metrics["query"]) if metrics.get("query") else None,
+                )
+            )
+        return hits
+
     for step in steps:
         if step.node not in research_nodes:
             continue
         turn = _ensure(step.turn_id, step.created_at)
         if turn.created_at is None:
             turn.created_at = step.created_at
-        out = step.output if isinstance(step.output, dict) else {}
-        research = out.get("research") if isinstance(out.get("research"), dict) else {}
+        out = step.output
+        raw_research = out.get("research")
+        research = raw_research if isinstance(raw_research, dict) else {}
 
         # route_intent / query_generator / research_ingest branches read
         # recorded steps from pre-cutover turns (ADR 0064) — keep them so the
@@ -386,27 +410,11 @@ async def get_session_research(
             ids = out.get("source_signal_ids")
             if isinstance(ids, list):
                 turn.source_signal_ids = [str(i) for i in ids if i]
+            # ADR 0064 — a plain-reply step carries no signals and must not
+            # clobber what a research-bearing step in the same turn recorded.
             signals_raw = out.get("research_signals")
             if isinstance(signals_raw, list):
-                hits: list[ResearchSignalHit] = []
-                for row in signals_raw:
-                    if not isinstance(row, dict):
-                        continue
-                    sid = row.get("signal_id")
-                    if not sid:
-                        continue
-                    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
-                    hits.append(
-                        ResearchSignalHit(
-                            signal_id=str(sid),
-                            source=str(row.get("source") or ""),
-                            title=str(row.get("title") or ""),
-                            url=str(row["url"]) if row.get("url") else None,
-                            excerpt=str(row["excerpt"]) if row.get("excerpt") else None,
-                            query=str(metrics["query"]) if metrics.get("query") else None,
-                        )
-                    )
-                turn.signals = hits
+                turn.signals = _signal_hits(signals_raw)
         elif step.node == "research_ingest":
             turn.ran_research_ingest = True
             if out.get("search_query"):
@@ -421,27 +429,7 @@ async def get_session_research(
             ids = out.get("source_signal_ids")
             if isinstance(ids, list):
                 turn.source_signal_ids = [str(i) for i in ids if i]
-            signals_raw = out.get("research_signals")
-            hits: list[ResearchSignalHit] = []
-            if isinstance(signals_raw, list):
-                for row in signals_raw:
-                    if not isinstance(row, dict):
-                        continue
-                    sid = row.get("signal_id")
-                    if not sid:
-                        continue
-                    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
-                    hits.append(
-                        ResearchSignalHit(
-                            signal_id=str(sid),
-                            source=str(row.get("source") or ""),
-                            title=str(row.get("title") or ""),
-                            url=str(row["url"]) if row.get("url") else None,
-                            excerpt=str(row["excerpt"]) if row.get("excerpt") else None,
-                            query=str(metrics["query"]) if metrics.get("query") else None,
-                        )
-                    )
-            turn.signals = hits
+            turn.signals = _signal_hits(out.get("research_signals"))
 
     return SessionResearch(
         session_id=session_id,

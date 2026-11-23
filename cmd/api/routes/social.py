@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 """Org Instagram credentials for Confirm publish (ADR 0022). Editor-only; no raw tokens."""
 
 from __future__ import annotations
@@ -47,6 +46,7 @@ from schemas.oauth import (
     MetaDataDeletionStatus,
     MetaRelayEvent,
     MetaRelayResult,
+    OAuthStatus,
     SocialOAuthInfo,
 )
 from schemas.social import SocialAccountItem, SocialAccountList, SocialAccountUpsert
@@ -105,21 +105,27 @@ async def list_accounts(
 def _oauth_info(company_id: uuid.UUID, row: SocialAccount | None) -> SocialOAuthInfo:
     from internal.instance.config import get_snapshot as get_instance_snapshot
 
-    config = {
-        "configured": oauth_configured(),
-        "callback_url": oauth_callback_url(),
-        "mode": get_instance_snapshot().meta_oauth_mode,
-        **meta_platform_callback_urls(),
-    }
-    if row is not None and row.oauth_connect_state:
+    platform = meta_platform_callback_urls()
+    snap = get_instance_snapshot()
+
+    def _info(s: OAuthStatus, *, poll_url: str | None = None) -> SocialOAuthInfo:
         return SocialOAuthInfo(
-            status="pending",
+            status=s,
+            configured=oauth_configured(),
+            callback_url=oauth_callback_url(),
+            mode=snap.meta_oauth_mode,
+            poll_url=poll_url,
+            **platform,
+        )
+
+    if row is not None and row.oauth_connect_state:
+        return _info(
+            OAuthStatus.pending,
             poll_url=OAUTH_POLL_ROUTE.format(company_id=str(company_id)),
-            **config,
         )
     if social_account_is_connected(row):
-        return SocialOAuthInfo(status="connected", **config)
-    return SocialOAuthInfo(status="not_connected", **config)
+        return _info(OAuthStatus.connected)
+    return _info(OAuthStatus.not_connected)
 
 
 @router.get("/oauth/status", response_model=SocialOAuthInfo)
@@ -166,7 +172,7 @@ async def oauth_start(
     from internal.instance.config import get_snapshot as get_instance_snapshot
 
     return SocialOAuthInfo(
-        status="pending",
+        status=OAuthStatus.pending,
         authorization_url=started.authorization_url,
         poll_url=OAUTH_POLL_ROUTE.format(company_id=str(company_id)),
         configured=True,

@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated

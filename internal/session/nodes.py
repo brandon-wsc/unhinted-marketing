@@ -37,6 +37,7 @@ from internal.session.events import session_event_bus
 from internal.session.image_format import (
     DEFAULT_IMAGE_FORMAT,
     IMAGE_FORMAT_OPTIONS,
+    ImageFormat,
     compose_generation_prompt,
     normalize_image_format,
 )
@@ -155,7 +156,7 @@ def recommended_angle_index(state: SessionState | dict[str, Any]) -> int | None:
         return idx
     return None
 
-def recommended_image_format(state: SessionState | dict[str, Any]) -> str:
+def recommended_image_format(state: SessionState | dict[str, Any]) -> ImageFormat:
     """Sticky chosen_image_format, else state.image_format, else single."""
     sticky = str(state.get("chosen_image_format") or "").strip()
     if sticky in IMAGE_FORMAT_OPTIONS:

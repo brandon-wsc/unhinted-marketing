@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import (
     Boolean,
@@ -21,6 +22,17 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from internal.memory.embeddings import EMBEDDING_DIM
 from internal.memory.pgvector_type import Vector
+
+OrgRole = Literal["owner", "admin", "member"]
+InviteRole = Literal["admin", "member"]
+ProposalStatus = Literal["pending", "approved", "rejected", "cancelled"]
+AttachmentIngestStatus = Literal["pending", "ready_lexical", "ready", "failed", "needs_ocr"]
+ByokProviderType = Literal["openai", "anthropic", "openai_compatible", "gemini", "vertex_ai"]
+ByokCapability = Literal["chat", "image"]
+ByokCapabilitySource = Literal["provider_metadata", "inferred", "manual"]
+EmailBackend = Literal["link", "smtp", "console"]
+MetaOauthMode = Literal["byo", "relay"]
+RoutingSlotName = Literal["cheap", "medium", "strong", "image"]
 
 
 class Base(DeclarativeBase):
@@ -74,7 +86,7 @@ class OrganizationMember(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("entities.id", ondelete="CASCADE"), nullable=False
     )
-    role: Mapped[str] = mapped_column(String(20), nullable=False, default="member")
+    role: Mapped[OrgRole] = mapped_column(String(20), nullable=False, default="member")
     # ADR 0041: platform-key spend cap per UTC month for role=member; NULL = unlimited.
     monthly_token_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -94,7 +106,7 @@ class OrgInvite(Base):
         index=True,
     )
     email: Mapped[str] = mapped_column(String(320), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    role: Mapped[InviteRole] = mapped_column(String(20), nullable=False)
     # ADR 0042: optional spend cap preset, copied to the membership on accept.
     monthly_token_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
@@ -619,7 +631,7 @@ class ProductProposal(Base):
     sku: Mapped[str] = mapped_column(String(200), nullable=False)
     name: Mapped[str] = mapped_column(String(500), nullable=False)
     profile: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    status: Mapped[ProposalStatus] = mapped_column(String(20), nullable=False, default="pending")
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -655,7 +667,7 @@ class ByokProvider(Base):
         index=True,
     )
     label: Mapped[str] = mapped_column(String(120), nullable=False)
-    provider_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_type: Mapped[ByokProviderType] = mapped_column(String(32), nullable=False)
     api_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     key_last4: Mapped[str] = mapped_column(String(4), nullable=False)
     api_base: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -713,8 +725,8 @@ class ByokModel(Base):
     )
     provider_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     model_id: Mapped[str] = mapped_column(String(200), nullable=False)
-    capability: Mapped[str] = mapped_column(String(16), nullable=False)
-    capability_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    capability: Mapped[ByokCapability] = mapped_column(String(16), nullable=False)
+    capability_source: Mapped[ByokCapabilitySource] = mapped_column(String(32), nullable=False)
     last_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -724,7 +736,7 @@ class ByokModel(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    provider: Mapped["ByokProvider"] = relationship(back_populates="models")
+    provider: Mapped[ByokProvider | None] = relationship(back_populates="models")
 
 
 class ByokRouting(Base):
@@ -928,7 +940,7 @@ class InstanceSettings(Base):
         DateTime(timezone=True), nullable=True
     )
     web_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    email_backend: Mapped[str] = mapped_column(
+    email_backend: Mapped[EmailBackend] = mapped_column(
         String(16), nullable=False, default="link", server_default="link"
     )
     email_from: Mapped[str | None] = mapped_column(String(320), nullable=True)
@@ -945,7 +957,7 @@ class InstanceSettings(Base):
     meta_app_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     meta_app_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     meta_app_secret_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
-    meta_oauth_mode: Mapped[str] = mapped_column(
+    meta_oauth_mode: Mapped[MetaOauthMode] = mapped_column(
         String(16), nullable=False, default="byo", server_default="byo"
     )
     # ADR 0032 §3 — relay opt-in: vendor relay base URL + the REGISTRY slug
@@ -1043,7 +1055,7 @@ class Attachment(Base):
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     content_type: Mapped[str] = mapped_column(String(200), nullable=False)
     object_key: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(
+    status: Mapped[AttachmentIngestStatus] = mapped_column(
         String(20), nullable=False, default="pending", server_default="pending"
     )
     doc_profile: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

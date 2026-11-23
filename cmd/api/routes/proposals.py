@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportUnnecessaryComparison=false
 """Mine → org product proposals (knowledge K6 / ADR 0011)."""
 
 from __future__ import annotations
@@ -67,7 +66,7 @@ def _field_diff(
 
 
 async def _emails_for(db: AsyncSession, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-    ids = [uid for uid in user_ids if uid is not None]
+    ids = list(user_ids)
     if not ids:
         return {}
     rows = await db.execute(select(User.id, User.email).where(User.id.in_(ids)))
