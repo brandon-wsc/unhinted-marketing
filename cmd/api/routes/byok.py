@@ -236,7 +236,7 @@ async def patch_provider(
         ) from exc
     await db.refresh(row)
     if requeue:
-        invalidate_model_list_cache(row.id)
+        await invalidate_model_list_cache(row.id)
         background_tasks.add_task(run_provider_auth_probe, row.id, company_id)
     return _provider_item(row)
 
@@ -270,7 +270,7 @@ async def delete_provider(
     removed = [m.id for m in models]
     await db.delete(row)
     await db.commit()
-    invalidate_model_list_cache(provider_id)
+    await invalidate_model_list_cache(provider_id)
     return ByokProviderDeleted(
         id=provider_id, removed_models=removed, cleared_slots=slots
     )
@@ -283,7 +283,7 @@ async def test_provider(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ByokProbeResult:
-    enforce_byok_probe_rate_limit(user_id=user.id)
+    await enforce_byok_probe_rate_limit(user_id=user.id)
     row = await _require_provider(db, company_id, provider_id)
     result = await probe_provider_auth(row)
     apply_probe_result(row, result)
@@ -298,7 +298,7 @@ async def list_provider_catalog(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ByokModelListProxy:
-    enforce_byok_probe_rate_limit(user_id=user.id)
+    await enforce_byok_probe_rate_limit(user_id=user.id)
     row = await _require_provider(db, company_id, provider_id)
     return await cached_provider_models(row)
 
@@ -383,7 +383,7 @@ async def test_model(
     db: Annotated[AsyncSession, Depends(get_db)],
     confirm_paid: bool = Query(False),
 ) -> ByokProbeResult:
-    enforce_byok_probe_rate_limit(user_id=user.id)
+    await enforce_byok_probe_rate_limit(user_id=user.id)
     row = await _require_model(db, company_id, model_id)
     if row.provider is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")

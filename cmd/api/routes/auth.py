@@ -110,7 +110,7 @@ async def register(
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenResponse:
-    enforce_auth_rate_limit(request, bucket="register")
+    await enforce_auth_rate_limit(request, bucket="register")
     if settings.deployment_mode == "onprem":
         instance = await repos.get_instance_settings(db)
         if instance is None or instance.setup_completed_at is None:
@@ -140,7 +140,7 @@ async def login(
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenResponse:
-    enforce_auth_rate_limit(request, bucket="login")
+    await enforce_auth_rate_limit(request, bucket="login")
     try:
         user, access, refresh = await login_user(db, email=body.email, password=body.password)
     except AuthError as exc:
@@ -157,7 +157,7 @@ async def refresh(
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenResponse:
-    enforce_auth_rate_limit(request, bucket="refresh")
+    await enforce_auth_rate_limit(request, bucket="refresh")
     raw = request.cookies.get(REFRESH_COOKIE)
     if not raw:
         raise HTTPException(status_code=401, detail="Refresh token missing")
@@ -211,7 +211,7 @@ async def verify_me_password(
     user: Annotated[User, Depends(get_current_user)],
 ) -> MessageResponse:
     """ADR 0055 — step 1: confirm the current password before unlocking step 2."""
-    enforce_auth_rate_limit(request, bucket="verify_password")
+    await enforce_auth_rate_limit(request, bucket="verify_password")
     try:
         verify_user_password(user, body.password)
     except AuthError as exc:
@@ -227,7 +227,7 @@ async def change_me_password(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> MessageResponse:
     """ADR 0055 — step 2: the server re-checks current_password before saving."""
-    enforce_auth_rate_limit(request, bucket="change_password")
+    await enforce_auth_rate_limit(request, bucket="change_password")
     try:
         await change_password(
             db, user, current_password=body.current_password, new_password=body.new_password

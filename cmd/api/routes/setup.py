@@ -159,7 +159,7 @@ async def run_setup(
 ) -> TokenResponse:
     if settings.deployment_mode != "onprem":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    enforce_auth_rate_limit(request, bucket="register")
+    await enforce_auth_rate_limit(request, bucket="register")
 
     # Row lock serializes first-user claims; a missing row is claimed by insert.
     row = await db.scalar(

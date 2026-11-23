@@ -74,7 +74,7 @@ async def authorize(
 ) -> RedirectResponse | JSONResponse:
     """Client opens the browser here; we redirect to the SPA consent page."""
     # Unauthenticated + outbound metadata fetch — keep the window tight.
-    enforce_auth_rate_limit(http_request, bucket="oauth_authorize")
+    await enforce_auth_rate_limit(http_request, bucket="oauth_authorize")
     if response_type != "code":
         raise HTTPException(status_code=400, detail="response_type must be code")
     try:
@@ -178,7 +178,7 @@ async def consent(
 @router.post("/token", response_model=None)
 async def token(request: Request, db: Annotated[AsyncSession, Depends(get_db)]) -> JSONResponse:
     """Public endpoint — form-encoded per RFC 6749; PKCE is the client auth."""
-    enforce_auth_rate_limit(request, bucket="oauth_token")
+    await enforce_auth_rate_limit(request, bucket="oauth_token")
     form = await request.form()
     grant_type = str(form.get("grant_type") or "")
     try:

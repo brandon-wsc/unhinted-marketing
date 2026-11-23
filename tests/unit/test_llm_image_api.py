@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -12,10 +12,10 @@ from internal.llm import image_api as I
 
 
 @pytest.fixture(autouse=True)
-def _clear_image_api_cache() -> Iterator[None]:
-    I.reset_compat_image_api_cache()
+async def _clear_image_api_cache() -> AsyncIterator[None]:
+    await I.reset_compat_image_api_cache()
     yield
-    I.reset_compat_image_api_cache()
+    await I.reset_compat_image_api_cache()
 
 
 def test_compat_image_urls() -> None:
