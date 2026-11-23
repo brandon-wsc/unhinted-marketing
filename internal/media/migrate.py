@@ -112,6 +112,9 @@ def probe_s3(snap: StorageSnapshot) -> None:
     try:
         s3_client_for(snap).delete_object(Bucket=snap.bucket, Key=key)
     except Exception:
+        # audit-allow(ERR-01): put+head already proved the S3 target works —
+        # a leftover probe key is an orphan object, not a failed probe, and
+        # failing the migration setup over cleanup would be worse.
         logger.warning("probe cleanup failed for key=%s", key, exc_info=True)
     if size != len(body):
         raise MediaStorageError("S3 probe head_object size mismatch.")
