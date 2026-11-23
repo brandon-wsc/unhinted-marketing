@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportReturnType=false
 """LangGraph PostgreSQL checkpointer (tables owned by checkpointer.setup)."""
 
 from __future__ import annotations

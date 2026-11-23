@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """JSON-RPC dispatch for ``POST /api/mcp`` (ADR 0051, spec 2026-07-28).
 
 Stateless core: every POST is one self-describing JSON-RPC request; replies

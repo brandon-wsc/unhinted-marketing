@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false
 """Client ID Metadata Documents (ADR 0051 §2, amended by ADR 0053).
 
 The ``client_id`` is an HTTPS URL whose JSON document is the client's

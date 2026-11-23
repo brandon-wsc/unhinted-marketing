@@ -1,3 +1,4 @@
+# pyright: reportDeprecated=false, reportUnnecessaryTypeIgnoreComment=false
 """Per-turn LLM credential resolution (ADR 0020).
 
 A company bundle is preloaded in ``company_llm_scope`` (async, one DB read +

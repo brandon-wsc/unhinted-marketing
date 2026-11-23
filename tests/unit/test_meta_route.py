@@ -1,3 +1,4 @@
+# pyright: reportCallIssue=false, reportDeprecated=false
 """Unit tests for GET /api/meta + deployment_mode settings (ADR 0023). No DB."""
 
 from __future__ import annotations

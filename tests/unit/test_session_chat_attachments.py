@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportInvalidTypeForm=false, reportReturnType=false
 """Session-agent attachment wiring (ADR 0047 §5/§6/§14 + ADR 0064) — no DB.
 
 Pins the two agent-path behaviours the read_attachment step needs:

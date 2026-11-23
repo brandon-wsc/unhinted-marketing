@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """LLM call recorder — track/context/mark/submit behavior (ADR 0005, no DB)."""
 
 from __future__ import annotations

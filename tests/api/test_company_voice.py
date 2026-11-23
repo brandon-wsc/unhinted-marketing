@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false
 """API tests for company voice settings."""
 
 from __future__ import annotations

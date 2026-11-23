@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportTypedDictNotRequiredAccess=false, reportUnnecessaryIsInstance=false
 """Question worker graph nodes (ADR 0018).
 
 Node names are the pipeline contract. Tests mock ``complete_json`` / repos at

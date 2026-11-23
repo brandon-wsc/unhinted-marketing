@@ -1,3 +1,4 @@
+# pyright: reportAttributeAccessIssue=false, reportUnusedFunction=false
 """Media storage: local default on-prem; optional S3-compatible; AWS S3 in cloud (ADR 0024 + 0025)."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportUnnecessaryIsInstance=false
 import asyncio
 import hashlib
 import uuid

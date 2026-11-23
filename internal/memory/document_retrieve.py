@@ -1,3 +1,4 @@
+# pyright: reportOptionalMemberAccess=false, reportUnnecessaryIsInstance=false
 """Document chunk retrieve for the ``read_attachment`` tool (ADR 0047 §6/§9/§14).
 
 Hybrid retrieve scoped to **one** attachment's chunks (≤150 → exact scan,

@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false, reportOptionalOperand=false, reportUnnecessaryIsInstance=false
 """Parse pdf/docx/md/txt attachments into ordered document blocks (ADR 0047 §4)."""
 
 from __future__ import annotations

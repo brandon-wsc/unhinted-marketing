@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Session access guards (internal/session/guards.py) — no Postgres.
 
 ``company_id`` is the ADR 0051 §6 grant binding: an MCP token is scoped to

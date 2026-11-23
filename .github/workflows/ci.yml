@@ -117,7 +117,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install --require-hashes -r requirements-ci.txt
+      - run: |
+          pip install --require-hashes -r requirements-dev.txt
+          pip install --no-deps --no-build-isolation -e .
       - run: ruff check .
+      - run: basedpyright
       # Mechanizes the AGENTS.md hard boundaries: nothing in the LangGraph /
       # LLM zone may reach publish, confirm, or org-catalog commit paths.
       - name: LLM-zone commit boundary

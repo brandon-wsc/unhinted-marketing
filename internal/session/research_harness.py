@@ -1,3 +1,4 @@
+# pyright: reportOptionalMemberAccess=false, reportUnnecessaryIsInstance=false
 """Research inner loop for query_generator — ``create_agent`` (ADR 0061).
 
 Narrow agent: ingest via the existing Tavily∪PG adapter, then QueryGenOut.

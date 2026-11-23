@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Org Instagram credentials for Confirm publish (ADR 0022). Editor-only; no raw tokens."""
 
 from __future__ import annotations

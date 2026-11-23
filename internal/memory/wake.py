@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """ADR 0058 — commit-bound wake hints (pg_notify + HTTP kick).
 
 Two lanes share one contract: they only wake the drain loop. The jobs row

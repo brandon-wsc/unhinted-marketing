@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportCallIssue=false
 """Unit tests for invite SMTP delivery (STARTTLS vs implicit TLS)."""
 
 from __future__ import annotations

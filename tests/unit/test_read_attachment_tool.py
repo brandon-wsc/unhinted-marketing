@@ -1,3 +1,4 @@
+# pyright: reportInvalidTypeForm=false, reportReturnType=false
 """read_attachment chat tool (ADR 0047 §6/§14) — pinned contract, no DB.
 
 The tool is a read-only LangChain ``@tool``: ``≤5`` slices

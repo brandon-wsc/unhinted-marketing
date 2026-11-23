@@ -328,8 +328,9 @@ async def _cmd_serve() -> int:
             await lane.stop()
         if kick_server is not None:
             kick_server.should_exit = True
-            with contextlib.suppress(Exception):
-                await kick_task
+            if kick_task is not None:
+                with contextlib.suppress(Exception):
+                    await kick_task
 
     await drain_llm_records()
     logger.info("Worker %s stopped", worker_id)

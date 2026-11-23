@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """MCP access tokens (internal/mcp/tokens.py) — ADR 0051 §4, no Postgres.
 
 Claims use the codebase's ``type`` convention so ``decode_token`` enforces

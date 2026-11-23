@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryIsInstance=false
 """Leased local→S3 media migration (ADR 0025)."""
 
 from __future__ import annotations

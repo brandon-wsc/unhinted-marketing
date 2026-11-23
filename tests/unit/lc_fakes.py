@@ -1,3 +1,4 @@
+# pyright: reportIncompatibleMethodOverride=false, reportUnusedClass=false
 """Shared scripted LangChain chat-model fakes for session harness tests.
 
 ``GenericFakeChatModel`` covers scripted replies but not ``bind_tools``

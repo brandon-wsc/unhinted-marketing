@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """Draft-pipeline tool bodies for the main agent — ADR 0062.
 
 ``run_propose_angles`` folds the legacy ``load_context → trend_searcher →

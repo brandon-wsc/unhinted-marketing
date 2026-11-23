@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportDeprecated=false
 """Persist every LLM call for prompt/node debugging (ADR 0005).
 
 The router wraps each provider call in ``track(...)``; the graph (or a worker)

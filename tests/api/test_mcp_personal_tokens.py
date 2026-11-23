@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false
 """ADR 0056 — personal access tokens for headless MCP clients.
 
 Pins the contract: minted PATs are ``unh_`` bearers backed by a grant, work

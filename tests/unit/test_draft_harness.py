@@ -1,3 +1,4 @@
+# pyright: reportInvalidTypeForm=false, reportReturnType=false
 """ADR 0062 draft_harness — propose_angles tool body, mocked LLM + repos."""
 
 from __future__ import annotations
@@ -127,7 +128,7 @@ async def test_run_propose_angles_clarify_skips_brainstorm(
 
     async def _counting(tier_key: str, *_a: object, **_kw: object) -> None:
         typed_calls.append(tier_key)
-        return None
+        return
 
     monkeypatch.setattr(H, "run_typed", _counting)
     with session_db(AsyncMock()):

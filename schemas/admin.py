@@ -41,7 +41,7 @@ class LlmCallRecordDetail(LlmCallRecordSummary):
     system_prompt: str | None
     user_prompt: str | None
     response_text: str | None
-    error: dict | None
+    error: dict[str, Any] | None
     # Computed at read time via internal.llm.pricing.usd_for — same rule as the
     # eval pack: None when the model is unpriced, never an invented number.
     usd: float | None = None

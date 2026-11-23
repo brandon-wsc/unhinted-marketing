@@ -48,6 +48,7 @@ dev = [
     "pytest-cov>=6.0.0",
     "httpx>=0.28.0",
     "ruff>=0.8.0",
+    "basedpyright>=1.21.0",
     "greenlet>=3.0.0",
     "pyyaml>=6.0.0",
 ]
@@ -76,6 +77,15 @@ select = [
     "C901",      # mccabe complexity (≤12, see [tool.ruff.lint.mccabe])
     "PLR0912",   # too-many-branches
     "PLR0915",   # too-many-statements
+    "ANN",       # annotations required — Go-style untyped-def ban (debt: per-file-ignores)
+    "TC",        # typing-only imports into TYPE_CHECKING
+    "RET",       # return-statement discipline
+    "ARG",       # unused arguments are errors
+    "TRY",       # raise/except discipline (no bare raise Exception("msg"))
+    "PERF",      # perf anti-patterns
+    "FBT",       # boolean trap — keyword-only bools
+    "PLR0913",   # too-many-arguments
+    "EM",        # exception-message discipline
 ]
 ignore = [
     "E501",   # line length — discretionary
@@ -88,29 +98,119 @@ ignore = [
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
-"migrations/**" = ["UP035", "UP007", "I001"]
-"tests/**" = ["BLE001", "C901", "PLR0912", "PLR0915"]
 # Complexity debt baseline — the gate is armed for all other files; shrink
-# this list as the named functions get refactored (45 findings at adoption;
-# internal/session/service.py carries the same three keys on its own line
-# below, alongside its older ignores).
-"internal/perception/question_graph/nodes.py" = ["C901", "PLR0912", "PLR0915"]
-"internal/llm/router.py" = ["C901", "PLR0912", "PLR0915"]
-"cmd/api/routes/admin.py" = ["C901", "PLR0912", "PLR0915"]
-"internal/memory/document_ingest.py" = ["C901", "PLR0912", "PLR0915"]
-"internal/mcp/server.py" = ["C901", "PLR0912"]
-"internal/llm/recorder.py" = ["C901", "PLR0912"]
-"internal/auth/meta_oauth.py" = ["C901"]
-"cmd/worker/main.py" = ["C901", "PLR0912"]
-"cmd/api/routes/setup.py" = ["C901", "PLR0912"]
-"internal/media/migrate.py" = ["PLR0915"]
-"scripts/eval_cost_from_records.py" = ["C901"]
-"internal/llm/**" = ["UP042", "I001"]  # I001: pydantic.root_model must import before litellm
+# the C901/PLR0912/PLR0915 keys as the named functions get refactored (45
+# findings at adoption).
+# Type-strictness debt baseline (extended ruff rules + basedpyright strict):
+# the gate is armed for all new files; shrink these as files are annotated.
+"cmd/api/main.py" = ["ANN201", "ANN202", "ANN401", "ARG001"]
+"cmd/api/routes/admin.py" = ["C901", "PLR0912", "PLR0915", "FBT001", "PLR0913"]
+"cmd/api/routes/attachments.py" = ["TC002", "TC003"]
+"cmd/api/routes/auth.py" = ["ANN001"]
+"cmd/api/routes/byok.py" = ["FBT001", "FBT003", "PLR0913", "TC001", "TC002", "TC003"]
+"cmd/api/routes/companies.py" = ["TC002", "TC003"]
+"cmd/api/routes/invites.py" = ["TC001", "TC002"]
+"cmd/api/routes/mcp.py" = ["ANN401", "TC002"]
+"cmd/api/routes/oauth.py" = ["EM101", "PLR0913", "TC001", "TC002", "TC003", "TRY301"]
+"cmd/api/routes/products.py" = ["ANN001", "TC001", "TC002", "TC003"]
+"cmd/api/routes/proposals.py" = ["TC002", "TC003"]
+"cmd/api/routes/publish_approvals.py" = ["TC002"]
+"cmd/api/routes/sessions.py" = ["BLE001", "ANN001"]
+"cmd/api/routes/setup.py" = ["C901", "PLR0912", "TC002"]
+"cmd/api/routes/social.py" = ["TC001", "TC002", "TC003"]
+"cmd/api/routes/storage.py" = ["ANN001", "ARG001", "TC001", "TC002", "TC003"]
+"cmd/scheduler/main.py" = ["ANN001", "ANN002", "FBT001", "FBT002"]
+"cmd/worker/main.py" = ["C901", "PLR0912", "EM101", "EM102", "FBT001", "PLR0913", "TRY003", "TRY301", "TRY400"]
+"internal/auth/jwt.py" = ["EM101", "TRY003"]
+"internal/auth/meta_oauth.py" = ["C901", "EM101", "PLR0913", "TC002"]
+"internal/auth/rate_limit.py" = ["EM101", "TC003", "TRY003"]
+"internal/auth/roles.py" = ["EM102", "TC001", "TC003", "TRY003"]
+"internal/auth/service.py" = ["ANN204", "EM101", "PLR0913", "TRY003"]
+"internal/instance/config.py" = ["ANN001", "TC002"]
+"internal/llm/**" = ["UP042", "I001"]
+"internal/llm/image_api.py" = ["ANN401", "PLR0913", "TC001"]
+"internal/llm/keys.py" = ["EM101", "TRY003"]
+"internal/llm/probes.py" = ["ANN401", "TC001", "TC003"]
+"internal/llm/recorder.py" = ["C901", "PLR0912", "ANN401", "PLR0913", "TC003"]
+"internal/llm/resolve.py" = ["ANN401", "EM102", "TC002", "TC003", "TRY003"]
+"internal/llm/router.py" = ["C901", "PLR0912", "PLR0915", "ANN204", "ANN401", "EM101", "EM102", "PERF401", "PLR0913", "TC003", "TRY003", "TRY300"]
+"internal/llm/ssrf.py" = ["ANN401", "EM101", "EM102", "PLR0913", "TC003", "TRY003"]
+"internal/mcp/auth.py" = ["TC001", "TC002"]
+"internal/mcp/clients.py" = ["EM101", "EM102", "TRY003"]
+"internal/mcp/grants.py" = ["ARG001", "EM102", "PLR0913", "TC002", "TC003", "TRY003"]
+"internal/mcp/oauth.py" = ["EM101", "PLR0913", "TC002"]
+"internal/mcp/personal_tokens.py" = ["EM101", "PLR0913", "TC002", "TRY003"]
+"internal/mcp/server.py" = ["C901", "PLR0912", "ANN401", "EM101", "TC003"]
+"internal/mcp/tokens.py" = ["EM101"]
+"internal/mcp/tools.py" = ["ANN001", "ANN401", "EM101", "PLR0913", "TC001", "TC002", "TC003"]
+"internal/media/config.py" = ["ANN001", "EM101", "TC002", "TC003", "TRY003"]
+"internal/media/gc.py" = ["TC002", "TC003"]
+"internal/media/migrate.py" = ["PLR0915", "EM101", "EM102", "TC001", "TC002", "TRY003"]
+"internal/media/storage.py" = ["ANN202", "EM101", "EM102", "TC002", "TC003", "TRY003"]
+"internal/memory/database.py" = ["BLE001", "ANN001", "ANN201"]
+"internal/memory/document_chunk.py" = ["TC001", "TC003"]
+"internal/memory/document_ingest.py" = ["C901", "PLR0912", "PLR0915", "TC002", "TC003"]
+"internal/memory/document_parse.py" = ["EM101", "EM102", "TRY003"]
+"internal/memory/document_retrieve.py" = ["PLR0913", "TC002"]
+"internal/memory/embeddings.py" = ["ANN401", "TRY300"]
+"internal/memory/pgvector_type.py" = ["ANN401"]
+"internal/memory/product_import.py" = ["ANN401", "EM101", "TRY003"]
+"internal/memory/product_retrieve.py" = ["ANN202", "TC002", "TC003"]
+"internal/memory/repos.py" = ["ANN003", "PLR0913"]
+"internal/memory/wake.py" = ["ANN001", "ANN002", "ANN201", "ANN202", "ARG002", "TC002", "TC003", "TRY300"]
 "internal/perception/**" = ["BLE001"]
-"internal/session/service.py" = ["C901", "PLR0912", "PLR0915"]
-"internal/memory/database.py" = ["BLE001"]
-"cmd/api/routes/sessions.py" = ["BLE001"]
-
+"internal/perception/hot_search.py" = ["EM101", "TRY003"]
+"internal/perception/news_promoter.py" = ["ANN001"]
+"internal/perception/question_generator.py" = ["TC001", "TC002", "TC003"]
+"internal/perception/question_graph/context.py" = ["EM101", "TC002", "TC003", "TRY003"]
+"internal/perception/question_graph/graph.py" = ["ANN201", "ANN401"]
+"internal/perception/question_graph/nodes.py" = ["C901", "PLR0912", "PLR0915", "ANN401", "PLR0913", "TC001"]
+"internal/perception/question_graph/runner.py" = ["EM101", "EM102", "TC001", "TC002", "TC003", "TRY003"]
+"internal/perception/rss_news.py" = ["EM101", "TRY003"]
+"internal/perception/tavily.py" = ["EM102", "TRY003"]
+"internal/session/agent.py" = ["ANN201", "TC002", "TC003"]
+"internal/session/context.py" = ["EM101", "TC002", "TC003", "TRY003"]
+"internal/session/draft_harness.py" = ["ANN401", "TC002"]
+"internal/session/events.py" = ["TC003"]
+"internal/session/execute_harness.py" = ["ANN401", "TC002", "TC003"]
+"internal/session/graph.py" = ["ANN201", "ANN401"]
+"internal/session/graph_state.py" = ["TC001", "TC003"]
+"internal/session/harness.py" = ["ANN401", "PERF401", "PLR0913", "TC002", "TC003"]
+"internal/session/image_format.py" = ["ANN401", "PERF401"]
+"internal/session/image_harness.py" = ["TC002"]
+"internal/session/image_plan.py" = ["ARG001", "EM101", "TC001", "TC002", "TC003", "TRY003"]
+"internal/session/ingest.py" = ["PLR0913", "TC002"]
+"internal/session/io.py" = ["ANN401"]
+"internal/session/media.py" = ["PLR0913", "TC003"]
+"internal/session/nodes.py" = ["ANN401", "EM101", "PERF401", "TRY003"]
+"internal/session/previews.py" = ["ANN401", "EM101", "PLR0913", "TC001", "TC002", "TC003", "TRY003"]
+"internal/session/research_harness.py" = ["TC002", "TC003"]
+"internal/session/semantic_gate.py" = ["ANN401"]
+"internal/session/service.py" = ["C901", "PLR0912", "PLR0915", "ANN401", "ARG001", "EM101", "PERF401", "PLR0913", "TC002", "TC003", "TRY003", "TRY300", "TRY400"]
+"internal/session/trace.py" = ["ANN401", "TC003"]
+"internal/session/turn_registry.py" = ["EM101", "TC003", "TRY003"]
+"internal/session/voice.py" = ["ANN401"]
+"internal/tools/publish.py" = ["EM101", "TC001", "TC002", "TC003"]
+"migrations/**" = ["UP035", "UP007", "I001"]
+"schemas/**" = ["ANN401"]
+"schemas/byok.py" = ["EM101", "TC003", "TRY003"]
+"schemas/company.py" = ["EM101", "TC003", "TRY003"]
+"schemas/mcp.py" = ["EM101", "TC003", "TRY003"]
+"schemas/session.py" = ["EM101", "TRY003"]
+"schemas/setup.py" = ["EM101", "TRY003"]
+"schemas/social.py" = ["EM101", "TC003", "TRY003"]
+"schemas/storage.py" = ["EM101", "TC003", "TRY003"]
+"schemas/tools.py" = ["TC001", "TC003"]
+"scripts/check_zone_boundary.py" = ["PERF401"]
+"scripts/eval_agent.py" = ["ANN401", "ARG001", "EM102", "TC002", "TC003", "TRY003"]
+"scripts/eval_cost_from_records.py" = ["C901"]
+"scripts/eval_diff.py" = ["ANN401"]
+"scripts/eval_retrieve.py" = ["EM101", "EM102", "TRY003"]
+"scripts/except_audit.py" = ["ANN001", "EM102", "TRY003"]
+"scripts/export_contracts.py" = ["ANN401", "TC002", "TC003"]
+"scripts/spike_langchain_astream.py" = ["ANN202", "ANN401", "ARG002", "FBT001", "PERF401"]
+"scripts/spike_langchain_create_agent.py" = ["ANN401", "FBT001"]
+"tests/**" = ["BLE001", "C901", "PLR0912", "PLR0915", "ANN", "ANN401", "TC", "RET", "ARG", "TRY", "PERF", "FBT", "PLR0913", "EM"]
 [tool.ruff.lint.isort]
 known-first-party = ["cmd", "internal", "schemas", "tests"]
 

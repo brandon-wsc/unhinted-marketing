@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false
 """Org BYOK HTTP API (ADR 0020) — editor-only; probes mocked (no live key)."""
 
 from __future__ import annotations

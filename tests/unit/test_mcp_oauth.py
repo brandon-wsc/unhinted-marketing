@@ -1,3 +1,4 @@
+# pyright: reportUnusedFunction=false
 """OAuth flow logic (internal/mcp/oauth.py + clients.py) — ADR 0051 §2-4.
 
 Pure checks: PKCE S256, client_id URL rules, Client ID Metadata Document

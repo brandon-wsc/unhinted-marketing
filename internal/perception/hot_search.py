@@ -1,3 +1,4 @@
+# pyright: reportUnnecessaryComparison=false
 """Ingest HK hot search signals from Google Trends."""
 
 import hashlib

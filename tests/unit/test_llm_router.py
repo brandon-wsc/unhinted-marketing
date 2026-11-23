@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportIndexIssue=false
 """LLM router helpers — provider error wrapping + stream aclose (no live network)."""
 
 from __future__ import annotations
@@ -29,8 +30,8 @@ def _openai_image(
         model_id=model_id,
         api_key="sk-test",
         api_base=api_base,
-        provider_type=provider_type,  # type: ignore[arg-type]
-        source=source,  # type: ignore[arg-type]
+        provider_type=provider_type,
+        source=source,
         key_last4="test",
     )
 

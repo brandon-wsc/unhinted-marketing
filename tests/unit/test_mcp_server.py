@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportOptionalSubscript=false
 """JSON-RPC dispatch surface (internal/mcp/server.py) — ADR 0051 §8.
 
 Handshake methods, notifications, and the §13 per-grant rate window —

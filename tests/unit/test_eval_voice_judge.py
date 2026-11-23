@@ -1,3 +1,4 @@
+# pyright: reportInvalidTypeForm=false, reportReturnType=false
 """VOICE judge math + scripted chat model — no live API."""
 
 from __future__ import annotations

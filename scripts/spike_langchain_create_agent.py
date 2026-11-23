@@ -1,3 +1,4 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """Spike: can langchain.agents.create_agent replace our hand-rolled loop?
 
 Keyless — local OpenAI-compatible SSE stub only. Checks, in ADR-critical order:

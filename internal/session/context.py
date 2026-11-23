@@ -1,3 +1,4 @@
+# pyright: reportDeprecated=false
 """Request-scoped DB session for LangGraph nodes (not checkpointed)."""
 
 from __future__ import annotations

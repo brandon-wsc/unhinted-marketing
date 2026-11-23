@@ -1,3 +1,4 @@
+# pyright: reportAttributeAccessIssue=false, reportUnnecessaryTypeIgnoreComment=false
 """Semantic research gate via Aurelio semantic-router + FastEmbed (ADR 0009).
 
 Preferred small multilingual model was ``intfloat/multilingual-e5-small``, but

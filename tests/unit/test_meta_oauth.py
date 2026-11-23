@@ -1,3 +1,4 @@
+# pyright: reportFunctionMemberAccess=false
 """Instagram Login connect flow (ADR 0022 OAuth slice) — mocked repos + Graph; no DB."""
 
 from __future__ import annotations

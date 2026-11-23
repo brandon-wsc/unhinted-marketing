@@ -1,3 +1,4 @@
+# pyright: reportOperatorIssue=false
 from __future__ import annotations
 
 from internal.session.service import user_turn_metadata

@@ -24,7 +24,7 @@ def _no_live_llm(*_args, **_kwargs):
 
 async def _no_typed_parse(*_args, **_kwargs):
     """Parse miss — propose_angles / plan_image take their offline fallback."""
-    return None
+    return
 
 
 async def _no_text(*_args, **_kwargs):
