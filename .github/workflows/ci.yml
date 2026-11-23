@@ -109,7 +109,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   lint:
-    name: Lint (ruff)
+    name: Lint (ruff + basedpyright)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

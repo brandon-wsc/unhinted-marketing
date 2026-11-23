@@ -169,7 +169,7 @@ async def test_research_payload_includes_thread_summary(
 
     async def fake_agent(payload, _deps):
         captured["user"] = payload
-        return  # falls through to the fallback path
+        return
 
     async def _no_pg(*_a, **_k):
         return []
