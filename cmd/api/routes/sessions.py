@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportCallIssue=false
 import asyncio
 import logging
 import re
@@ -1362,7 +1361,7 @@ async def confirm_session(
         approval_token=body.approval_token,
         idempotency_key=body.idempotency_key,
         platform=body.platform,
-        draft_copy=DraftCopy.model_validate(normalize_draft_copy(draft.copy)),
+        copy=DraftCopy.model_validate(normalize_draft_copy(draft.copy)),
         image_url=image_url,
         revision=draft.revision,
     )

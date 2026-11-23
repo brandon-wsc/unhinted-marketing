@@ -20,19 +20,23 @@ from internal.memory.models import (
     Edge,
     Entity,
     InstanceSettings,
+    InviteRole,
     Job,
     LlmCallRecord,
     MigrationDoneKey,
     OrganizationMember,
     OrgInvite,
+    OrgRole,
     PreviewDraft,
     PreviewImage,
     Product,
     ProductProposal,
+    ProposalStatus,
     QuestionNodeStep,
     QuestionRun,
     RawNewsEvent,
     RecommendedQuestions,
+    RoutingSlotName,
     Session,
     SessionMessage,
     SocialAccount,
@@ -238,7 +242,7 @@ async def update_company_name(db: AsyncSession, company: Entity, name: str) -> E
 
 
 async def update_org_member_role(
-    db: AsyncSession, membership: OrganizationMember, role: str
+    db: AsyncSession, membership: OrganizationMember, role: OrgRole
 ) -> OrganizationMember:
     membership.role = role
     await db.flush()
@@ -412,7 +416,7 @@ async def create_org_member(
     *,
     user_id: uuid.UUID,
     company_id: uuid.UUID,
-    role: str,
+    role: OrgRole,
     monthly_token_limit: int | None = None,
 ) -> OrganizationMember:
     membership = OrganizationMember(
@@ -431,7 +435,7 @@ async def create_org_invite(
     *,
     organization_id: uuid.UUID,
     email: str,
-    role: str,
+    role: InviteRole,
     token_hash: str,
     invited_by: uuid.UUID,
     expires_at: datetime,
@@ -569,13 +573,6 @@ async def list_recent_question_history(
                 if sid and str(sid) not in signal_ids:
                     signal_ids.append(str(sid))
     return {"texts": texts, "signal_ids": signal_ids}
-
-
-async def list_recent_question_texts(
-    db: AsyncSession, company_id: uuid.UUID, *, days: int
-) -> list[str]:
-    """Question texts served to this company in the last N days (dedupe input)."""
-    return (await list_recent_question_history(db, company_id, days=days))["texts"]
 
 
 async def get_question_item(
@@ -1618,7 +1615,7 @@ async def mark_proposal_reviewed(
     db: AsyncSession,
     proposal: ProductProposal,
     *,
-    status: str,
+    status: ProposalStatus,
     reviewed_by: uuid.UUID,
 ) -> ProductProposal:
     proposal.status = status
@@ -1628,7 +1625,7 @@ async def mark_proposal_reviewed(
     return proposal
 
 
-ROUTING_SLOT_COLUMNS: tuple[tuple[str, str], ...] = (
+ROUTING_SLOT_COLUMNS: tuple[tuple[RoutingSlotName, str], ...] = (
     ("cheap", "cheap_model_id"),
     ("medium", "medium_model_id"),
     ("strong", "strong_model_id"),
@@ -1786,13 +1783,13 @@ async def upsert_byok_routing(
     return row
 
 
-def routing_slots_for_model(routing: ByokRouting | None, model_pk: uuid.UUID) -> list[str]:
+def routing_slots_for_model(routing: ByokRouting | None, model_pk: uuid.UUID) -> list[RoutingSlotName]:
     if routing is None:
         return []
     return [slot for slot, column in ROUTING_SLOT_COLUMNS if getattr(routing, column) == model_pk]
 
 
-def routing_slots_for_models(routing: ByokRouting | None, model_pks: set[uuid.UUID]) -> list[str]:
+def routing_slots_for_models(routing: ByokRouting | None, model_pks: set[uuid.UUID]) -> list[RoutingSlotName]:
     if routing is None or not model_pks:
         return []
     return [slot for slot, column in ROUTING_SLOT_COLUMNS if getattr(routing, column) in model_pks]

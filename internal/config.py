@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: str = "https://unhinted.localhost:5173"
     refresh_cookie_secure: bool = False
-    refresh_cookie_samesite: str = "lax"
+    refresh_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     # Auth rate limit (in-memory sliding window per client IP; Redis later)
     auth_rate_limit_enabled: bool = True

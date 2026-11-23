@@ -79,7 +79,7 @@ def _settings_out(row: InstanceSettings | None) -> InstanceSettingsResponse:
         )
     return InstanceSettingsResponse(
         web_base_url=row.web_base_url or "",
-        email_backend=row.email_backend,  # type: ignore[arg-type]
+        email_backend=row.email_backend,
         email_from=row.email_from or "",
         smtp_host=row.smtp_host or "",
         smtp_port=row.smtp_port or 587,
@@ -88,7 +88,7 @@ def _settings_out(row: InstanceSettings | None) -> InstanceSettingsResponse:
         smtp_tls=row.smtp_tls,
         meta_app_id=row.meta_app_id or "",
         meta_app_secret_last4=row.meta_app_secret_last4,
-        meta_oauth_mode=row.meta_oauth_mode,  # type: ignore[arg-type]
+        meta_oauth_mode=row.meta_oauth_mode,
         meta_oauth_callback_url=callback_url,
         meta_oauth_deauthorize_url=platform_urls["deauthorize_url"],
         meta_oauth_data_deletion_url=platform_urls["data_deletion_url"],

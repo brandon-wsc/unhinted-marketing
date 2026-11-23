@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 """OAuth authorization-server endpoints (ADR 0051 §2–§4).
 
 ``GET /api/oauth/authorize`` validates the client + PKCE + resource, then
@@ -15,6 +14,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import FormData
 
 from internal.auth.deps import get_current_user
 from internal.auth.rate_limit import enforce_auth_rate_limit
@@ -50,6 +50,12 @@ def _require_flow_cookie(http_request: Request, request_id: uuid.UUID) -> None:
     """The pending request is only visible to the browser that started it."""
     if http_request.cookies.get(oauth.REQUEST_COOKIE) != str(request_id):
         raise HTTPException(status_code=404, detail="Authorization request not found")
+
+
+def _form_str(form: FormData, key: str) -> str | None:
+    """Form fields are ``str | UploadFile`` — a file upload in a string slot is absent."""
+    value = form.get(key)
+    return value if isinstance(value, str) else None
 
 
 @router.get("/authorize", response_model=None)
@@ -113,7 +119,7 @@ async def authorize_request_details(
     _require_flow_cookie(http_request, request_id)
     request = await db.get(OAuthAuthRequest, request_id)
     try:
-        oauth.live_request(request)
+        request = oauth.live_request(request)
     except oauth.OAuthError as exc:
         return _oauth_error(exc)
     requested = request.scope.split()
@@ -143,15 +149,17 @@ async def consent(
     _require_flow_cookie(http_request, request_id)
     approve = body.approve
     company_id = body.company_id
-    if approve and company_id is None:
-        raise HTTPException(status_code=400, detail="company_id is required to approve")
-    # Same shape as the GET list: grants bind companies only, so a non-company
-    # org id must not be approvable through the POST even if membership exists.
-    if approve and (
-        await repos.get_company(db, company_id) is None
-        or not await repos.user_has_org_access(db, user.id, company_id)
-    ):
-        raise HTTPException(status_code=403, detail="not a member of that company")
+    if approve:
+        if company_id is None:
+            raise HTTPException(
+                status_code=400, detail="company_id is required to approve"
+            )
+        # Same shape as the GET list: grants bind companies only, so a non-company
+        # org id must not be approvable through the POST even if membership exists.
+        if await repos.get_company(db, company_id) is None or not await repos.user_has_org_access(
+            db, user.id, company_id
+        ):
+            raise HTTPException(status_code=403, detail="not a member of that company")
     try:
         redirect = await oauth.complete_consent(
             db,
@@ -180,14 +188,14 @@ async def token(request: Request, db: Annotated[AsyncSession, Depends(get_db)]) 
                 code=str(form.get("code") or ""),
                 redirect_uri=str(form.get("redirect_uri") or ""),
                 client_id=str(form.get("client_id") or ""),
-                code_verifier=form.get("code_verifier"),
-                resource=form.get("resource"),
+                code_verifier=_form_str(form, "code_verifier"),
+                resource=_form_str(form, "resource"),
             )
         elif grant_type == "refresh_token":
             result = await oauth.rotate_refresh(
                 db,
                 refresh_token=str(form.get("refresh_token") or ""),
-                client_id=form.get("client_id") or None,
+                client_id=_form_str(form, "client_id") or None,
             )
         else:
             raise oauth.OAuthError("unsupported_grant_type", grant_type or "missing")

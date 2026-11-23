@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 """Company settings routes — voice knobs + exemplar promote (knowledge K1/K5)."""
 
 from __future__ import annotations
@@ -232,7 +231,7 @@ async def remove_company_member(
             )
 
     await delete_org_member(db, target)
-    await db.commit(    )
+    await db.commit()
 
 
 @router.get("/{company_id}/governance", response_model=CompanyGovernanceSettings)

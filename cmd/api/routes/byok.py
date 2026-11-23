@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryComparison=false
 """Org BYOK routes — editor-only keys / models / routing (ADR 0020)."""
 
 from __future__ import annotations
@@ -106,7 +105,7 @@ def _provider_item(row: ByokProvider) -> ByokProviderItem:
     return ByokProviderItem(
         id=row.id,
         label=row.label,
-        provider_type=row.provider_type,  # type: ignore[arg-type]
+        provider_type=row.provider_type,
         key_last4=row.key_last4,
         api_base=row.api_base,
         last_verified_at=row.last_verified_at,
@@ -125,8 +124,8 @@ def _model_item(row: ByokModel) -> ByokModelItem:
         provider_label=provider.label if provider is not None else "",
         provider_key_last4=provider.key_last4 if provider is not None else "",
         model_id=row.model_id,
-        capability=row.capability,  # type: ignore[arg-type]
-        capability_source=row.capability_source,  # type: ignore[arg-type]
+        capability=row.capability,
+        capability_source=row.capability_source,
         last_verified_at=row.last_verified_at,
         last_error_kind=row.last_error_kind,
         verified=row.last_verified_at is not None and row.last_error_kind is None,
@@ -261,11 +260,11 @@ async def delete_provider(
                     ByokDependentModel(
                         id=m.id,
                         model_id=m.model_id,
-                        slots=routing_slots_for_model(routing, m.id),  # type: ignore[arg-type]
+                        slots=routing_slots_for_model(routing, m.id),
                     )
                     for m in models
                 ],
-                slots=slots,  # type: ignore[arg-type]
+                slots=slots,
             )
         )
     removed = [m.id for m in models]
@@ -273,7 +272,7 @@ async def delete_provider(
     await db.commit()
     invalidate_model_list_cache(provider_id)
     return ByokProviderDeleted(
-        id=provider_id, removed_models=removed, cleared_slots=slots  # type: ignore[arg-type]
+        id=provider_id, removed_models=removed, cleared_slots=slots
     )
 
 
@@ -370,10 +369,10 @@ async def delete_model(
     routing = await get_byok_routing(db, company_id)
     slots = routing_slots_for_model(routing, row.id)
     if slots and not force:
-        raise _http_conflict(ByokDeleteConflict(slots=slots))  # type: ignore[arg-type]
+        raise _http_conflict(ByokDeleteConflict(slots=slots))
     await db.delete(row)
     await db.commit()
-    return ByokModelDeleted(id=model_id, cleared_slots=slots)  # type: ignore[arg-type]
+    return ByokModelDeleted(id=model_id, cleared_slots=slots)
 
 
 @router.post("/models/{model_id}/test", response_model=ByokProbeResult)
@@ -423,7 +422,7 @@ async def get_routing(
         if model is not None and (model.capability or "").strip() == expected:
             slots.append(
                 ByokRoutingSlot(
-                    slot=slot,  # type: ignore[arg-type]
+                    slot=slot,
                     source="org",
                     registry_id=model.id,
                     model_id=model.model_id,
@@ -433,7 +432,7 @@ async def get_routing(
         env_id = _ENV_MODELS[slot]()
         slots.append(
             ByokRoutingSlot(
-                slot=slot,  # type: ignore[arg-type]
+                slot=slot,
                 source="env",
                 registry_id=None,
                 model_id=env_id,

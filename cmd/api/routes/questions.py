@@ -1,7 +1,6 @@
-# pyright: reportArgumentType=false
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -40,7 +39,7 @@ def _generating_response(
 
 async def _run_status_for_cache(
     db: AsyncSession, company_id: uuid.UUID, generated_at: datetime
-) -> str:
+) -> Literal["idle", "running", "failed"]:
     """Idle unless a run is in-flight, or the latest run failed after this cache."""
     active = await get_active_question_run(db, company_id)
     if active is not None:

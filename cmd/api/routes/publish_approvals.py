@@ -1,4 +1,3 @@
-# pyright: reportCallIssue=false, reportUnnecessaryIsInstance=false
 """Publish approval queue — member Confirm parks for owner/admin review (ADR 0041).
 
 Traditional HTTP, mirroring the product-proposal approve/reject plane
@@ -62,8 +61,8 @@ def _reviewed_at(response: dict) -> datetime | None:
 async def _approval_item(
     db: AsyncSession, receipt: ToolReceipt, requester: User | None
 ) -> PublishApprovalItem:
-    request = receipt.request if isinstance(receipt.request, dict) else {}
-    response = receipt.response if isinstance(receipt.response, dict) else {}
+    request = receipt.request
+    response = receipt.response
 
     media: list[PreviewMediaItem] = []
     media_ids = _request_media_ids(request)
@@ -123,7 +122,7 @@ def session_id_of(receipt: ToolReceipt) -> uuid.UUID:
 
 
 async def _publish_confirm_event(receipt: ToolReceipt) -> None:
-    response = receipt.response if isinstance(receipt.response, dict) else {}
+    response = receipt.response
     await session_event_bus.publish(
         session_id_of(receipt),
         "confirm.completed",
@@ -196,7 +195,7 @@ async def approve_publish_request(
             detail="Approval request is not pending",
         )
 
-    request = receipt.request if isinstance(receipt.request, dict) else {}
+    request = receipt.request
     approval_token = request.get("approval_token")
     if not isinstance(approval_token, str) or not approval_token.strip():
         raise HTTPException(
@@ -208,7 +207,7 @@ async def approve_publish_request(
         approval_token=approval_token,
         idempotency_key=receipt.idempotency_key,
         platform=str(request.get("platform") or DEFAULT_PLATFORM),
-        draft_copy=DraftCopy.model_validate(request.get("copy") or {}),
+        copy=DraftCopy.model_validate(request.get("copy") or {}),
         image_url=await resolve_publish_image_url(
             db, _request_media_ids(request), request.get("image_url")
         ),

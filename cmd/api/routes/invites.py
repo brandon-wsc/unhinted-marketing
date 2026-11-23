@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 """Public org invite preview + accept routes."""
 
 from __future__ import annotations
