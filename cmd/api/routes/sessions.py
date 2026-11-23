@@ -20,6 +20,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.deps import bearer_scheme, get_current_user, resolve_current_user
@@ -64,9 +65,11 @@ from internal.session.service import (
     SessionTurnConflict,
     choose_angle_turn,
     resume_image_turn,
+    run_detached_turn,
     run_session_turn,
     stop_session_turn,
 )
+from internal.session.turn_registry import session_turn_registry
 from internal.tools.publish import (
     PublishPreconditionError,
     execute_publish,
@@ -457,24 +460,33 @@ async def delete_session(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     session = await _require_owned_session(db, session_id, user)
-    keys: list[str] | None
+    if not await session_turn_registry.try_close(session.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Session turn already in progress",
+        )
     try:
-        keys = await collect_session_store_keys(db, session.id)
-    except Exception:
-        logger.warning("media GC collect failed session=%s", session_id, exc_info=True)
-        keys = None
-    # ADR 0047 §13 — scratch attachments die with their last referencing
-    # session; shared/saved rows are detached before the FK cascade runs.
-    attachment_keys = await repos.release_session_attachments(db, session.id)
-    await repos.delete_session(db, session)
-    await db.commit()
-    if keys:
-        await reclaim_unreferenced_keys(db, keys)
-    for key in attachment_keys:
+        await repos.lock_session_for_update(db, session.id)
+        keys: list[str] | None
         try:
-            await delete_key(key)
+            keys = await collect_session_store_keys(db, session.id)
         except Exception:
-            logger.warning("attachment GC failed for key=%s", key, exc_info=True)
+            logger.warning("media GC collect failed session=%s", session_id, exc_info=True)
+            keys = None
+        # ADR 0047 §13 — scratch attachments die with their last referencing
+        # session; shared/saved rows are detached before the FK cascade runs.
+        attachment_keys = await repos.release_session_attachments(db, session.id)
+        await repos.delete_session(db, session)
+        await db.commit()
+        if keys:
+            await reclaim_unreferenced_keys(db, keys)
+        for key in attachment_keys:
+            try:
+                await delete_key(key)
+            except Exception:
+                logger.warning("attachment GC failed for key=%s", key, exc_info=True)
+    finally:
+        session_turn_registry.reopen(session.id)
 
 
 async def _message_attachment_reachable(
@@ -543,12 +555,15 @@ async def post_message(
     await _resolve_message_attachments(db, session, user, body.attachment_ids)
     await _enforce_member_token_limit(db, session, user)
     try:
-        result = await run_session_turn(
-            db,
-            session,
-            user_content=body.content,
-            source_question_id=body.source_question_id,
-            attachment_ids=body.attachment_ids,
+        result = await run_detached_turn(
+            session.id,
+            lambda turn_db, turn_session: run_session_turn(
+                turn_db,
+                turn_session,
+                user_content=body.content,
+                source_question_id=body.source_question_id,
+                attachment_ids=body.attachment_ids,
+            ),
         )
     except SessionTurnConflict as exc:
         raise HTTPException(
@@ -587,10 +602,13 @@ async def resume_image(
     session = await _require_owned_session(db, session_id, user)
     await _enforce_member_token_limit(db, session, user)
     try:
-        result = await resume_image_turn(
-            db,
-            session,
-            image_format=body.image_format,
+        result = await run_detached_turn(
+            session.id,
+            lambda turn_db, turn_session: resume_image_turn(
+                turn_db,
+                turn_session,
+                image_format=body.image_format,
+            ),
         )
     except SessionTurnConflict as exc:
         raise HTTPException(
@@ -638,13 +656,16 @@ async def choose_angle(
             detail="Provide angle_index or angle",
         )
     try:
-        result = await choose_angle_turn(
-            db,
-            session,
-            angle_index=body.angle_index,
-            angle_text=body.angle,
-            persona=body.persona,
-            image_format=body.image_format,
+        result = await run_detached_turn(
+            session.id,
+            lambda turn_db, turn_session: choose_angle_turn(
+                turn_db,
+                turn_session,
+                angle_index=body.angle_index,
+                angle_text=body.angle,
+                persona=body.persona,
+                image_format=body.image_format,
+            ),
         )
     except SessionTurnConflict as exc:
         raise HTTPException(
@@ -1290,6 +1311,9 @@ async def confirm_session(
 ) -> ConfirmSessionResponse:
     """Traditional Confirm handler — no LLM. Adapter writes tool_receipts (ADR 0003 / 0022)."""
     session = await _require_owned_session(db, session_id, user)
+    # Captured now — the conflict path rolls back, which expires every ORM
+    # object on this session and lazy-loading an id would MissingGreenlet.
+    user_id = user.id
 
     existing = await repos.get_tool_receipt_by_idempotency(db, body.idempotency_key)
     if existing:
@@ -1316,44 +1340,61 @@ async def confirm_session(
     # ADR 0041: org policy can park a member's Confirm for owner/admin approval.
     # Owner/admin always publish directly; the policy defaults off.
     membership = await repos.get_org_membership(db, user.id, session.company_id)
+    needs_approval = False
     if membership is not None and membership.role == "member":
         company = await repos.get_company(db, session.company_id)
-        if member_publish_requires_approval(company.profile if company else None):
-            receipt = await repos.create_tool_receipt(
-                db,
-                session_id=session.id,
-                user_id=user.id,
-                tool_name=repos.PUBLISH_TOOL_NAME,
-                idempotency_key=body.idempotency_key,
-                status=repos.PUBLISH_PENDING_APPROVAL,
-                request={
-                    "platform": body.platform,
-                    "approval_token": body.approval_token,
-                    "revision": draft.revision,
-                    "copy": normalize_draft_copy(draft.copy),
-                    "media_ids": [str(i) for i in (draft.media_ids or [])],
-                    "image_url": draft.image_url,
-                },
-                response={},
+        needs_approval = member_publish_requires_approval(company.profile if company else None)
+
+    # The unique insert must claim the key before any external publish call.
+    try:
+        receipt = await repos.create_tool_receipt(
+            db,
+            session_id=session.id,
+            user_id=user.id,
+            tool_name=repos.PUBLISH_TOOL_NAME,
+            idempotency_key=body.idempotency_key,
+            status=repos.PUBLISH_INFLIGHT,
+            request={
+                "platform": body.platform,
+                "approval_token": body.approval_token,
+                "revision": draft.revision,
+                "copy": normalize_draft_copy(draft.copy),
+                "media_ids": [str(i) for i in (draft.media_ids or [])],
+                "image_url": draft.image_url,
+            },
+            response={},
+        )
+    except IntegrityError as exc:
+        await db.rollback()
+        if getattr(exc.orig, "sqlstate", None) != "23505":
+            raise
+        existing = await repos.get_tool_receipt_by_idempotency(db, body.idempotency_key)
+        if existing is None or existing.session_id != session_id or existing.user_id != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency key already used",
             )
-            # Only the latest parked revision stays in the queue.
-            await repos.supersede_pending_publish_approvals(
-                db, session_id=session.id, exclude_receipt_id=receipt.id
-            )
-            await db.commit()
-            await session_event_bus.publish(
-                session.id,
-                "confirm.completed",
-                {
-                    "receipt_id": str(receipt.id),
-                    "status": receipt.status,
-                    "tool_name": receipt.tool_name,
-                    "idempotency_key": receipt.idempotency_key,
-                    "permalink": None,
-                    "error_kind": None,
-                },
-            )
-            return _confirm_response(receipt)
+        return _confirm_response(existing)
+
+    if needs_approval:
+        receipt.status = repos.PUBLISH_PENDING_APPROVAL
+        await repos.supersede_pending_publish_approvals(
+            db, session_id=session.id, exclude_receipt_id=receipt.id
+        )
+        await db.commit()
+        await session_event_bus.publish(
+            session.id,
+            "confirm.completed",
+            {
+                "receipt_id": str(receipt.id),
+                "status": receipt.status,
+                "tool_name": receipt.tool_name,
+                "idempotency_key": receipt.idempotency_key,
+                "permalink": None,
+                "error_kind": None,
+            },
+        )
+        return _confirm_response(receipt)
 
     image_url = await resolve_publish_image_url(db, draft.media_ids, draft.image_url)
     req = PublishSocialPostRequest(
@@ -1366,7 +1407,9 @@ async def confirm_session(
         revision=draft.revision,
     )
     try:
-        outcome, receipt = await execute_publish(db, session=session, user_id=user.id, req=req)
+        outcome, receipt = await execute_publish(
+            db, session=session, user_id=user.id, req=req, receipt=receipt
+        )
     except PublishPreconditionError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

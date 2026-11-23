@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -18,6 +19,7 @@ from internal.session.service import (
     _invoke_graph,
     _llm_failure_reply,
     _turn_failure_reply,
+    run_detached_turn,
     run_session_turn,
 )
 from internal.session.turn_registry import TurnInFlightError, session_turn_registry
@@ -304,3 +306,93 @@ async def test_run_session_turn_begin_race_is_busy_conflict() -> None:
         await run_session_turn(db, session, user_content="hi")
 
     assert exc.value.reason == "busy"
+
+
+@contextlib.asynccontextmanager
+async def _fake_open_session(holder: dict):
+    db = AsyncMock()
+    holder["db"] = db
+    yield db
+
+
+@pytest.mark.asyncio
+async def test_run_detached_turn_survives_outer_cancel() -> None:
+    """Client disconnect cancels the await, not the turn — it still commits."""
+    session = _plain_session()
+    holder: dict = {}
+    finished = asyncio.Event()
+
+    async def _invoke(_turn_db, _turn_session):
+        await asyncio.sleep(0.02)
+        finished.set()
+        return {"values": {}, "events": []}
+
+    with (
+        patch(
+            "internal.session.service.open_session",
+            lambda: _fake_open_session(holder),
+        ),
+        patch(
+            "internal.session.service.repos.get_session",
+            AsyncMock(return_value=session),
+        ),
+    ):
+        outer = asyncio.create_task(run_detached_turn(session.id, _invoke))
+        await asyncio.sleep(0.01)
+        outer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await outer
+        assert await asyncio.wait_for(finished.wait(), timeout=2.0)
+        holder["db"].commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_run_detached_turn_propagates_turn_cancel() -> None:
+    """Stop cancels the registered task — the awaiting caller still unwinds."""
+    session = _plain_session()
+    holder: dict = {}
+    inner: dict = {}
+    started = asyncio.Event()
+
+    async def _invoke(_turn_db, _turn_session):
+        inner["task"] = asyncio.current_task()
+        started.set()
+        await asyncio.sleep(60)
+        return {}
+
+    with (
+        patch(
+            "internal.session.service.open_session",
+            lambda: _fake_open_session(holder),
+        ),
+        patch(
+            "internal.session.service.repos.get_session",
+            AsyncMock(return_value=session),
+        ),
+    ):
+        outer = asyncio.create_task(run_detached_turn(session.id, _invoke))
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        inner["task"].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await outer
+
+
+@pytest.mark.asyncio
+async def test_run_detached_turn_deleted_session_conflicts() -> None:
+    session_id = uuid.uuid4()
+    holder: dict = {}
+
+    with (
+        patch(
+            "internal.session.service.open_session",
+            lambda: _fake_open_session(holder),
+        ),
+        patch(
+            "internal.session.service.repos.get_session",
+            AsyncMock(return_value=None),
+        ),
+        pytest.raises(SessionTurnConflict) as exc,
+    ):
+        await run_detached_turn(session_id, AsyncMock())
+
+    assert exc.value.reason == "deleted"

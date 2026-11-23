@@ -41,6 +41,12 @@ WORKDIR /app
 
 ARG DEPLOYMENT_MODE=onprem
 ENV DEPLOYMENT_MODE=${DEPLOYMENT_MODE}
+# The API only ever sits behind nginx / an ingress that appends
+# X-Forwarded-For — without proxy headers request.client is always the proxy
+# IP and the auth rate limiter degenerates into a single global bucket.
+# Trusted hop list is env-tunable for deployments with extra proxies.
+ENV UVICORN_PROXY_HEADERS=true \
+    UVICORN_FORWARDED_ALLOW_IPS=127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 # On-prem local media lives under MEDIA_ROOT (default data/media). Mount a
 # volume there for persistence / multi-worker; or set S3_* (ADR 0024).
 

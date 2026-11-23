@@ -18,25 +18,46 @@ JWT_SECRET_INSECURE_DEFAULT = "change-me-to-a-long-random-secret-at-least-32-cha
 class SlidingWindowRateLimiter:
     """Per-key sliding window: allow at most `max_requests` in `window_seconds`."""
 
+    _SWEEP_THRESHOLD = 5000
+
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._windows: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
+            self._windows.clear()
 
     def allow(self, key: str, *, max_requests: int, window_seconds: float) -> bool:
         now = time.monotonic()
-        cutoff = now - window_seconds
         with self._lock:
+            window = self._windows.setdefault(key, window_seconds)
             q = self._hits[key]
+            cutoff = now - window
             while q and q[0] < cutoff:
                 q.popleft()
+            if not q:
+                del self._hits[key]
+                q = self._hits[key]
+            self._windows[key] = window
             if len(q) >= max_requests:
                 return False
             q.append(now)
+            if len(self._hits) > self._SWEEP_THRESHOLD:
+                self._sweep(now)
             return True
+
+    def _sweep(self, now: float) -> None:
+        assert self._lock.locked()
+        for key in list(self._hits):
+            q = self._hits[key]
+            cutoff = now - self._windows[key]
+            while q and q[0] < cutoff:
+                q.popleft()
+            if not q:
+                del self._hits[key], self._windows[key]
 
 
 _auth_limiter = SlidingWindowRateLimiter()

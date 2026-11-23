@@ -30,6 +30,34 @@ def test_sliding_window_separate_keys() -> None:
     assert not limiter.allow("a", max_requests=1, window_seconds=60.0)
 
 
+def test_sliding_window_sweeps_expired_keys(monkeypatch) -> None:
+    """Idle clients must not accumulate — dead keys are dropped, not leaked."""
+    monkeypatch.setattr(SlidingWindowRateLimiter, "_SWEEP_THRESHOLD", 3)
+    limiter = SlidingWindowRateLimiter()
+    now = [1000.0]
+    monkeypatch.setattr("internal.auth.rate_limit.time.monotonic", lambda: now[0])
+
+    for i in range(3):
+        assert limiter.allow(f"old{i}", max_requests=5, window_seconds=10.0)
+    now[0] += 30.0  # every earlier key's window has fully expired
+
+    assert limiter.allow("fresh", max_requests=5, window_seconds=10.0)
+    assert set(limiter._hits) == {"fresh"}
+    assert set(limiter._windows) == {"fresh"}
+
+
+def test_sliding_window_evicts_stale_key_on_access(monkeypatch) -> None:
+    """A key whose window fully expired gets a clean deque, not stale counts."""
+    limiter = SlidingWindowRateLimiter()
+    now = [1000.0]
+    monkeypatch.setattr("internal.auth.rate_limit.time.monotonic", lambda: now[0])
+
+    limiter.allow("k", max_requests=1, window_seconds=10.0)
+    now[0] += 30.0
+    assert limiter.allow("k", max_requests=1, window_seconds=10.0)
+    assert len(limiter._hits["k"]) == 1
+
+
 def test_jwt_secret_is_insecure() -> None:
     # Example default is long enough but publicly known → insecure.
     assert len(JWT_SECRET_INSECURE_DEFAULT) >= 32

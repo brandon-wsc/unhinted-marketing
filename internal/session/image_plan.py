@@ -246,6 +246,7 @@ async def update_session_image_plan(
         raise ValueError("Session is not in PREVIEW mode")
     if session_turn_registry.is_busy(session.id):
         raise ValueError("Session turn already in progress")
+    await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
     if not existing:
         raise ValueError("No preview draft yet")
@@ -350,6 +351,9 @@ async def regen_session_image(
         raise ValueError(
             "This version is waiting to generate. Execute or discard before resampling."
         )
+    if session_turn_registry.is_busy(session.id):
+        raise ValueError("Session turn already in progress")
+    await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
     if not existing:
         raise ValueError("No preview draft yet")
@@ -416,6 +420,9 @@ async def add_session_image(
     """Add a new image slot (pending plan) → new image row + new draft."""
     if session.mode != MODE_PREVIEW:
         raise ValueError("Session is not in PREVIEW mode")
+    if session_turn_registry.is_busy(session.id):
+        raise ValueError("Session turn already in progress")
+    await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
     if not existing:
         raise ValueError("No preview draft yet")
@@ -459,6 +466,9 @@ async def remove_session_image(
     """Remove image id from current draft media_ids → new draft (orphan row OK)."""
     if session.mode != MODE_PREVIEW:
         raise ValueError("Session is not in PREVIEW mode")
+    if session_turn_registry.is_busy(session.id):
+        raise ValueError("Session turn already in progress")
+    await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
     if not existing:
         raise ValueError("No preview draft yet")
@@ -493,6 +503,9 @@ async def upload_session_image(
 
     if session.mode != MODE_PREVIEW:
         raise ValueError("Session is not in PREVIEW mode")
+    if session_turn_registry.is_busy(session.id):
+        raise ValueError("Session turn already in progress")
+    await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
     if not existing:
         raise ValueError("No preview draft yet")

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -91,6 +92,57 @@ async def test_confirm_idempotency(client, db_session) -> None:
     assert second.status_code == 200
     assert second.json()["receipt_id"] == receipt_id
     assert second.json()["idempotency_key"] == idem
+
+
+@pytest.mark.asyncio
+async def test_confirm_concurrent_same_key_publishes_once(
+    client, db_session, monkeypatch
+) -> None:
+    """Concurrent confirms with the same key must publish externally once."""
+    from internal.tools.publish import STUB_STATUS, PublishOutcome
+
+    calls = 0
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_stub(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await release.wait()
+        return PublishOutcome(status=STUB_STATUS, platform="stub", message="stub")
+
+    monkeypatch.setattr("internal.tools.publish.publish_social_post", _slow_stub)
+
+    data = await register_user(client)
+    user_id = uuid.UUID(data["user"]["id"])
+    company_id = uuid.UUID(data["user"]["organizations"][0]["id"])
+    token = "race-confirm-token-bbbb"
+    session_id = await seed_preview_session(
+        db_session,
+        user_id=user_id,
+        company_id=company_id,
+        approval_token=token,
+    )
+    headers = auth_header(data["access_token"])
+    payload = {
+        "approval_token": token,
+        "idempotency_key": f"idem-{uuid.uuid4().hex}",
+        "platform": "stub",
+    }
+    url = f"/api/sessions/{session_id}/confirm"
+
+    first = asyncio.create_task(client.post(url, headers=headers, json=payload))
+    await asyncio.wait_for(entered.wait(), timeout=5.0)
+    second = asyncio.create_task(client.post(url, headers=headers, json=payload))
+    await asyncio.sleep(0.05)  # let the loser reach the blocked unique insert
+    release.set()
+    res1, res2 = await asyncio.gather(first, second)
+
+    assert calls == 1
+    assert res1.status_code == 200, res1.text
+    assert res2.status_code == 200, res2.text
+    assert res1.json()["receipt_id"] == res2.json()["receipt_id"]
 
 
 @pytest.mark.asyncio
