@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportIncompatibleMethodOverride=false
 """Spike: verify LangChain `astream` semantics for the `complete_json` seam.
 
 Keyless. Three layers:
@@ -20,13 +19,22 @@ import asyncio
 import contextlib
 import json
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
+from pydantic import SecretStr
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from langchain_core.callbacks import (
+        AsyncCallbackManagerForLLMRun,
+        CallbackManagerForLLMRun,
+    )
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -73,10 +81,22 @@ class TrackedFakeChatModel(BaseChatModel):
     def _llm_type(self) -> str:
         return "tracked-fake"
 
-    def _generate(self, messages: list[BaseMessage], **kw: Any) -> ChatResult:
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kw: Any,
+    ) -> ChatResult:
         raise NotImplementedError
 
-    async def _astream(self, messages: list[BaseMessage], **kw: Any):
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kw: Any,
+    ) -> AsyncGenerator[ChatGenerationChunk]:
         try:
             for tok in ["a", "b", "c", "d", "e", "f", "g", "h"]:
                 await asyncio.sleep(self.chunk_delay_s)
@@ -207,7 +227,7 @@ async def _consume_n_then_cancel(model: ChatOpenAI, n: int) -> tuple[list[str], 
     """Consume n chunks via astream, then cancel. Returns (parts, cancelled, usage)."""
     parts: list[str] = []
     usage: dict[str, Any] = {}
-    agen = model.astream([HumanMessage(content="say hi")])
+    agen = cast("AsyncGenerator", model.astream([HumanMessage(content="say hi")]))
 
     async def consume() -> None:
         async for chunk in agen:
@@ -248,7 +268,7 @@ async def t3_real_http() -> None:
     port = await stub.start()
     model = ChatOpenAI(
         base_url=f"http://127.0.0.1:{port}/v1",
-        api_key="spike",
+        api_key=SecretStr("spike"),
         model="spike-model",
         model_kwargs={"response_format": {"type": "json_object"}},
     )
@@ -270,7 +290,7 @@ async def t3_real_http() -> None:
     port2 = await stub2.start()
     model2 = ChatOpenAI(
         base_url=f"http://127.0.0.1:{port2}/v1",
-        api_key="spike",
+        api_key=SecretStr("spike"),
         model="spike-model",
         stream_usage=True,
         model_kwargs={"response_format": {"type": "json_object"}},
