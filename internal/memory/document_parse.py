@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportOptionalMemberAccess=false, reportOptionalOperand=false, reportUnnecessaryIsInstance=false
 """Parse pdf/docx/md/txt attachments into ordered document blocks (ADR 0047 §4)."""
 
 from __future__ import annotations
@@ -137,7 +136,6 @@ def _parse_markdown(text: str) -> list[DocumentBlock]:
 def _parse_docx(data: bytes) -> list[DocumentBlock]:
     from docx import Document
     from docx.opc.exceptions import PackageNotFoundError
-    from docx.table import Table
     from docx.text.paragraph import Paragraph
 
     try:
@@ -151,12 +149,13 @@ def _parse_docx(data: bytes) -> list[DocumentBlock]:
             text = item.text.strip()
             if not text:
                 continue
-            style = _DOCX_HEADING_STYLE_RE.match(item.style.name or "")
+            style_name = item.style.name if item.style is not None else ""
+            style = _DOCX_HEADING_STYLE_RE.match(style_name or "")
             if style:
                 blocks.append(DocumentBlock(kind="heading", text=text, level=int(style.group(1))))
             else:
                 blocks.append(DocumentBlock(kind="paragraph", text=text))
-        elif isinstance(item, Table):
+        else:
             rows = [[cell.text.strip() for cell in row.cells] for row in item.rows]
             blocks.append(DocumentBlock(kind="table", text=_render_table_text(rows), rows=rows))
     return blocks
@@ -195,13 +194,13 @@ def _parse_pdf(data: bytes) -> list[DocumentBlock]:
         if not title or dest is None:
             continue
         index = dest.get_index()
-        if index < 0:
+        if index is None or index < 0:
             continue
         outline.setdefault(index, []).append(
             DocumentBlock(
                 kind="heading",
                 text=title,
-                level=bookmark.level + 1,
+                level=(bookmark.level or 0) + 1,
                 page=index + 1,
             )
         )

@@ -1,4 +1,3 @@
-# pyright: reportOptionalMemberAccess=false
 """Compat image HTTP shape — catalog ``/images`` vs OpenAI ``/images/generations``.
 
 ``openai_compatible`` clones are not a brand. When ``GET {api_base}/images/models``
@@ -80,9 +79,10 @@ def compat_images_generate_url(api_base: str) -> str:
 
 
 def bearer_headers(api_key: str | None) -> dict[str, str]:
-    if not (api_key or "").strip():
+    key = (api_key or "").strip()
+    if not key:
         return {}
-    return {"Authorization": f"Bearer {api_key.strip()}"}
+    return {"Authorization": f"Bearer {key}"}
 
 
 async def compat_http(

@@ -1,4 +1,3 @@
-# pyright: reportDeprecated=false, reportUnnecessaryTypeIgnoreComment=false
 """Per-turn LLM credential resolution (ADR 0020).
 
 A company bundle is preloaded in ``company_llm_scope`` (async, one DB read +
@@ -14,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -75,7 +74,7 @@ def current_bundle() -> CompanyLlmBundle | None:
 
 
 @contextmanager
-def llm_bundle_scope(bundle: CompanyLlmBundle | None) -> Iterator[None]:
+def llm_bundle_scope(bundle: CompanyLlmBundle | None) -> Generator[None]:
     """Sync test / inner hook: pin a prebuilt bundle (or None = unbound)."""
     token = _bundle.set(bundle)
     try:
@@ -362,15 +361,13 @@ def _slot_from_model(
         api_key = decrypt_key(provider.api_key_encrypted)
     except ByokEncryptionError:
         return FailedOrgSlot(model_id=str(model.model_id))
-    ptype = str(provider.provider_type or "openai")
-    if ptype not in ("openai", "anthropic", "openai_compatible", "gemini", "vertex_ai"):
-        ptype = "openai"
+    ptype = provider.provider_type
     api_base = effective_api_base(ptype, provider.api_base)
     return ResolvedModel(
         model_id=str(model.model_id),
         api_key=api_key,
         api_base=api_base,
-        provider_type=ptype,  # type: ignore[arg-type]
+        provider_type=ptype,
         source="org",
         key_last4=provider.key_last4 or mask_key(api_key),
     )
@@ -430,7 +427,7 @@ async def load_company_llm_bundle(
 async def company_llm_scope(
     db: AsyncSession,
     company_id: uuid.UUID | None,
-) -> AsyncIterator[None]:
+) -> AsyncGenerator[None]:
     bundle: CompanyLlmBundle | None = None
     if company_id is not None:
         bundle = await load_company_llm_bundle(db, company_id)

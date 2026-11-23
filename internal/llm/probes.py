@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryComparison=false, reportUnnecessaryIsInstance=false
 """BYOK provider probes and model-list proxy (ADR 0020).
 
 Decrypt happens here (and in the session resolver) only. Model-list cache is
@@ -31,7 +30,7 @@ from internal.llm.vertex_express import (
 )
 from internal.memory.database import open_session
 from internal.memory.models import ByokModel, ByokProvider
-from schemas.byok import ByokListedModel, ByokModelListProxy, ByokProbeResult
+from schemas.byok import ByokListedModel, ByokModelListProxy, ByokProbeResult, Capability, CapabilitySource
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +101,7 @@ def cache_put(provider_id: uuid.UUID, payload: ByokModelListProxy) -> None:
         )
 
 
-def infer_capability(model_id: str) -> tuple[str, str]:
+def infer_capability(model_id: str) -> tuple[Capability, CapabilitySource]:
     lowered = (model_id or "").lower()
     if any(marker in lowered for marker in _IMAGE_ID_MARKERS):
         return "image", "inferred"
@@ -111,7 +110,7 @@ def infer_capability(model_id: str) -> tuple[str, str]:
     return "chat", "inferred"
 
 
-def _gemini_capability_from_item(item: dict[str, Any], model_id: str) -> tuple[str, str] | None:
+def _gemini_capability_from_item(item: dict[str, Any], model_id: str) -> tuple[Capability, CapabilitySource] | None:
     methods = item.get("supportedGenerationMethods")
     lowered = (model_id or "").lower()
     if (
@@ -130,11 +129,11 @@ def _gemini_capability_from_item(item: dict[str, Any], model_id: str) -> tuple[s
     return None
 
 
-def capability_from_item(item: dict[str, Any], model_id: str) -> tuple[str, str]:
-    gemini = _gemini_capability_from_item(item, model_id) if isinstance(item, dict) else None
+def capability_from_item(item: dict[str, Any], model_id: str) -> tuple[Capability, CapabilitySource]:
+    gemini = _gemini_capability_from_item(item, model_id)
     if gemini is not None and item.get("supportedGenerationMethods") is not None:
         return gemini
-    arch = item.get("architecture") if isinstance(item, dict) else None
+    arch = item.get("architecture")
     if isinstance(arch, dict):
         from_meta = _capability_from_architecture(arch)
         if from_meta is not None:
@@ -144,7 +143,7 @@ def capability_from_item(item: dict[str, Any], model_id: str) -> tuple[str, str]
     return infer_capability(model_id)
 
 
-def _capability_from_architecture(arch: dict[str, Any]) -> str | None:
+def _capability_from_architecture(arch: dict[str, Any]) -> Capability | None:
     outputs = arch.get("output_modalities")
     if isinstance(outputs, list) and outputs:
         lowered = {str(x).lower() for x in outputs}
@@ -197,7 +196,7 @@ def parse_model_list(payload: Any) -> list[ByokListedModel]:
         seen.add(model_id)
         cap, source = capability_from_item(extra, model_id)
         out.append(
-            ByokListedModel(id=model_id, capability=cap, capability_source=source)  # type: ignore[arg-type]
+            ByokListedModel(id=model_id, capability=cap, capability_source=source)
         )
     return out
 

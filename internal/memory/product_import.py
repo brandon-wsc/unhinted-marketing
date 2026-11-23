@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryComparison=false
 """Parse flexible CSV / Excel product imports into row dicts."""
 
 from __future__ import annotations
@@ -85,7 +84,7 @@ def rows_from_dicts(raw_rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
         profile = {
             str(k): _cell_str(v)
             for k, v in raw.items()
-            if k is not None and _cell_str(v)
+            if _cell_str(v)
         }
         if not profile:
             errors.append(f"Row {idx}: empty")
@@ -155,7 +154,7 @@ def parse_xlsx_bytes(data: bytes) -> tuple[list[dict[str, Any]], list[str]]:
 
     raw_rows: list[dict[str, Any]] = []
     for values in rows_iter:
-        if values is None or all(v is None or _cell_str(v) == "" for v in values):
+        if all(v is None or _cell_str(v) == "" for v in values):
             continue
         raw_rows.append(
             {headers[i]: values[i] if i < len(values) else None for i in range(len(headers))}
