@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 """JSON-RPC dispatch for ``POST /api/mcp`` (ADR 0051, spec 2026-07-28).
 
 Stateless core: every POST is one self-describing JSON-RPC request; replies
@@ -241,7 +240,8 @@ async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
         return _rpc_error(rpc_id, RPC_METHOD_NOT_FOUND, f"Unknown method: {method}")
 
     name = params.get("name")
-    tool = TOOLS.get(str(name))
+    name_str = str(name)
+    tool = TOOLS.get(name_str)
     if tool is None:
         return _rpc_error(rpc_id, RPC_INVALID_PARAMS, f"Unknown tool: {name}")
 
@@ -259,7 +259,7 @@ async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
         args = None
 
     try:
-        _check_grant_rate(ctx, name)
+        _check_grant_rate(ctx, name_str)
         if args is None:
             data = await tool.handler(ctx)
         else:

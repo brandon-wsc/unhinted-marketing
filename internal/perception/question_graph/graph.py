@@ -1,4 +1,3 @@
-# pyright: reportTypedDictNotRequiredAccess=false
 """Compile the question worker graph (ADR 0018).
 
 Linear pipeline, no checkpointer in v1 — persistence is `recommended_questions`

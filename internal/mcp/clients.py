@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false
 """Client ID Metadata Documents (ADR 0051 §2, amended by ADR 0053).
 
 The ``client_id`` is an HTTPS URL whose JSON document is the client's
@@ -77,7 +76,7 @@ async def validate_client_id(client_id: str) -> str:
     return url
 
 
-def validate_client_document(doc: dict, client_id: str) -> dict:
+def validate_client_document(doc: object, client_id: str) -> dict:
     """The fetched JSON must name this client and list redirect URIs."""
     if not isinstance(doc, dict):
         raise ClientMetadataError("client document is not an object")
@@ -120,7 +119,7 @@ def _http_loopback_key(uri: str) -> tuple[str, str, str, bool] | None:
     path, and a bare ``?`` is not the same as no query — so path and query
     still have to match exactly.
     """
-    if not isinstance(uri, str) or any(
+    if any(
         ord(char) <= 0x20 or ord(char) == 0x7F or char == "\\" for char in uri
     ):
         return None

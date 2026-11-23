@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -146,7 +147,7 @@ async def list_top_signals(
     limit: int = 20,
     region: str = "HK",
     since: datetime | None = None,
-    sources: list[str] | None = None,
+    sources: Sequence[str] | None = None,
 ) -> list[RawNewsEvent]:
     q = select(RawNewsEvent).where(RawNewsEvent.region == region)
     if since:

@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryComparison=false
 """Ingest HK hot search signals from Google Trends."""
 
 import hashlib
@@ -40,7 +39,7 @@ async def fetch_google_trends_hk() -> list[dict]:
     ):
         try:
             df = fetch()
-            if df is not None and not df.empty:
+            if not df.empty:
                 col = df.columns[0] if len(df.columns) else 0
                 titles = [str(v).strip() for v in df[col].tolist() if str(v).strip()]
                 if titles:

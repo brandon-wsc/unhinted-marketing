@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false
 """Leased local→S3 media migration (ADR 0025)."""
 
 from __future__ import annotations
@@ -15,10 +14,10 @@ from internal.config import settings
 from internal.media.config import StorageSnapshot, load_snapshot
 from internal.media.storage import (
     MediaStorageError,
-    _head_s3_size_sync,
-    _put_s3_sync,
     extract_store_key,
+    head_s3_size_sync,
     local_abs_path,
+    put_s3_sync,
     s3_client_for,
 )
 from internal.memory import repos
@@ -48,8 +47,7 @@ def _lease_until() -> datetime:
 
 def _stats(row: StorageMigration) -> dict:
     base = {"scanned": 0, "copied": 0, "skipped": 0, "bytes": 0, "orphans": 0}
-    if isinstance(row.stats, dict):
-        base.update(row.stats)
+    base.update(row.stats)
     return base
 
 
@@ -105,8 +103,8 @@ def probe_s3(snap: StorageSnapshot) -> None:
     key = f"{PROBE_PREFIX}{uuid.uuid4().hex}.txt"
     body = b"unhinted-storage-probe"
     try:
-        _put_s3_sync(snap=snap, key=key, data=body, content_type="text/plain")
-        size = _head_s3_size_sync(snap=snap, key=key)
+        put_s3_sync(snap=snap, key=key, data=body, content_type="text/plain")
+        size = head_s3_size_sync(snap=snap, key=key)
     except MediaStorageError:
         raise
     except Exception as exc:
@@ -114,6 +112,9 @@ def probe_s3(snap: StorageSnapshot) -> None:
     try:
         s3_client_for(snap).delete_object(Bucket=snap.bucket, Key=key)
     except Exception:
+        # audit-allow(ERR-01): put+head already proved the S3 target works —
+        # a leftover probe key is an orphan object, not a failed probe, and
+        # failing the migration setup over cleanup would be worse.
         logger.warning("probe cleanup failed for key=%s", key, exc_info=True)
     if size != len(body):
         raise MediaStorageError("S3 probe head_object size mismatch.")
@@ -134,13 +135,13 @@ async def _copy_one(snap: StorageSnapshot, key: str) -> tuple[str, int]:
     if not path.is_file():
         return "missing", 0
     data = path.read_bytes()
-    existing = await asyncio.to_thread(_head_s3_size_sync, snap=snap, key=key)
+    existing = await asyncio.to_thread(head_s3_size_sync, snap=snap, key=key)
     if existing == len(data):
         return "skipped", len(data)
     await asyncio.to_thread(
-        _put_s3_sync, snap=snap, key=key, data=data, content_type="application/octet-stream"
+        put_s3_sync, snap=snap, key=key, data=data, content_type="application/octet-stream"
     )
-    size = await asyncio.to_thread(_head_s3_size_sync, snap=snap, key=key)
+    size = await asyncio.to_thread(head_s3_size_sync, snap=snap, key=key)
     if size != len(data):
         raise MediaStorageError(f"size mismatch after put for {key}")
     return "copied", len(data)

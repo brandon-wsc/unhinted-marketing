@@ -1,4 +1,3 @@
-# pyright: reportAttributeAccessIssue=false, reportUnusedFunction=false
 """Media storage: local default on-prem; optional S3-compatible; AWS S3 in cloud (ADR 0024 + 0025)."""
 
 from __future__ import annotations
@@ -325,7 +324,7 @@ def parse_data_url(data_url: str) -> tuple[bytes, str]:
 
 @lru_cache(maxsize=1)
 def _boto3_session():
-    return boto3.session.Session()
+    return boto3.Session()
 
 
 def s3_client_for(snap: StorageSnapshot) -> BaseClient:
@@ -340,15 +339,6 @@ def s3_client_for(snap: StorageSnapshot) -> BaseClient:
         kwargs["aws_access_key_id"] = access
         kwargs["aws_secret_access_key"] = secret
     return _boto3_session().client("s3", **kwargs)
-
-
-def _s3_client() -> BaseClient:
-    snap = get_snapshot()
-    if snap.backend != "s3" and not snap.dual_write:
-        raise MediaStorageError("S3 media storage is not selected.")
-    if not _strip(snap.bucket):
-        raise MediaStorageError("S3 bucket is not configured.")
-    return s3_client_for(snap)
 
 
 def _prune_empty_parents(start: Path, root: Path) -> None:
@@ -369,7 +359,7 @@ def _put_local_sync(*, key: str, data: bytes) -> None:
     tmp.replace(path)
 
 
-def _put_s3_sync(*, snap: StorageSnapshot, key: str, data: bytes, content_type: str) -> None:
+def put_s3_sync(*, snap: StorageSnapshot, key: str, data: bytes, content_type: str) -> None:
     client = s3_client_for(snap)
     client.put_object(
         Bucket=_strip(snap.bucket),
@@ -379,7 +369,7 @@ def _put_s3_sync(*, snap: StorageSnapshot, key: str, data: bytes, content_type: 
     )
 
 
-def _head_s3_size_sync(*, snap: StorageSnapshot, key: str) -> int | None:
+def head_s3_size_sync(*, snap: StorageSnapshot, key: str) -> int | None:
     client = s3_client_for(snap)
     try:
         resp = client.head_object(Bucket=_strip(snap.bucket), Key=key)
@@ -422,7 +412,7 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
         target = snap.dual_s3()
         if write_s3 and _strip(target.bucket):
             try:
-                _put_s3_sync(snap=target, key=key, data=data, content_type=content_type)
+                put_s3_sync(snap=target, key=key, data=data, content_type=content_type)
                 dual_s3_copied = True
             except Exception:
                 logger.warning("dual-write S3 put failed for key=%s", key, exc_info=True)
@@ -430,12 +420,16 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
 
     if not write_s3:
         raise MediaStorageError("S3 media storage is not selected.")
-    _put_s3_sync(snap=snap, key=key, data=data, content_type=content_type)
+    put_s3_sync(snap=snap, key=key, data=data, content_type=content_type)
     dual_s3_copied = True
     if write_local:
         try:
             _put_local_sync(key=key, data=data)
         except Exception:
+            # audit-allow(ERR-01): the S3 primary put already succeeded and
+            # dual_s3_copied reports that copy — the local mirror under a
+            # dual snapshot is best-effort, so a mirror failure stays a
+            # warning rather than failing the whole put.
             logger.warning("dual-write local put failed for key=%s", key, exc_info=True)
     return _PutOutcome(url=public_url_for(key, snap), dual_s3_copied=dual_s3_copied)
 
