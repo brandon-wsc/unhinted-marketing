@@ -1,7 +1,4 @@
 #!/bin/bash
-# Gate `gh pr create` on a completed comment-sicko run and a stamped
-# code-review run — Devin + Cursor.
-#
 # Wired from .devin/hooks.v1.json (PreToolUse exec / PostToolUse run_subagent)
 # and .cursor/hooks.json (beforeShellExecution / subagentStop). The payload
 # shapes differ, so this script dispatches on which fields are present:

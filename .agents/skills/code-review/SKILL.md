@@ -6,9 +6,9 @@ description: "Review a diff on two axes — Standards and Spec — via two paral
 # Code review
 
 Review a diff on two axes — **Standards** and **Spec** — as two parallel
-sub-agents so they don't pollute each other's context, aggregate their
-findings, and — when the reviewed range is the branch diff — stamp HEAD so
-`.agents/hooks/pr-gate.sh` lets `gh pr create` through.
+sub-agents, aggregate their findings, and — when the reviewed range is the
+branch diff — stamp HEAD so `.agents/hooks/pr-gate.sh` lets `gh pr create`
+through.
 
 ## Scope
 
@@ -92,9 +92,7 @@ finding. Under 400 words."
 ### 5. Aggregate
 
 Report under `## Standards` and `## Spec` headings, verbatim or lightly
-cleaned — do **not** merge or rerank: a change can follow every standard
-yet implement the wrong thing, or nail the spec while breaking conventions;
-separate axes stop one masking the other. End with a one-line summary:
+cleaned — do **not** merge or rerank. End with a one-line summary:
 findings per axis and the worst issue within each axis. A change that
 weakens a hard boundary or misses the spec is blocking — fix before
 stamping.
@@ -108,7 +106,6 @@ clean or every finding is accepted:
 git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
 ```
 
-The stamp is a ran-it receipt, not a quality gate — same trust model as the
-comment-sicko stamp. The hook accepts the stamp while it stays an ancestor
-of HEAD; rebase or amend onto a new line of history invalidates it, so
-re-run the review after reshaping the branch.
+The hook accepts the stamp while it stays an ancestor of HEAD; rebase or
+amend onto a new line of history invalidates it, so re-run the review after
+reshaping the branch.
