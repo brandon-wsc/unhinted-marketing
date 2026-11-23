@@ -1,4 +1,3 @@
-# pyright: reportAttributeAccessIssue=false, reportUnnecessaryTypeIgnoreComment=false
 """Semantic research gate via Aurelio semantic-router + FastEmbed (ADR 0009).
 
 Preferred small multilingual model was ``intfloat/multilingual-e5-small``, but
@@ -112,7 +111,9 @@ def reset_semantic_router_for_tests() -> None:
 def _build_router() -> Any:
     from semantic_router import Route
     from semantic_router.encoders import FastEmbedEncoder
-    from semantic_router.routers import SemanticRouter
+    from semantic_router.routers import (
+        SemanticRouter,  # pyright: ignore[reportAttributeAccessIssue]
+    )
 
     model = (settings.semantic_router_model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     threshold = float(settings.semantic_router_score_threshold)
@@ -196,5 +197,5 @@ def classify_semantic_route(text: str) -> SemanticRouteName | None:
         return None
     name = getattr(choice, "name", None) if choice is not None else None
     if name in ("chitchat", "act_no_search", "need_search"):
-        return name  # type: ignore[return-value]
+        return name
     return None

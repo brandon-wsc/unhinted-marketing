@@ -1,4 +1,3 @@
-# pyright: reportDeprecated=false
 """Node step records for testability + production turn traces (admin Trace viewer).
 
 Recording is opt-in via ``node_trace_recording()`` (tests) or ``turn_trace(...)``
@@ -11,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -56,7 +55,7 @@ def current_turn_id() -> uuid.UUID | None:
 
 
 @contextmanager
-def node_trace_recording() -> Iterator[list[NodeStepRecord]]:
+def node_trace_recording() -> Generator[list[NodeStepRecord], None, None]:
     """Collect ``NodeStepRecord``s for the duration of the block (tests)."""
     buf: list[NodeStepRecord] = []
     token = _steps.set(buf)
@@ -73,7 +72,7 @@ def turn_trace(
     session_id: Any = None,
     user_id: Any = None,
     company_id: Any = None,
-) -> Iterator[uuid.UUID]:
+) -> Generator[uuid.UUID, None, None]:
     """Bind a turn_id + collect steps; flush to DB on exit when enabled."""
     tid = turn_id or uuid.uuid4()
     buf: list[NodeStepRecord] = []

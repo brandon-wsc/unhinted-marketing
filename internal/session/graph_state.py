@@ -1,4 +1,3 @@
-# pyright: reportUnusedFunction=false
 """Graph invoke config and persisted session-state helpers shared by session services."""
 
 from __future__ import annotations
@@ -11,11 +10,11 @@ from internal.memory.models import Session
 from internal.session.state import MODE_CHAT
 
 
-def _session_config(session_id: uuid.UUID) -> dict[str, Any]:
+def session_config(session_id: uuid.UUID) -> dict[str, Any]:
     return {"configurable": {"thread_id": str(session_id)}}
 
 
-def _graph_values(session: Session, messages: list[dict[str, Any]]) -> dict[str, Any]:
+def graph_values(session: Session, messages: list[dict[str, Any]]) -> dict[str, Any]:
     state = dict(session.state or {})
     return {
         "messages": messages,
@@ -58,7 +57,7 @@ def _graph_values(session: Session, messages: list[dict[str, Any]]) -> dict[str,
     }
 
 
-def _strip_discard_meta(state: dict[str, Any] | None) -> dict[str, Any]:
+def strip_discard_meta(state: dict[str, Any] | None) -> dict[str, Any]:
     out = copy.deepcopy(state or {})
     out.pop("turn_discard", None)
     out.pop("awaiting_image_ok", None)

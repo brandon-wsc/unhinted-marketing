@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """Draft-pipeline tool bodies for the main agent — ADR 0062.
 
 ``run_propose_angles`` folds the legacy ``load_context → trend_searcher →
@@ -515,7 +514,7 @@ async def run_revise_draft(payload: dict[str, Any]) -> DraftWriteResult:
         if note:
             caption = f"{caption}\n\n（修訂：{note[:200]}）"
         draft["caption"] = caption
-        update = {
+        update: dict[str, Any] = {
             "draft": draft,
             "need_image": bool(
                 wants_image_change(user) or image_still_pending(payload)

@@ -105,7 +105,7 @@ def _apply_pending_image_state(
     state = dict(session.state or {})
     if not isinstance(state.get("turn_discard"), dict):
         state["turn_discard"] = {
-            "pre_state": graph_state._strip_discard_meta(pre_state),
+            "pre_state": graph_state.strip_discard_meta(pre_state),
             "pre_mode": pre_mode,
             "message_ids": [],
             "accepted_revision": int(pre_state.get("revision") or 0),
@@ -194,10 +194,10 @@ async def _stage_pending_image_draft(
     )
 
     graph = get_session_graph()
-    config = graph_state._session_config(session.id)
+    config = graph_state.session_config(session.id)
     msgs = await repos.list_session_messages(db, session.id)
     message_dicts = [{"role": m.role, "content": m.content} for m in msgs]
-    graph_values = graph_state._graph_values(session, message_dicts)
+    graph_values = graph_state.graph_values(session, message_dicts)
     graph_values.update(
         {
             "draft": draft_copy,
@@ -270,11 +270,11 @@ async def update_session_image_plan(
         copy = await _rewrite_copy_for_direction(
             db, session, draft=current_copy, plan=new_plan, note=note
         )
-        pre_state = graph_state._strip_discard_meta(session.state)
+        pre_state = graph_state.strip_discard_meta(session.state)
         pre_mode = session.mode
         anchor = (session.state or {}).get("turn_discard")
         if isinstance(anchor, dict) and isinstance(anchor.get("pre_state"), dict):
-            pre_state = graph_state._strip_discard_meta(anchor["pre_state"])
+            pre_state = graph_state.strip_discard_meta(anchor["pre_state"])
             if isinstance(anchor.get("pre_mode"), str):
                 pre_mode = anchor["pre_mode"]
         staged = await _stage_pending_image_draft(

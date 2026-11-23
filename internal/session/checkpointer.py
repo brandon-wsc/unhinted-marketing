@@ -1,13 +1,16 @@
-# pyright: reportArgumentType=false, reportReturnType=false
 """LangGraph PostgreSQL checkpointer (tables owned by checkpointer.setup)."""
 
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING, Any
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+
+if TYPE_CHECKING:
+    from psycopg import AsyncConnection
 
 from internal.config import settings
 
@@ -23,7 +26,9 @@ def checkpoint_conninfo(database_url: str | None = None) -> str:
     return url
 
 
-async def open_postgres_checkpointer() -> tuple[AsyncConnectionPool, AsyncPostgresSaver]:
+async def open_postgres_checkpointer() -> tuple[
+    AsyncConnectionPool[AsyncConnection[Any]], AsyncPostgresSaver
+]:
     """Open a connection pool and AsyncPostgresSaver; run setup() for checkpoint tables.
 
     Idle Postgres (or Docker) may close sockets the pool still thinks are live —
@@ -31,7 +36,7 @@ async def open_postgres_checkpointer() -> tuple[AsyncConnectionPool, AsyncPostgr
     with ``server closed the connection unexpectedly``.
     """
     conninfo = checkpoint_conninfo()
-    pool = AsyncConnectionPool(
+    pool: AsyncConnectionPool[AsyncConnection[Any]] = AsyncConnectionPool(
         conninfo=conninfo,
         min_size=1,
         max_size=10,

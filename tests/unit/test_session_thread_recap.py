@@ -330,7 +330,7 @@ def test_thread_recap_edges() -> None:
 
 
 def test_graph_values_carries_recap_pair() -> None:
-    from internal.session.graph_state import _graph_values
+    from internal.session.graph_state import graph_values
 
     session = SimpleNamespace(
         id=uuid.uuid4(),
@@ -339,11 +339,11 @@ def test_graph_values_carries_recap_pair() -> None:
         mode=MODE_CHAT,
         state={"thread_summary": "recap text", "summary_upto": 8},
     )
-    vals = _graph_values(session, [])
+    vals = graph_values(session, [])
     assert vals["thread_summary"] == "recap text"
     assert vals["summary_upto"] == 8
 
     session.state = {}
-    vals = _graph_values(session, [])
+    vals = graph_values(session, [])
     assert vals["thread_summary"] == ""
     assert vals["summary_upto"] == 0

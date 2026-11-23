@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false
 """Tavily ∪ PostgreSQL ingest — shared by research_ingest and the research agent tool."""
 
 from __future__ import annotations
@@ -76,7 +75,7 @@ async def fetch_and_upsert_tavily(
     capped = [
         q.strip()[:200]
         for q in queries[:MAX_QUERIES]
-        if isinstance(q, str) and q.strip()
+        if q.strip()
     ]
 
     tavily_items: list[dict[str, Any]] = []

@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false
 """HK social craft helpers — see docs/VOICE.md and docs/knowledge/MODEL.md."""
 
 from __future__ import annotations
@@ -57,7 +56,7 @@ def normalize_exemplar_captions(raw: Any) -> list[str]:
 def prepend_exemplar_caption(existing: list[str] | Any, caption: str) -> list[str]:
     """Promote a draft caption to the front of the exemplar list (K5)."""
     base = normalize_exemplar_captions(existing)
-    cap = caption.strip()[:MAX_EXEMPLAR_CHARS] if isinstance(caption, str) else ""
+    cap = caption.strip()[:MAX_EXEMPLAR_CHARS]
     if not cap:
         return base
     return normalize_exemplar_captions([cap, *base])
