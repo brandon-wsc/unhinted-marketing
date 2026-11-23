@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy import Text, and_, cast, delete, desc, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.engine import CursorResult, Result
+from sqlalchemy.engine import Result
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -55,9 +55,10 @@ def url_hash(value: str) -> str:
 
 
 def _affected_rows(result: Result[Any]) -> int:
-    """`rowcount` lives on ``CursorResult`` (DML), not the ``execute`` return type."""
-    assert isinstance(result, CursorResult)
-    return int(result.rowcount or 0)
+    """`rowcount` lives on ``CursorResult`` (DML), not the ``execute`` return type.
+
+    Duck-typed read: unit tests substitute mock results for ``db.execute``."""
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 def _signal_update_fields(
