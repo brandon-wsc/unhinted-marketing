@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportDeprecated=false
 """On-demand live-LLM eval of session harness nodes.
 
 Not a PR gate. Same command for humans and coding agents.
@@ -23,12 +22,12 @@ import math
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, patch
 
 import yaml
@@ -48,6 +47,9 @@ from internal.session.context import session_db
 from schemas.tools import QueryMarketTrendsResponse, QueryMarketTrendsSignal
 from tests.eval.graders import grade_case
 from tests.eval.voice_judge import apply_voice_gates, judge_draft
+
+if TYPE_CHECKING:
+    from internal.session.state import SessionState
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CASES_DIR = REPO_ROOT / "tests" / "eval" / "cases"
@@ -112,7 +114,7 @@ def _signal_response(signals: list[dict[str, Any]], region: str) -> QueryMarketT
 
 
 @contextmanager
-def _tool_stubs(signals: list[dict[str, Any]]) -> Iterator[None]:
+def _tool_stubs(signals: list[dict[str, Any]]) -> Generator[None]:
     async def fake_fetch(
         _db: AsyncSession,
         queries: list[str],
@@ -139,7 +141,7 @@ def _tool_stubs(signals: list[dict[str, Any]]) -> Iterator[None]:
         yield
 
 
-async def _run_query_generator(state: dict[str, Any]) -> dict[str, Any]:
+async def _run_query_generator(state: SessionState) -> dict[str, Any]:
     """ADR 0064: the query_generator vertex is gone — drive the research tool.
 
     ``run_research_tool`` owns query-gen + ingest now; its ``state_update``
@@ -157,7 +159,7 @@ async def _run_query_generator(state: dict[str, Any]) -> dict[str, Any]:
     return dict(result.state_update or {})
 
 
-async def _run_executor_post(state: dict[str, Any]) -> dict[str, Any]:
+async def _run_executor_post(state: SessionState) -> dict[str, Any]:
     payload = {
         "company": N._slim_company(state),
         "voice_pack": N._voice_pack(state),
@@ -176,7 +178,7 @@ async def _run_executor_post(state: dict[str, Any]) -> dict[str, Any]:
     return {"parsed": parsed.model_dump() if parsed else None}
 
 
-async def _run_grounding_check(case: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+async def _run_grounding_check(case: dict[str, Any], state: SessionState) -> dict[str, Any]:
     """grounding_check is DB-backed but deterministic — stub the repo read.
 
     Case-level ``db_signal_ids`` lists what Postgres "contains"; the node then
@@ -197,7 +199,7 @@ async def _run_grounding_check(case: dict[str, Any], state: dict[str, Any]) -> d
     return dict(out)
 
 
-async def _run_session_agent(state: dict[str, Any]) -> dict[str, Any]:
+async def _run_session_agent(state: SessionState) -> dict[str, Any]:
     """Main-agent routing eval — canned tool bodies, real routing cognition.
 
     The point is the model's tool/route decisions, not tool internals (each
@@ -286,7 +288,7 @@ async def _run_session_agent(state: dict[str, Any]) -> dict[str, Any]:
 
 async def _run_case(case: dict[str, Any]) -> dict[str, Any]:
     node = case.get("node")
-    state = dict(case.get("state") or {})
+    state = cast("SessionState", dict(case.get("state") or {}))
     if node == "session_agent":
         return await _run_session_agent(state)
     if node == "query_generator":

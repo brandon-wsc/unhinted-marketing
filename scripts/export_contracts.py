@@ -1,4 +1,3 @@
-# pyright: reportDeprecated=false, reportOptionalMemberAccess=false
 """Export OpenAPI + JSON Schema contract mirrors under docs/.
 
 Usage (repo root, after `pip install -e ".[dev]"`):
@@ -71,7 +70,7 @@ def export_json_schemas() -> list[Path]:
             {
                 "type": t.value,
                 "payload_model": (
-                    EVENT_PAYLOAD_MODELS[t].__name__ if EVENT_PAYLOAD_MODELS[t] else None
+                    m.__name__ if (m := EVENT_PAYLOAD_MODELS[t]) else None
                 ),
             }
             for t in SessionEventType
@@ -84,7 +83,7 @@ def export_json_schemas() -> list[Path]:
 
 
 def export_openapi() -> Path:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
     from contextlib import asynccontextmanager
 
     from fastapi import FastAPI
@@ -92,7 +91,7 @@ def export_openapi() -> Path:
     from cmd.api.main import create_app
 
     @asynccontextmanager
-    async def _noop_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def _noop_lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
 
     app = create_app(lifespan_fn=_noop_lifespan)

@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """Advisory except-handler audit — LLM-judged, never blocks.
 
 Port of cardex's audit-gate (docs/audit-rules.md, ADR 0010 over there):
@@ -41,6 +40,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -224,13 +224,13 @@ async def _judge(cand: Candidate) -> dict[str, dict]:
     last_err: Exception | None = None
     for attempt in range(3):
         try:
-            res = await litellm.acompletion(
+            res = cast("litellm.ModelResponse", await litellm.acompletion(
                 model=MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
                 timeout=60,
-            )
-            data = json.loads(res.choices[0].message.content)
+            ))
+            data = json.loads(res.choices[0].message.content or "")
             answers = data.get("answers", {})
             return {
                 rid: ans

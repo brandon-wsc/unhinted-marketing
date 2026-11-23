@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """Spike: can langchain.agents.create_agent replace our hand-rolled loop?
 
 Keyless — local OpenAI-compatible SSE stub only. Checks, in ADR-critical order:
@@ -24,14 +23,17 @@ import asyncio
 import contextlib
 import json
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -213,7 +215,7 @@ class ScriptStub:
 def _model(port: int, **kw: Any) -> ChatOpenAI:
     return ChatOpenAI(
         base_url=f"http://127.0.0.1:{port}/v1",
-        api_key="spike",
+        api_key=SecretStr("spike"),
         model="spike-model",
         **kw,
     )
@@ -233,9 +235,10 @@ async def t1_messages_mode_streams() -> None:
     ):
         if first_at is None:
             first_at = time.monotonic()
-        if isinstance(chunk.content, str):
-            parts.append(chunk.content)
-        nodes.add(meta.get("langgraph_node", "?"))
+        content = getattr(chunk, "content", None)
+        if isinstance(content, str):
+            parts.append(content)
+        nodes.add(meta.get("langgraph_node", "?") if isinstance(meta, dict) else "?")
     await stub.close()
     report(
         "messages-mode: token deltas arrive incrementally",
@@ -249,12 +252,13 @@ async def t2_cancel_through_graph() -> None:
     port = await stub.start()
     agent = create_agent(_model(port), tools=[])
     parts: list[str] = []
-    agen = agent.astream({"messages": [HumanMessage(content="hi")]}, stream_mode="messages")
+    agen = cast("AsyncGenerator", agent.astream({"messages": [HumanMessage(content="hi")]}, stream_mode="messages"))
 
     async def consume() -> None:
         async for chunk, _meta in agen:
-            if isinstance(chunk.content, str):
-                parts.append(chunk.content)
+            content = getattr(chunk, "content", None)
+            if isinstance(content, str):
+                parts.append(content)
 
     t0 = time.monotonic()
     task = asyncio.create_task(consume())
@@ -424,8 +428,9 @@ async def t6_usage_metadata_in_stream() -> None:
     async for chunk, _meta in agent.astream(
         {"messages": [HumanMessage(content="hi")]}, stream_mode="messages"
     ):
-        if getattr(chunk, "usage_metadata", None):
-            usage.update(chunk.usage_metadata)
+        usage_meta = getattr(chunk, "usage_metadata", None)
+        if usage_meta:
+            usage.update(usage_meta)
     await stub.close()
     report(
         "stream: usage_metadata lands on message chunks",
