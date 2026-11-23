@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 CompatImageApi = Literal["dedicated", "generations"]
 
 IMAGE_API_CACHE_TTL_SECONDS = 60.0
-# CacheBackend key prefix — shared so edits on one replica invalidate all.
 _KEY_PREFIX = "image_api:"
 
 

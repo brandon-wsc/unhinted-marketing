@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NoReturn
+
 import fakeredis.aioredis
 import pytest
 import redis.asyncio as aioredis
@@ -15,32 +17,29 @@ def fake_redis() -> fakeredis.aioredis.FakeRedis:
     return fakeredis.aioredis.FakeRedis()
 
 
-class _BoomClient:
+class _BoomClient(fakeredis.aioredis.FakeRedis):
     """Every call raises RedisError — exercises the fail-open paths."""
 
-    async def get(self, *_a: object) -> bytes:
+    async def get(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
 
-    async def set(self, *_a: object, **_k: object) -> None:
+    async def set(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
 
-    async def delete(self, *_a: object) -> int:
+    async def delete(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
 
-    async def time(self) -> tuple[int, int]:
+    async def time(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
 
-    def pipeline(self, **_k: object) -> None:
+    def pipeline(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
 
-    def scan_iter(self, **_k: object) -> None:
+    def scan_iter(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
 
-    async def zrem(self, *_a: object) -> int:
+    async def zrem(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("down")
-
-
-# --- MemoryCache -----------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -74,9 +73,6 @@ async def test_memory_cache_delete_prefix() -> None:
     assert await c.get("image_api:x") == b"3"
 
 
-# --- RedisCache ------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_redis_cache_roundtrip_and_prefix(fake_redis) -> None:
     c = C.RedisCache(fake_redis)
@@ -101,14 +97,11 @@ async def test_redis_cache_ttl_set(fake_redis) -> None:
 
 @pytest.mark.asyncio
 async def test_redis_cache_fails_open() -> None:
-    c = C.RedisCache(_BoomClient())  # type: ignore[arg-type]
+    c = C.RedisCache(_BoomClient())
     assert await c.get("k") is None
     await c.set("k", b"v", ttl_seconds=1.0)  # must not raise
     await c.delete("k")
     assert await c.delete_prefix("p:") == 0
-
-
-# --- RedisRateLimiter ------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -132,12 +125,9 @@ async def test_redis_rate_limiter_reset(fake_redis) -> None:
 
 @pytest.mark.asyncio
 async def test_redis_rate_limiter_fails_open() -> None:
-    rl = C.RedisRateLimiter(_BoomClient())  # type: ignore[arg-type]
+    rl = C.RedisRateLimiter(_BoomClient())
     assert await rl.allow("k", max_requests=1, window_seconds=60.0)
     await rl.reset()  # must not raise
-
-
-# --- Backend selection -----------------------------------------------------
 
 
 def test_memory_backends_when_redis_unset(monkeypatch: pytest.MonkeyPatch) -> None:
