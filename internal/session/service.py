@@ -272,6 +272,10 @@ async def _repark_graph_at_interrupt(
     try:
         await graph.aupdate_state(config, values, as_node=as_node)
     except Exception:
+        # audit-allow(ERR-03): the checkpoint was already deleted and the
+        # caller restores park flags in session.state — resume paths rebuild
+        # graph values from the DB regardless, so raising here would only
+        # roll back the cancel that already committed.
         logger.warning(
             "Failed to re-park graph at %s (session=%s)",
             as_node,

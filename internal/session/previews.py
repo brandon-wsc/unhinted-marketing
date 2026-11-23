@@ -194,6 +194,9 @@ async def latest_preview_payload(db: AsyncSession, session: Session) -> dict[str
     try:
         loaded = await list_latest_session_media(db, session)
     except Exception:
+        # audit-allow(ERR-01): media rows are an optional enrichment — the
+        # preview payload stays valid with an empty media list, and failing
+        # the whole payload over a media lookup would be worse.
         logger.debug("latest preview media lookup failed", exc_info=True)
         loaded = []
     media = [item for item in loaded if isinstance(item.get("id"), str)]
