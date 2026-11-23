@@ -25,6 +25,7 @@ from internal.session.graph import (
 )
 from internal.session.media import image_format_from_plan, media_item_payload
 from internal.session.state import MODE_PREVIEW
+from internal.session.turn_registry import session_turn_registry
 from schemas.contracts import (
     DraftCopy,
     PreviewMediaItem,
@@ -401,6 +402,9 @@ async def update_session_draft(
     """Persist a user manual caption edit in PREVIEW mode — no LangGraph / LLM turn."""
     if session.mode != MODE_PREVIEW:
         raise ValueError("Session is not in PREVIEW mode")
+    if session_turn_registry.is_busy(session.id):
+        raise ValueError("Session turn already in progress")
+    await repos.lock_session_for_update(db, session.id)
 
     state = dict(session.state or {})
     copy = normalize_draft_copy({"caption": caption, "hashtags": hashtags, "cta": cta})

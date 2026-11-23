@@ -39,6 +39,7 @@ class TurnEntry:
 class SessionTurnRegistry:
     def __init__(self) -> None:
         self._entries: dict[uuid.UUID, TurnEntry] = {}
+        self._closed: set[uuid.UUID] = set()
         self._lock = asyncio.Lock()
 
     def get(self, session_id: uuid.UUID) -> TurnEntry | None:
@@ -57,6 +58,8 @@ class SessionTurnRegistry:
         user_message_id: uuid.UUID,
     ) -> TurnEntry:
         async with self._lock:
+            if session_id in self._closed:
+                raise TurnInFlightError("session is being deleted")
             existing = self._entries.get(session_id)
             if existing is not None and not existing.task.done():
                 raise TurnInFlightError("session turn already in flight")
@@ -68,6 +71,26 @@ class SessionTurnRegistry:
             )
             self._entries[session_id] = entry
             return entry
+
+    async def try_close(self, session_id: uuid.UUID) -> bool:
+        """Atomically refuse new turns when idle — for session deletion.
+
+        Returns False when a turn is in flight (or already closing), True once
+        the session is marked: a concurrent ``begin()`` loses under the same
+        lock, so no turn can start between the busy check and the delete.
+        """
+        async with self._lock:
+            if session_id in self._closed:
+                return False
+            existing = self._entries.get(session_id)
+            if existing is not None and not existing.task.done():
+                return False
+            self._closed.add(session_id)
+            return True
+
+    def reopen(self, session_id: uuid.UUID) -> None:
+        """Lift the deletion mark."""
+        self._closed.discard(session_id)
 
     def track_message(self, session_id: uuid.UUID, message_id: uuid.UUID) -> None:
         entry = self._entries.get(session_id)

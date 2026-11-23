@@ -19,6 +19,7 @@ from internal.llm.resolve import company_llm_scope
 from internal.llm.router import LlmProviderError
 from internal.media.storage import resolve_stored_url
 from internal.memory import repos
+from internal.memory.database import open_session
 from internal.memory.models import (
     Attachment,
     AttachmentSession,
@@ -1053,6 +1054,35 @@ async def run_session_turn(
     finally:
         if not entry.cancelling:
             await session_turn_registry.clear(session_id, entry=entry)
+
+
+async def run_detached_turn(
+    session_id: uuid.UUID,
+    invoke: Callable[[AsyncSession, Session], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Run a session turn on its own task + DB session, awaited under shield."""
+
+    async def _runner() -> dict[str, Any]:
+        async with open_session() as turn_db:
+            turn_session = await repos.get_session(turn_db, session_id)
+            if turn_session is None:
+                raise SessionTurnConflict("deleted", "Session was deleted")
+            result = await invoke(turn_db, turn_session)
+            await turn_db.commit()
+            return result
+
+    task = asyncio.create_task(_runner())
+    # Consume a failure nobody awaits (client disconnect → unobserved task).
+    task.add_done_callback(_log_detached_failure)
+    return await asyncio.shield(task)
+
+
+def _log_detached_failure(task: asyncio.Task[dict[str, Any]]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("Detached session turn failed", exc_info=exc)
 
 
 async def _resume_parked_turn(

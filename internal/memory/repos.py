@@ -742,6 +742,14 @@ async def get_session(db: AsyncSession, session_id: uuid.UUID) -> Session | None
     return await db.scalar(select(Session).where(Session.id == session_id))
 
 
+async def lock_session_for_update(db: AsyncSession, session_id: uuid.UUID) -> None:
+    """Take ``FOR UPDATE`` on the session row before ``latest.revision + 1`` so
+    concurrent draft/media edits queue instead of colliding on
+    ``uq_preview_drafts_session_revision``.
+    """
+    await db.execute(select(Session.id).where(Session.id == session_id).with_for_update())
+
+
 async def list_user_sessions(
     db: AsyncSession,
     *,
@@ -1226,6 +1234,7 @@ async def create_tool_receipt(
 
 # ADR 0041: publish-approval queue lifecycle on tool_receipts.status.
 PUBLISH_TOOL_NAME = "publish_social_post"
+PUBLISH_INFLIGHT = "inflight"
 PUBLISH_PENDING_APPROVAL = "pending_approval"
 PUBLISH_REJECTED = "rejected"
 PUBLISH_SUPERSEDED = "superseded"
