@@ -35,6 +35,8 @@ from schemas.contracts import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_PLATFORM = "instagram"
+
+
 async def list_latest_session_media(db: AsyncSession, session: Session) -> list[dict[str, Any]]:
     draft = await repos.get_latest_preview_draft(db, session.id)
     ids = list(draft.media_ids or []) if draft else []
