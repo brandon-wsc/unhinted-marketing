@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false, reportUnusedFunction=false
 """Session LangGraph nodes — DB + LiteLLM with heuristic fallbacks."""
 
 from __future__ import annotations
@@ -103,9 +102,6 @@ def _slim_company(state: SessionState) -> dict[str, Any]:
 def _voice_pack(state: SessionState) -> dict[str, Any]:
     return dict(state.get("voice_pack") or voice_pack(None))
 
-def _audience_catalog(state: SessionState) -> list[dict[str, Any]]:
-    return list(state.get("audience_catalog") or [])
-
 def _ranked_signals(state: SessionState) -> list[dict[str, Any]]:
     """Prefer top-level K2 field; fall back to legacy company_context copy."""
     top = state.get("ranked_signals")
@@ -130,8 +126,6 @@ def offered_personas(catalog: list[dict[str, Any]] | None) -> list[dict[str, str
     """Audience-catalog rows for the bundled persona select (ADR 0029)."""
     out: list[dict[str, str]] = []
     for row in catalog or []:
-        if not isinstance(row, dict):
-            continue
         slug = str(row.get("slug") or "").strip()
         if not slug:
             continue
@@ -198,7 +192,7 @@ def _angle_index_from_pick(text: str) -> int | None:
 def resolve_angle_pick(pick: str, angles: list[str]) -> str | None:
     """Map a choose-angle pick to an offered angle; None = re-brief feedback."""
     text = " ".join((pick or "").split()).strip().lower()
-    offered = [a for a in angles if isinstance(a, str) and a.strip()]
+    offered = [a for a in angles if a.strip()]
     if not text or not offered:
         return None
     lowered = [a.strip().lower() for a in offered]
@@ -332,7 +326,7 @@ def _recap_due(state: SessionState) -> tuple[int, int]:
     messages = state.get("messages") or []
     prefix_len = max(0, len(messages) - RECAP_RAW_TAIL)
     upto = state.get("summary_upto") or 0
-    if not isinstance(upto, int) or upto < 0:
+    if upto < 0:
         upto = 0
     return prefix_len, min(upto, prefix_len)
 
@@ -408,8 +402,7 @@ def _chat_attachment_digests(state: SessionState) -> list[dict[str, Any]]:
     """Whitelist ``state["attachments"]`` digests for the agent prompt (§5/§13)."""
     out: list[dict[str, Any]] = []
     for digest in state.get("attachments") or []:
-        if isinstance(digest, dict):
-            out.append({key: digest.get(key) for key in _CHAT_ATTACHMENT_FIELDS})
+        out.append({key: digest.get(key) for key in _CHAT_ATTACHMENT_FIELDS})
     return out
 
 def _session_agent_ids(state: SessionState) -> tuple[uuid.UUID | None, uuid.UUID | None]:

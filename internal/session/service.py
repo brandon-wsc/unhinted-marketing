@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAssignmentType=false, reportAttributeAccessIssue=false, reportOptionalMemberAccess=false, reportOptionalSubscript=false, reportReturnType=false, reportUnnecessaryComparison=false, reportUnnecessaryIsInstance=false
 """Session service: persist rows + invoke LangGraph with DB context."""
 
 from __future__ import annotations
@@ -40,6 +39,7 @@ from internal.session.trace import turn_trace
 from internal.session.turn_registry import (
     TurnEntry,
     TurnInFlightError,
+    TurnKind,
     session_turn_registry,
 )
 
@@ -125,7 +125,7 @@ _ATTACHMENT_PROFILE_FIELDS = ("title", "pages", "outline", "kind_guess", "previe
 
 def _attachment_digest(row: Attachment) -> dict[str, Any]:
     """Digest for one attachment: {id, filename, status} + doc_profile subset."""
-    profile = row.doc_profile if isinstance(row.doc_profile, dict) else {}
+    profile = row.doc_profile or {}
     digest: dict[str, Any] = {
         "id": str(row.id),
         "filename": row.filename,
@@ -165,14 +165,14 @@ async def _hydrate_session_attachments(
 
 async def graph_is_parked(session_id: uuid.UUID) -> bool:
     graph = get_session_graph()
-    snapshot = await graph.aget_state(graph_state._session_config(session_id))
+    snapshot = await graph.aget_state(graph_state.session_config(session_id))
     return bool(snapshot.next)
 
 
 async def graph_parked_node(session_id: uuid.UUID) -> str | None:
     """First node name the graph is parked before, or None."""
     graph = get_session_graph()
-    snapshot = await graph.aget_state(graph_state._session_config(session_id))
+    snapshot = await graph.aget_state(graph_state.session_config(session_id))
     nxt = snapshot.next or ()
     return str(nxt[0]) if nxt else None
 
@@ -191,7 +191,7 @@ _PARK_NODE: dict[ParkKind, str] = {
     "image": IMAGE_PARK_NODE,
     "angle": ANGLE_GATE_NODE,
 }
-_PARK_ENTRY_KIND: dict[ParkKind, str] = {
+_PARK_ENTRY_KIND: dict[ParkKind, TurnKind] = {
     "image": "resume_image",
     "angle": "choose_angle",
 }
@@ -265,10 +265,10 @@ async def _repark_graph_at_interrupt(
     await _adelete_graph_thread(session.id)
     msgs = await repos.list_session_messages(db, session.id)
     message_dicts = [{"role": m.role, "content": m.content} for m in msgs]
-    values = graph_state._graph_values(session, message_dicts)
+    values = graph_state.graph_values(session, message_dicts)
     values.update(extra_values)
     graph = get_session_graph()
-    config = graph_state._session_config(session.id)
+    config = graph_state.session_config(session.id)
     try:
         await graph.aupdate_state(config, values, as_node=as_node)
     except Exception:
@@ -337,16 +337,16 @@ async def _discard_turn_state(
     the surviving preview payload (or None when no draft row remains).
     """
     session_event_bus.end_turn_progress(session.id)
-    restored = graph_state._strip_discard_meta(pre_state)
+    restored = graph_state.strip_discard_meta(pre_state)
     restored.update(_park_flag_data(None))
     if isinstance(pre_mode, str) and pre_mode:
         session.mode = pre_mode
     if message_ids:
         await repos.delete_session_messages_by_ids(db, session.id, message_ids)
-    accepted = previews._discard_revision_ceiling(restored, accepted_revision)
+    accepted = previews.discard_revision_ceiling(restored, accepted_revision)
     await repos.delete_preview_drafts_above(db, session.id, accepted)
     surviving = await repos.get_latest_preview_draft(db, session.id)
-    previews._apply_surviving_draft(restored, surviving)
+    previews.apply_surviving_draft(restored, surviving)
     session.state = restored
     await _adelete_graph_thread(session.id)
     await db.flush()
@@ -385,7 +385,7 @@ async def _interrupt_turn_state(
     """
     session_event_bus.end_turn_progress(session.id)
     try:
-        snapshot = await get_session_graph().aget_state(graph_state._session_config(session.id))
+        snapshot = await get_session_graph().aget_state(graph_state.session_config(session.id))
         values = dict(snapshot.values or {})
     except Exception:
         logger.warning(
@@ -579,7 +579,7 @@ async def _persist_after_invoke(
     if still_interrupted:
         if user_msg is not None:
             next_state["turn_discard"] = {
-                "pre_state": graph_state._strip_discard_meta(pre_state),
+                "pre_state": graph_state.strip_discard_meta(pre_state),
                 "pre_mode": pre_mode if isinstance(pre_mode, str) and pre_mode else original_mode,
                 "accepted_revision": int((pre_state or {}).get("revision") or 0),
                 "user_message_id": str(user_msg.id),
@@ -753,14 +753,21 @@ async def _invoke_graph(
     graph_input: dict[str, Any] | None,
     user_content: str,
     message_dicts: list[dict[str, Any]],
-) -> tuple[dict[str, Any], bool, LlmProviderError | None, list[dict[str, Any]], int]:
+) -> tuple[
+    dict[str, Any],
+    bool,
+    str | None,
+    LlmProviderError | None,
+    list[dict[str, Any]],
+    int,
+]:
     # Capture PKs before invoke — a failed node can expire the ORM row, and
     # lazy-loading session.id in except/finally then masks the original error.
     session_id = session.id
     user_id = session.user_id
     company_id = session.company_id
     graph = get_session_graph()
-    config = graph_state._session_config(session_id)
+    config = graph_state.session_config(session_id)
     provider_error: LlmProviderError | None = None
     values: dict[str, Any] = {}
     still_interrupted = False
@@ -864,9 +871,10 @@ async def revise_while_image_parked(
     if session_turn_registry.is_busy(session.id):
         raise SessionTurnConflict("busy", "Session turn already in progress")
     state = dict(session.state or {})
-    anchor = state.get("turn_discard") if isinstance(state.get("turn_discard"), dict) else {}
+    anchor_raw = state.get("turn_discard")
+    anchor = anchor_raw if isinstance(anchor_raw, dict) else {}
     accepted = anchor.get("pre_state") if isinstance(anchor.get("pre_state"), dict) else state
-    accepted = graph_state._strip_discard_meta(accepted)
+    accepted = graph_state.strip_discard_meta(accepted)
     pre_mode = anchor.get("pre_mode") if isinstance(anchor.get("pre_mode"), str) else session.mode
     await _adelete_graph_thread(session.id)
     cleared = dict(state)
@@ -904,7 +912,7 @@ async def run_session_turn(
     ``attachment_ids`` comes pre-validated from POST /messages (ADR 0047 §3/§14).
     ``None`` marks a non-message entry point (initial message, parked resumes)
     — hydration is skipped and the persisted digests carry over via
-    ``graph_state._graph_values``. A list (even empty) re-hydrates from the join.
+    ``graph_state.graph_values``. A list (even empty) re-hydrates from the join.
     """
     session_id = session.id
     if session_turn_registry.is_busy(session_id):
@@ -934,9 +942,9 @@ async def run_session_turn(
 
     turn_mode = session.mode
     pre_state = (
-        graph_state._strip_discard_meta(discard_pre_state)
+        graph_state.strip_discard_meta(discard_pre_state)
         if discard_pre_state is not None
-        else graph_state._strip_discard_meta(session.state)
+        else graph_state.strip_discard_meta(session.state)
     )
     user_msg = await repos.add_session_message(
         db,
@@ -950,7 +958,7 @@ async def run_session_turn(
     repos.touch_session(session)
     existing = await repos.list_session_messages(db, session_id)
     message_dicts = [{"role": m.role, "content": m.content} for m in existing]
-    graph_input = graph_state._graph_values(session, message_dicts)
+    graph_input = graph_state.graph_values(session, message_dicts)
     if attachment_ids is not None:
         # ADR 0047 §5/§13 — message turns hydrate digests fresh from the
         # attachment_sessions join; this message's refs land join rows first.
@@ -1102,7 +1110,7 @@ async def _resume_parked_turn(
                 meta["attachment_ids"] = merged
                 last.metadata_ = meta
     message_dicts = [{"role": m.role, "content": m.content} for m in existing]
-    if user_msg is not None:
+    if user_msg is not None and user_pick_text is not None:
         message_dicts.append({"role": "user", "content": user_pick_text})
 
     task = asyncio.current_task()
@@ -1112,7 +1120,7 @@ async def _resume_parked_turn(
         entry = await session_turn_registry.begin(
             session_id,
             task=task,
-            pre_state=graph_state._strip_discard_meta(parked_restore),
+            pre_state=graph_state.strip_discard_meta(parked_restore),
             user_message_id=user_msg.id if user_msg else uuid.uuid4(),
         )
     except TurnInFlightError as exc:
@@ -1148,7 +1156,7 @@ async def _resume_parked_turn(
             still_interrupted = True
             parked_node = _PARK_NODE[kind]
             values = {
-                **graph_state._strip_discard_meta(parked_restore),
+                **graph_state.strip_discard_meta(parked_restore),
                 **values,
                 **error_state_extra,
                 "error": values.get("error") or provider_error.message,
@@ -1167,7 +1175,7 @@ async def _resume_parked_turn(
             progress_events=progress_events,
             provider_error=provider_error,
             user_content="",
-            pre_state=graph_state._strip_discard_meta(parked_restore),
+            pre_state=graph_state.strip_discard_meta(parked_restore),
             entry=entry,
             duration_ms=duration_ms,
         )
@@ -1288,7 +1296,7 @@ async def choose_angle_turn(
             update["attachments"] = await _hydrate_session_attachments(
                 db, session.id, referenced_ids=attachment_ids
             )
-        await graph.aupdate_state(graph_state._session_config(session.id), update)
+        await graph.aupdate_state(graph_state.session_config(session.id), update)
 
     return await _resume_parked_turn(
         db,
@@ -1381,9 +1389,10 @@ async def stop_session_turn(
     # Parked discard (no in-flight task) — drop the agent turn that created the draft.
     if await session_is_parked(session):
         state = dict(session.state or {})
-        anchor = state.get("turn_discard") if isinstance(state.get("turn_discard"), dict) else {}
+        anchor_raw = state.get("turn_discard")
+        anchor = anchor_raw if isinstance(anchor_raw, dict) else {}
         pre_state = anchor.get("pre_state") if isinstance(anchor.get("pre_state"), dict) else {}
-        pre_state = graph_state._strip_discard_meta(pre_state)
+        pre_state = graph_state.strip_discard_meta(pre_state)
         message_ids: list[uuid.UUID] = []
         raw_ids = anchor.get("message_ids") or []
         if isinstance(raw_ids, list):

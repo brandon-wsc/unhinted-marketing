@@ -1,4 +1,3 @@
-# pyright: reportOptionalMemberAccess=false, reportUnnecessaryIsInstance=false
 """Research inner loop for query_generator — ``create_agent`` (ADR 0061).
 
 Narrow agent: ingest via the existing Tavily∪PG adapter, then QueryGenOut.
@@ -168,7 +167,7 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
 
     research = dict(payload.get("research") or {})
     queries = polish_search_queries(parsed.atomic_queries()) if parsed else []
-    if queries:
+    if queries and parsed is not None:
         query_source = QUERY_SOURCE_LLM
         topic_s = ingest_mod.normalize_tavily_topic(parsed.topic)
         range_s = ingest_mod.normalize_tavily_time_range(parsed.time_range)
@@ -183,11 +182,7 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
 
     tavily_errors: list[str] = []
     if rdeps.queries_run:
-        tavily_items = [
-            item
-            for item in rdeps.ingested
-            if isinstance(item, dict) and item.get("signal_id")
-        ]
+        tavily_items = [item for item in rdeps.ingested if item.get("signal_id")]
     else:
         tavily_items = await ingest_mod.fetch_and_upsert_tavily(
             db,

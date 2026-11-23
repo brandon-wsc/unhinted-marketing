@@ -1,14 +1,16 @@
-# pyright: reportArgumentType=false
 """Compile the session LangGraph (ADR 0062/0064 agent topology + outer guarantees)."""
 
 from __future__ import annotations
 
 import logging
 from functools import wraps
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+
+if TYPE_CHECKING:
+    from langgraph.graph.state import StateNode
 
 from internal.llm import recorder
 from internal.session import nodes as N
@@ -63,7 +65,7 @@ def build_session_graph(*, checkpointer: Any | None = None):
     g: StateGraph = StateGraph(SessionState)
 
     # LLM nodes get an ADR 0005 record context; non-LLM nodes stay plain.
-    g.add_node("fast_rule_checker", N.fast_rule_checker)
+    g.add_node("fast_rule_checker", cast("StateNode[SessionState, None]", N.fast_rule_checker))
     # ADR 0057: folds aged-out transcript turns into thread_summary; LLM node
     # with a deterministic no-op trigger under the threshold.
     g.add_node("thread_recap", _with_llm_record_context("thread_recap", N.thread_recap))
@@ -73,7 +75,7 @@ def build_session_graph(*, checkpointer: Any | None = None):
     g.add_node("ack_confirm", _with_llm_record_context("ack_confirm", N.ack_confirm))
     # ADR 0028: plain routing node — parks for the user's angle pick; no LLM.
     g.add_node("angle_gate", N.angle_gate)
-    g.add_node("grounding_check", N.grounding_check)
+    g.add_node("grounding_check", cast("StateNode[SessionState, None]", N.grounding_check))
     g.add_node("reviewer", _with_llm_record_context("reviewer", N.reviewer))
     g.add_node("hold_locked_plan", N.hold_locked_plan)
     g.add_node(

@@ -1,4 +1,3 @@
-# pyright: reportCallIssue=false, reportUnnecessaryIsInstance=false, reportUnusedFunction=false
 """Preview/draft payload assembly and draft writes for session routes and turn plumbing."""
 
 from __future__ import annotations
@@ -105,7 +104,7 @@ def preview_updated_payload(
         approval_token=approval_token,
         image_url=primary,
         media=items,
-        draft_copy=DraftCopy.model_validate(normalize_draft_copy(copy)),
+        copy=DraftCopy.model_validate(normalize_draft_copy(copy)),
         platform=platform or DEFAULT_PLATFORM,
         source_signals=[SourceSignal.model_validate(s) for s in (source_signals or [])],
     ).model_dump(by_alias=True)
@@ -139,7 +138,7 @@ def _coerce_preview_draft(
     return revision, token, copy, image_url, plan, media_ids, platform
 
 
-def _discard_revision_ceiling(restored: dict[str, Any], accepted_revision: int | None) -> int:
+def discard_revision_ceiling(restored: dict[str, Any], accepted_revision: int | None) -> int:
     """Highest revision Discard keeps.
 
     Prefer the lower of the anchor's ``accepted_revision`` and the pre-turn
@@ -158,7 +157,7 @@ def _discard_revision_ceiling(restored: dict[str, Any], accepted_revision: int |
     return 0
 
 
-def _apply_surviving_draft(restored: dict[str, Any], draft: Any) -> None:
+def apply_surviving_draft(restored: dict[str, Any], draft: Any) -> None:
     """Copy the surviving preview row onto session state after a discard."""
     parsed = _coerce_preview_draft(draft)
     if parsed is None:
@@ -195,10 +194,7 @@ async def latest_preview_payload(db: AsyncSession, session: Session) -> dict[str
     except Exception:
         logger.debug("latest preview media lookup failed", exc_info=True)
         loaded = []
-    if isinstance(loaded, list):
-        media = [
-            item for item in loaded if isinstance(item, dict) and isinstance(item.get("id"), str)
-        ]
+    media = [item for item in loaded if isinstance(item.get("id"), str)]
     source_signals = await resolve_source_signals(
         db, list(getattr(draft, "source_signal_ids", None) or [])
     )
@@ -496,7 +492,7 @@ async def _bump_preview_revision(
     session.mode = MODE_PREVIEW
 
     graph = get_session_graph()
-    config = graph_state._session_config(session.id)
+    config = graph_state.session_config(session.id)
     graph_update: dict[str, Any] = {
         "draft": draft_copy,
         "revision": rev,

@@ -1,9 +1,8 @@
-# pyright: reportDeprecated=false
 """Request-scoped DB session for LangGraph nodes (not checkpointed)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -20,7 +19,7 @@ def get_db() -> AsyncSession:
 
 
 @contextmanager
-def session_db(db: AsyncSession) -> Iterator[AsyncSession]:
+def session_db(db: AsyncSession) -> Generator[AsyncSession, None, None]:
     token = _db_var.set(db)
     try:
         yield db

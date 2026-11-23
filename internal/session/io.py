@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false
 """Structured I/O for session LLM nodes."""
 
 from typing import Any, Literal
@@ -29,7 +28,7 @@ class QueryGenOut(BaseModel):
     time_range: Literal["day", "week", "month", "year"] | None = "week"
 
     def atomic_queries(self) -> list[str]:
-        qs = [q.strip() for q in self.search_queries if isinstance(q, str) and q.strip()]
+        qs = [q.strip() for q in self.search_queries if q.strip()]
         if not qs and self.search_query.strip():
             qs = [self.search_query.strip()]
         # Dedupe, cap length

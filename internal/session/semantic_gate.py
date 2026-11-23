@@ -1,4 +1,4 @@
-# pyright: reportAttributeAccessIssue=false, reportUnnecessaryTypeIgnoreComment=false
+# pyright: reportAttributeAccessIssue=false
 """Semantic research gate via Aurelio semantic-router + FastEmbed (ADR 0009).
 
 Preferred small multilingual model was ``intfloat/multilingual-e5-small``, but
@@ -196,5 +196,5 @@ def classify_semantic_route(text: str) -> SemanticRouteName | None:
         return None
     name = getattr(choice, "name", None) if choice is not None else None
     if name in ("chitchat", "act_no_search", "need_search"):
-        return name  # type: ignore[return-value]
+        return name
     return None
