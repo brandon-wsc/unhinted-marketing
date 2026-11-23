@@ -1,6 +1,6 @@
 ---
 name: open-pr
-description: Open a pull request on unhinted-marketing — fetch, cut the branch off latest origin/main, commit, comment sweep + two-axis review (both stamp HEAD for the pr-gate), push, gh pr create. Owns PR title/body/merge/evidence rules. Use when the user asks to open or create a PR, or to ship current work for review.
+description: Open a pull request on unhinted-marketing — fetch, cut the branch off latest origin/main, commit, comment sweep + two-axis review (both stamp HEAD for the pr-gate), push, gh pr create, then autopilot to merge-ready. Owns PR title/body/merge/evidence rules. Use when the user asks to open or create a PR, or to ship current work for review.
 ---
 
 # Open a PR
@@ -11,7 +11,7 @@ description: Open a pull request on unhinted-marketing — fetch, cut the branch
 2. **Commit** per `git-conventions`.
 3. **Review the diff** (`git diff origin/main...HEAD`): the comment sweep, then the two-axis code review — both defined below, and both must stamp HEAD before `gh pr create` gets through `.agents/hooks/pr-gate.sh`.
 4. **Push and open.** `git push -u origin <branch>`, then `gh pr create` per the rules below.
-5. **Report** the PR URL and stop. The user merges and updates `main`.
+5. **Follow to merge-ready.** Creating the PR is not the end — hand off to the `autopilot` skill, which loops on conflicts → comments → CI until the PR is merge-ready, and reports that state instead of merging. Merging is the owner's job; autopilot never does it.
 
 ## PR rules
 
