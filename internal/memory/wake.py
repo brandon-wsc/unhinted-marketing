@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
 """ADR 0058 — commit-bound wake hints (pg_notify + HTTP kick).
 
 Two lanes share one contract: they only wake the drain loop. The jobs row
@@ -228,7 +227,7 @@ class ListenLane:
 
     async def start(self) -> bool:
         try:
-            conn = await asyncpg.connect(self.dsn, timeout=self.connect_timeout)
+            conn = await asyncpg.connect(self.dsn, timeout=int(self.connect_timeout))
             await conn.add_listener(self.channel, self._on_notify)
             conn.add_termination_listener(self._on_terminate)
             sock = conn._transport.get_extra_info("socket")
@@ -241,7 +240,7 @@ class ListenLane:
             self.conn = conn
             logger.info("LISTEN lane up on channel %s", self.channel)
             return True
-        except (TimeoutError, OSError, asyncpg.Error):
+        except (TimeoutError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
             logger.exception("LISTEN lane failed to start")
             return False
 
@@ -255,20 +254,21 @@ class ListenLane:
         self.conn = None
 
     async def probe(self) -> bool:
-        if not self.alive:
+        conn = self.conn
+        if conn is None or conn.is_closed():
             return False
-        return await self._probe(self.conn)
+        return await self._probe(conn)
 
     async def _probe(self, conn: asyncpg.Connection) -> bool:
         """Loopback liveness: notify on a DIFFERENT conn, must arrive here."""
         probe = None
         try:
             self._probe_event.clear()
-            probe = await asyncpg.connect(self.dsn, timeout=self.connect_timeout)
+            probe = await asyncpg.connect(self.dsn, timeout=int(self.connect_timeout))
             await probe.execute("select pg_notify($1, 'probe')", self.channel)
             await asyncio.wait_for(self._probe_event.wait(), self.probe_timeout)
             return True
-        except (TimeoutError, OSError, asyncpg.Error):
+        except (TimeoutError, OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
             return False
         finally:
             if probe is not None:
@@ -288,6 +288,6 @@ class ListenLane:
             try:
                 await self.conn.remove_listener(self.channel, self._on_notify)
                 await self.conn.close()
-            except (OSError, asyncpg.Error):
+            except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
                 pass
         self.conn = None

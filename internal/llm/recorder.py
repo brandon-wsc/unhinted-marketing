@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportDeprecated=false
 """Persist every LLM call for prompt/node debugging (ADR 0005).
 
 The router wraps each provider call in ``track(...)``; the graph (or a worker)
@@ -16,7 +15,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -147,7 +146,7 @@ class LlmCallRecordBuilder:
         response = self.response_text
         if self.kind == "image" and response and response.startswith("data:"):
             mime = response.split(";", 1)[0]
-            response = f"{mime};base64,<{len(self.response_text)} chars>"
+            response = f"{mime};base64,<{len(response)} chars>"
         return LlmCallRecord(
             caller=self.caller or "unknown",
             node=self.node,
@@ -199,7 +198,7 @@ def call_context(
     turn_id: Any = None,
     user_id: Any = None,
     company_id: Any = None,
-) -> Iterator[CallContext]:
+) -> Generator[CallContext]:
     """Scope correlation for contained ``track`` calls; flush records on exit.
 
     Unset fields inherit from the ambient context — a nested scope (e.g. a
@@ -270,9 +269,8 @@ def track(
     temperature: float | None = None,
     system: str | None = None,
     user: str | None = None,
-) -> Iterator[LlmCallRecordBuilder]:
+) -> Generator[LlmCallRecordBuilder]:
     """Time + classify one provider call; buffer/submit the record on exit."""
-    # Lazy import: router imports recorder, so recorder cannot import router at top.
     from internal.llm.router import LlmProviderError
 
     rec = LlmCallRecordBuilder(

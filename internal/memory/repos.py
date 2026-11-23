@@ -1,11 +1,12 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportUnnecessaryIsInstance=false
 import asyncio
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import Text, and_, cast, delete, desc, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import Result
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -51,6 +52,13 @@ from internal.memory.product_sku import allocate_unique_sku
 
 def url_hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _affected_rows(result: Result[Any]) -> int:
+    """`rowcount` lives on ``CursorResult`` (DML), not the ``execute`` return type.
+
+    Duck-typed read: unit tests substitute mock results for ``db.execute``."""
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 def _signal_update_fields(
@@ -309,6 +317,8 @@ async def sum_org_tokens_by_source(
     )
     out: dict[uuid.UUID, dict[str, int]] = {}
     for user_id, source, total in rows.all():
+        if user_id is None:
+            continue
         out.setdefault(user_id, {})[source or ""] = int(total or 0)
     return out
 
@@ -707,10 +717,10 @@ async def reset_market_signals(db: AsyncSession) -> dict[str, int]:
     topics = await db.execute(delete(Entity).where(Entity.entity_type == "topic"))
     await db.commit()
     return {
-        "recommended_questions": questions.rowcount,
-        "edges": edges.rowcount,
-        "raw_news_events": signals.rowcount,
-        "topic_entities": topics.rowcount,
+        "recommended_questions": _affected_rows(questions),
+        "edges": _affected_rows(edges),
+        "raw_news_events": _affected_rows(signals),
+        "topic_entities": _affected_rows(topics),
     }
 
 
@@ -1015,7 +1025,7 @@ async def delete_session_messages_by_ids(
         )
     )
     await db.flush()
-    return int(result.rowcount or 0)
+    return _affected_rows(result)
 
 
 async def insert_preview_image(
@@ -1142,7 +1152,7 @@ async def delete_preview_drafts_above(
         )
     )
     await db.flush()
-    return int(result.rowcount or 0)
+    return _affected_rows(result)
 
 
 async def get_latest_preview_draft(db: AsyncSession, session_id: uuid.UUID) -> PreviewDraft | None:
@@ -1289,7 +1299,7 @@ async def supersede_pending_publish_approvals(
     if exclude_receipt_id is not None:
         stmt = stmt.where(ToolReceipt.id != exclude_receipt_id)
     result = await db.execute(stmt)
-    return result.rowcount or 0
+    return _affected_rows(result)
 
 
 async def list_products(
@@ -1961,7 +1971,7 @@ async def delete_social_accounts_by_ig_user_id(db: AsyncSession, ig_user_id: str
     has across orgs — the deauthorize/data-deletion payload only carries the
     user id, not a company."""
     result = await db.execute(delete(SocialAccount).where(SocialAccount.ig_user_id == ig_user_id))
-    return result.rowcount or 0
+    return _affected_rows(result)
 
 
 # --- Media storage config / migrate (ADR 0025) ---
@@ -2178,7 +2188,7 @@ async def list_all_media_refs(db: AsyncSession) -> list[str]:
     transcripts = [
         attachment_transcript_key(attachment_id)
         for attachment_id, _key, profile in attachment_rows
-        if isinstance(profile, dict) and profile.get("ocr")
+        if profile.get("ocr")
     ]
     return [u for u in (*images, *drafts, *attachments, *transcripts) if u]
 
@@ -2295,7 +2305,7 @@ async def reclaim_stale_jobs(db: AsyncSession, *, older_than_minutes: int = 15) 
         .where(Job.status == "running", Job.locked_at < cutoff)
         .values(status="pending", locked_at=None, locked_by=None)
     )
-    return result.rowcount or 0
+    return _affected_rows(result)
 
 
 async def has_live_questions_job(

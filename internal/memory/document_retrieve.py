@@ -1,4 +1,3 @@
-# pyright: reportOptionalMemberAccess=false, reportUnnecessaryIsInstance=false
 """Document chunk retrieve for the ``read_attachment`` tool (ADR 0047 §6/§9/§14).
 
 Hybrid retrieve scoped to **one** attachment's chunks (≤150 → exact scan,
@@ -17,11 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import re
-import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
+
+if TYPE_CHECKING:
+    import uuid
 
 from internal.memory import embeddings
 from internal.memory.embeddings import embedding_model_name
@@ -201,15 +203,10 @@ async def read_document(
     Returns ``{"slices": [{chunk_id, ref, text}], "partial": bool}`` capped at
     5 slices, or ``None`` for unknown / out-of-scope ids and param-less calls.
     """
-    try:
-        att_id = (
-            attachment_id if isinstance(attachment_id, uuid.UUID) else uuid.UUID(str(attachment_id))
-        )
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-    attachment = await db.get(Attachment, att_id)
-    if not _visible_to_member(attachment, company_id=company_id, user_id=user_id):
+    attachment = await db.get(Attachment, attachment_id)
+    if attachment is None or not _visible_to_member(
+        attachment, company_id=company_id, user_id=user_id
+    ):
         return None
 
     q = (query or "").strip()

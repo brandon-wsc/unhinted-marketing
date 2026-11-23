@@ -1,4 +1,3 @@
-# pyright: reportUnnecessaryIsInstance=false
 """Product catalog retrieve for session product_matcher (COLLECT Tier A/B/C)."""
 
 from __future__ import annotations
@@ -40,8 +39,6 @@ def _queries_clean(queries: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for raw in queries:
-        if not isinstance(raw, str):
-            continue
         q = raw.strip()
         if len(q) < 1:
             continue

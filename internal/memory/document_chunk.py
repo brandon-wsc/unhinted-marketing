@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from internal.memory.document_parse import DocumentBlock
+from internal.memory.models import DocumentChunk
 
 # Sentence ends: full/half-width 。！？；!?; runs, Latin "." before whitespace,
 # line breaks, and emoji runs (HK copy often breaks on emoji/space).
@@ -58,7 +59,7 @@ class ChunkResult:
     truncated: bool = False
 
 
-def embed_text_for(chunk: Chunk) -> str:
+def embed_text_for(chunk: Chunk | DocumentChunk) -> str:
     if chunk.heading_path:
         return f"[{chunk.heading_path}] {chunk.text}"
     return chunk.text

@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportCallIssue=false, reportUnnecessaryTypeIgnoreComment=false, reportUnusedImport=false
 """LiteLLM routing — credentials from the per-turn resolver (ADR 0020)."""
 
 from __future__ import annotations
@@ -9,12 +8,13 @@ import json
 import logging
 from collections.abc import AsyncIterator, Sequence
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 # Import before litellm: some litellm builds hit KeyError on pydantic.root_model
 # during RootModel generic construction if that module is not loaded yet.
-import pydantic.root_model  # noqa: F401
+import pydantic.root_model  # noqa: F401  # pyright: ignore[reportUnusedImport]
 import litellm
+from pydantic import SecretStr
 from litellm.exceptions import (
     APIConnectionError,
     AuthenticationError,
@@ -128,7 +128,7 @@ def _wrap_google_genai_error(exc: BaseException, *, model: str) -> LlmProviderEr
     try:
         from google.genai.errors import APIError
     except ImportError:
-        APIError = ()  # type: ignore[misc, assignment]
+        APIError = ()
     if isinstance(exc, APIError):
         code = int(getattr(exc, "code", 0) or 0)
         if code in (401, 403):
@@ -553,7 +553,7 @@ def _lc_chat_model(
     model = _lc_model_id(resolved)
     chat = ChatOpenAI(
         model=model,
-        api_key=resolved.api_key or "not-set",
+        api_key=SecretStr(resolved.api_key or "not-set"),
         base_url=api_base,
         temperature=temperature,
         timeout=settings.llm_timeout_seconds,
@@ -619,8 +619,9 @@ def lc_harness_model(resolved: Any) -> tuple[Any, str]:
                 kind="unsupported",
             ) from exc
         chat = ChatAnthropic(
-            model=model,
-            api_key=resolved.api_key,
+            model_name=model,
+            api_key=SecretStr(resolved.api_key or ""),
+            stop=None,
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )
@@ -646,7 +647,7 @@ def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
     try:
         import anthropic
     except ImportError:  # pragma: no cover — optional provider extra
-        anthropic = None  # type: ignore[assignment]
+        anthropic = None
     if anthropic is not None:
         if isinstance(exc, anthropic.APITimeoutError):
             return LlmProviderError(
@@ -687,7 +688,7 @@ def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
     try:
         from google.genai.errors import APIError as GoogleAPIError
     except ImportError:  # pragma: no cover — optional provider extra
-        GoogleAPIError = None  # type: ignore[assignment, misc]
+        GoogleAPIError = None
     if GoogleAPIError is not None and isinstance(exc, GoogleAPIError):
         return _wrap_google_genai_error(exc, model=model)
     try:
@@ -1019,7 +1020,7 @@ async def complete_text(
         system=system, user=user,
     ) as rec:
         try:
-            response = await litellm.acompletion(**kwargs)
+            response = cast("litellm.ModelResponse", await litellm.acompletion(**kwargs))
         except Exception as exc:
             if _is_provider_failure(exc):
                 raise _wrap_provider_error(exc, model=model) from exc
