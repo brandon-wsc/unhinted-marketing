@@ -1,22 +1,23 @@
 """BYOK provider probes and model-list proxy (ADR 0020).
 
 Decrypt happens here (and in the session resolver) only. Model-list cache is
-in-process, keyed by provider row id, never persisted.
+keyed by provider row id, never persisted (ADR 0065 shared-state backend —
+in-process or Redis depending on REDIS_URL).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import threading
-import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
+from pydantic import ValidationError
 
+from internal.cache import get_cache
 from internal.config import settings
 from internal.llm.image_api import compat_images_models_url
 from internal.llm.keys import ByokEncryptionError, decrypt_key
@@ -47,8 +48,9 @@ _IMAGE_ID_MARKERS = (
     "image-generation",
 )
 
-_cache_lock = threading.Lock()
-_model_list_cache: dict[uuid.UUID, tuple[float, ByokModelListProxy]] = {}
+# CacheBackend key prefix — one store means an edit on any replica
+# invalidates every replica (in-process caches each went stale solo).
+_MODEL_LIST_KEY_PREFIX = "byok_models:"
 
 OPENAI_DEFAULT_BASE = "https://api.openai.com/v1"
 ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com"
@@ -70,35 +72,30 @@ def with_google_query_key(url: str, api_key: str) -> str:
     )
 
 
-def reset_model_list_cache() -> None:
-    with _cache_lock:
-        _model_list_cache.clear()
+async def reset_model_list_cache() -> None:
+    await get_cache().delete_prefix(_MODEL_LIST_KEY_PREFIX)
 
 
-def invalidate_model_list_cache(provider_id: uuid.UUID) -> None:
-    with _cache_lock:
-        _model_list_cache.pop(provider_id, None)
+async def invalidate_model_list_cache(provider_id: uuid.UUID) -> None:
+    await get_cache().delete(f"{_MODEL_LIST_KEY_PREFIX}{provider_id}")
 
 
-def cache_get(provider_id: uuid.UUID) -> ByokModelListProxy | None:
-    now = time.monotonic()
-    with _cache_lock:
-        hit = _model_list_cache.get(provider_id)
-        if hit is None:
-            return None
-        expires, payload = hit
-        if expires <= now:
-            _model_list_cache.pop(provider_id, None)
-            return None
-        return payload
+async def cache_get(provider_id: uuid.UUID) -> ByokModelListProxy | None:
+    raw = await get_cache().get(f"{_MODEL_LIST_KEY_PREFIX}{provider_id}")
+    if raw is None:
+        return None
+    try:
+        return ByokModelListProxy.model_validate_json(raw)
+    except ValidationError:
+        return None
 
 
-def cache_put(provider_id: uuid.UUID, payload: ByokModelListProxy) -> None:
-    with _cache_lock:
-        _model_list_cache[provider_id] = (
-            time.monotonic() + MODEL_LIST_CACHE_TTL_SECONDS,
-            payload,
-        )
+async def cache_put(provider_id: uuid.UUID, payload: ByokModelListProxy) -> None:
+    await get_cache().set(
+        f"{_MODEL_LIST_KEY_PREFIX}{provider_id}",
+        payload.model_dump_json().encode(),
+        ttl_seconds=MODEL_LIST_CACHE_TTL_SECONDS,
+    )
 
 
 def infer_capability(model_id: str) -> tuple[Capability, CapabilitySource]:
@@ -339,12 +336,12 @@ async def _compat_image_models(provider: ByokProvider, api_key: str) -> list[Byo
 
 
 async def cached_provider_models(provider: ByokProvider) -> ByokModelListProxy:
-    hit = cache_get(provider.id)
+    hit = await cache_get(provider.id)
     if hit is not None:
         return hit
     payload = await fetch_provider_models(provider)
     if payload.fetchable:
-        cache_put(provider.id, payload)
+        await cache_put(provider.id, payload)
     return payload
 
 

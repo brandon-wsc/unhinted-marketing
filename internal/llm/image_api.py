@@ -10,12 +10,11 @@ through the SSRF helper; env ``LLM_API_BASE`` is operator-trusted.
 from __future__ import annotations
 
 import logging
-import threading
-import time
 from typing import Any, Literal
 
 import httpx
 
+from internal.cache import get_cache
 from internal.llm.resolve import Source
 from internal.llm.ssrf import UnsafeUrlError, guarded_request
 
@@ -24,9 +23,8 @@ logger = logging.getLogger(__name__)
 CompatImageApi = Literal["dedicated", "generations"]
 
 IMAGE_API_CACHE_TTL_SECONDS = 60.0
-
-_cache_lock = threading.Lock()
-_image_api_cache: dict[str, tuple[float, CompatImageApi]] = {}
+# CacheBackend key prefix — shared so edits on one replica invalidate all.
+_KEY_PREFIX = "image_api:"
 
 
 def normalize_api_base(api_base: str) -> str:
@@ -34,34 +32,27 @@ def normalize_api_base(api_base: str) -> str:
 
 
 def _cache_key(api_base: str) -> str:
-    return normalize_api_base(api_base).lower()
+    return f"{_KEY_PREFIX}{normalize_api_base(api_base).lower()}"
 
 
-def reset_compat_image_api_cache() -> None:
-    with _cache_lock:
-        _image_api_cache.clear()
+async def reset_compat_image_api_cache() -> None:
+    await get_cache().delete_prefix(_KEY_PREFIX)
 
 
-def cache_get_image_api(api_base: str) -> CompatImageApi | None:
-    key = _cache_key(api_base)
-    now = time.monotonic()
-    with _cache_lock:
-        hit = _image_api_cache.get(key)
-        if hit is None:
-            return None
-        expires, kind = hit
-        if expires <= now:
-            _image_api_cache.pop(key, None)
-            return None
+async def cache_get_image_api(api_base: str) -> CompatImageApi | None:
+    raw = await get_cache().get(_cache_key(api_base))
+    if raw is None:
+        return None
+    kind = raw.decode()
+    if kind in ("dedicated", "generations"):
         return kind
+    return None
 
 
-def cache_put_image_api(api_base: str, kind: CompatImageApi) -> None:
-    with _cache_lock:
-        _image_api_cache[_cache_key(api_base)] = (
-            time.monotonic() + IMAGE_API_CACHE_TTL_SECONDS,
-            kind,
-        )
+async def cache_put_image_api(api_base: str, kind: CompatImageApi) -> None:
+    await get_cache().set(
+        _cache_key(api_base), kind.encode(), ttl_seconds=IMAGE_API_CACHE_TTL_SECONDS
+    )
 
 
 def compat_images_models_url(api_base: str) -> str:
@@ -129,7 +120,7 @@ async def resolve_compat_image_api(
     timeout: float,
 ) -> CompatImageApi:
     """``dedicated`` when ``GET {base}/images/models`` returns JSON; else generations."""
-    cached = cache_get_image_api(api_base)
+    cached = await cache_get_image_api(api_base)
     if cached is not None:
         return cached
     url = compat_images_models_url(api_base)
@@ -144,11 +135,11 @@ async def resolve_compat_image_api(
         )
     except (UnsafeUrlError, httpx.HTTPError, TimeoutError, OSError):
         logger.info("compat images catalog probe failed for %s", url, exc_info=True)
-        cache_put_image_api(api_base, kind)
+        await cache_put_image_api(api_base, kind)
         return kind
     if response.status_code < 400 and _json_body(response) is not None:
         kind = "dedicated"
-    cache_put_image_api(api_base, kind)
+    await cache_put_image_api(api_base, kind)
     return kind
 
 

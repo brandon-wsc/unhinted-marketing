@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from internal.cache import get_rate_limiter
 from internal.mcp import server
 from internal.mcp.errors import ToolRefusal
 
@@ -87,26 +88,29 @@ async def test_non_rpc_body_is_invalid_request():
     assert res["error"]["code"] == server.RPC_INVALID_REQUEST
 
 
-def test_rate_window_allows_then_refuses(monkeypatch):
+@pytest.mark.asyncio
+async def test_rate_window_allows_then_refuses(monkeypatch):
     ctx = _ctx()
-    server._rate_windows.clear()
+    await get_rate_limiter().reset()
     for _ in range(server.RATE_LIMIT_MUTATING):
-        server._check_grant_rate(ctx, "start_post_draft")
+        await server._check_grant_rate(ctx, "start_post_draft")
     with pytest.raises(ToolRefusal) as exc:
-        server._check_grant_rate(ctx, "start_post_draft")
+        await server._check_grant_rate(ctx, "start_post_draft")
     assert exc.value.reason == "rate_limited"
 
 
-def test_rate_window_ignores_read_tools():
+@pytest.mark.asyncio
+async def test_rate_window_ignores_read_tools():
     ctx = _ctx()
-    server._rate_windows.clear()
+    await get_rate_limiter().reset()
     for _ in range(server.RATE_LIMIT_MUTATING + 5):
-        server._check_grant_rate(ctx, "get_post_draft")
+        await server._check_grant_rate(ctx, "get_post_draft")
 
 
-def test_rate_window_is_per_grant():
+@pytest.mark.asyncio
+async def test_rate_window_is_per_grant():
     ctx_a, ctx_b = _ctx(), _ctx()
-    server._rate_windows.clear()
+    await get_rate_limiter().reset()
     for _ in range(server.RATE_LIMIT_MUTATING):
-        server._check_grant_rate(ctx_a, "revise_post_draft")
-    server._check_grant_rate(ctx_b, "revise_post_draft")  # no raise
+        await server._check_grant_rate(ctx_a, "revise_post_draft")
+    await server._check_grant_rate(ctx_b, "revise_post_draft")  # no raise

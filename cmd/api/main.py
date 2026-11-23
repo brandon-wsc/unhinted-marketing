@@ -80,6 +80,9 @@ async def lifespan(app: FastAPI):
         set_session_graph(None)
         await drain_llm_records()
         await drain_node_steps()
+        from internal.cache import aclose_shared_state
+
+        await aclose_shared_state()
         await close_postgres_checkpointer(pool)
 
 

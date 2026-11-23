@@ -129,8 +129,8 @@ async def clean_db(engine, migrated_database: str, monkeypatch: pytest.MonkeyPat
 
     reset_snapshot_cache()
     reset_instance_snapshot_cache()
-    reset_auth_rate_limiter()
-    reset_model_list_cache()
+    await reset_auth_rate_limiter()
+    await reset_model_list_cache()
     async with engine.begin() as conn:
         tables = ", ".join(TRUNCATE_TABLES)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))

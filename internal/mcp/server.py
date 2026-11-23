@@ -9,14 +9,12 @@ scopes first — a missing scope answers HTTP 403 with a step-up challenge.
 from __future__ import annotations
 
 import json
-import time
-import uuid
-from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from internal.cache import get_rate_limiter
 from internal.session.guards import SessionGuardError
 from schemas.mcp import (
     MCP_TOOL_SCOPES,
@@ -42,31 +40,25 @@ PROTOCOL_VERSION = "2026-07-28"
 # satisfies. Anything else (e.g. 2025-03-26, no structuredContent) gets ours.
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({PROTOCOL_VERSION, "2025-11-25", "2025-06-18"})
 
-# §13 — per-grant rate limit on mutating tools, sliding 60s window. The
+# §13 — per-grant rate limit on mutating tools, sliding 60s window on the
+# shared limiter (ADR 0065 — cross-replica when REDIS_URL is set). The
 # concurrent-draft cap lives next to the turn tracking in tools.py.
 MUTATING_TOOLS = frozenset(
     {"start_post_draft", "choose_angle", "approve_image", "revise_post_draft", "cancel_post_draft"}
 )
 RATE_LIMIT_MUTATING = 30
-_rate_windows: dict[uuid.UUID, deque[float]] = {}
 
 
-def _check_grant_rate(ctx: McpContext, name: str) -> None:
+async def _check_grant_rate(ctx: McpContext, name: str) -> None:
     if str(name) not in MUTATING_TOOLS:
         return
-    now = time.monotonic()
-    win = _rate_windows.get(ctx.claims.grant_id)
-    if win is not None:
-        while win and now - win[0] > 60.0:
-            win.popleft()
-        if not win:  # evict — an idle grant must not leak its deque forever
-            _rate_windows.pop(ctx.claims.grant_id, None)
-            win = None
-    if win is None:
-        win = _rate_windows.setdefault(ctx.claims.grant_id, deque())
-    if len(win) >= RATE_LIMIT_MUTATING:
+    ok = await get_rate_limiter().allow(
+        f"mcp_grant:{ctx.claims.grant_id}",
+        max_requests=RATE_LIMIT_MUTATING,
+        window_seconds=60.0,
+    )
+    if not ok:
         raise ToolRefusal("rate_limited", "Rate limit reached — slow down and retry shortly")
-    win.append(now)
 
 
 class _Tool(BaseModel):
@@ -259,7 +251,7 @@ async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
         args = None
 
     try:
-        _check_grant_rate(ctx, name_str)
+        await _check_grant_rate(ctx, name_str)
         if args is None:
             data = await tool.handler(ctx)
         else:

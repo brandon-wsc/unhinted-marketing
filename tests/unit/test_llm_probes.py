@@ -52,8 +52,9 @@ def test_parse_model_list_openai_shape() -> None:
     assert by_id["dall-e-3"].capability_source == "inferred"
 
 
-def test_cache_keyed_by_provider_id() -> None:
-    reset_model_list_cache()
+@pytest.mark.asyncio
+async def test_cache_keyed_by_provider_id() -> None:
+    await reset_model_list_cache()
     a, b = uuid4(), uuid4()
     payload_a = ByokModelListProxy(
         fetchable=True, models=[{"id": "org-a", "capability": "chat", "capability_source": "manual"}]
@@ -61,13 +62,13 @@ def test_cache_keyed_by_provider_id() -> None:
     payload_b = ByokModelListProxy(
         fetchable=True, models=[{"id": "org-b", "capability": "chat", "capability_source": "manual"}]
     )
-    cache_put(a, payload_a)
-    cache_put(b, payload_b)
-    assert cache_get(a).models[0].id == "org-a"
-    assert cache_get(b).models[0].id == "org-b"
-    invalidate_model_list_cache(a)
-    assert cache_get(a) is None
-    assert cache_get(b).models[0].id == "org-b"
+    await cache_put(a, payload_a)
+    await cache_put(b, payload_b)
+    assert (await cache_get(a)).models[0].id == "org-a"
+    assert (await cache_get(b)).models[0].id == "org-b"
+    await invalidate_model_list_cache(a)
+    assert await cache_get(a) is None
+    assert (await cache_get(b)).models[0].id == "org-b"
 
 
 def test_models_list_url_defaults() -> None:
@@ -201,7 +202,7 @@ async def test_fetch_provider_models_merges_images_catalog(
 
     from internal.llm.probes import fetch_provider_models, reset_model_list_cache
 
-    reset_model_list_cache()
+    await reset_model_list_cache()
     monkeypatch.setattr("internal.llm.probes.decrypt_key", lambda _: "sk-or")
 
     async def fake_guarded(method: str, url: str, **_kwargs: object) -> SimpleNamespace:
@@ -245,7 +246,7 @@ async def test_fetch_provider_models_keeps_chat_catalog_if_images_404(
 
     from internal.llm.probes import fetch_provider_models, reset_model_list_cache
 
-    reset_model_list_cache()
+    await reset_model_list_cache()
     monkeypatch.setattr("internal.llm.probes.decrypt_key", lambda _: "sk-or")
 
     async def fake_guarded(_method: str, url: str, **_kwargs: object) -> SimpleNamespace:
@@ -277,7 +278,7 @@ async def test_fetch_vertex_ai_does_not_hit_images_models(
 
     from internal.llm.probes import fetch_provider_models, reset_model_list_cache
 
-    reset_model_list_cache()
+    await reset_model_list_cache()
     monkeypatch.setattr("internal.llm.probes.decrypt_key", lambda _: "AQ.secret")
     urls: list[str] = []
 
@@ -504,7 +505,7 @@ async def test_probe_image_model_live_dedicated_skips_litellm(
     from internal.llm.image_api import reset_compat_image_api_cache
     from internal.llm.probes import probe_image_model_live
 
-    reset_compat_image_api_cache()
+    await reset_compat_image_api_cache()
     monkeypatch.setattr("internal.llm.probes.decrypt_key", lambda _: "sk-org")
     monkeypatch.setattr(
         "internal.llm.image_api.resolve_compat_image_api",

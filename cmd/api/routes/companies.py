@@ -324,7 +324,7 @@ async def create_company_invite(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> OrgInviteItem:
-    enforce_invite_rate_limit(user_id=user.id)
+    await enforce_invite_rate_limit(user_id=user.id)
     company = await get_company(db, company_id)
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")

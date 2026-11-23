@@ -31,12 +31,19 @@ class Settings(BaseSettings):
     refresh_cookie_secure: bool = False
     refresh_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
-    # Auth rate limit (in-memory sliding window per client IP; Redis later)
+    # ADR 0065 — shared-state backend. Unset → in-process memory backends
+    # (on-prem single-container default). Set → Redis
+    # (e.g. redis://:pass@host:6379/0); only non-authoritative state lives
+    # there — caches and rate-limit windows, never Postgres's job.
+    redis_url: str | None = None
+
+    # Auth rate limit (sliding window per client IP; shared via Redis when
+    # REDIS_URL is set)
     auth_rate_limit_enabled: bool = True
     auth_rate_limit_max: int = 30
     auth_rate_limit_window_seconds: int = 60
 
-    # Org invite create rate limit (per inviting user; Redis later)
+    # Org invite create rate limit (per inviting user)
     invite_rate_limit_enabled: bool = True
     invite_rate_limit_max: int = 20
     invite_rate_limit_window_seconds: int = 60
@@ -45,7 +52,7 @@ class Settings(BaseSettings):
     # invites. Unset = NULL (unlimited). Owner/admin can override per member.
     member_default_monthly_token_limit: int | None = None
 
-    # BYOK probe / model-list proxy (per editor; Redis later)
+    # BYOK probe / model-list proxy (per editor)
     byok_probe_rate_limit_enabled: bool = True
     byok_probe_rate_limit_max: int = 20
     byok_probe_rate_limit_window_seconds: int = 60
