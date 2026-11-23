@@ -6,12 +6,12 @@ serializable so step I/O records stay inspectable.
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, Required, TypedDict
 
 
 class QuestionGraphState(TypedDict, total=False):
-    run_id: str
-    company_id: str
+    run_id: Required[str]
+    company_id: Required[str]
     trigger: str  # get_miss | refresh | scheduler
 
     # Preloaded by the runner before invoke

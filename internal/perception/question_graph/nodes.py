@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false, reportTypedDictNotRequiredAccess=false, reportUnnecessaryIsInstance=false
 """Question worker graph nodes (ADR 0018).
 
 Node names are the pipeline contract. Tests mock ``complete_json`` / repos at
@@ -654,7 +653,7 @@ async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
     recent = {_norm_text(t) for t in (state.get("recent_texts") or [])}
     flags: list[str] = []
 
-    raw_questions: list[dict[str, Any]] = []
+    raw_questions: list[Any] = []
     if candidates and has_llm_credentials():
         voice = state.get("voice") or {}
         system = prompts.COMPOSE_SYSTEM.format(voice_block=prompts.voice_block(voice))
