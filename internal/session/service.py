@@ -15,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from internal.llm.resolve import company_llm_scope
+from internal.llm import resolve
+from internal.llm.resolve import llm_bundle_scope
 from internal.llm.router import LlmProviderError
 from internal.media.storage import resolve_stored_url
 from internal.memory import repos
@@ -27,7 +28,6 @@ from internal.memory.models import (
     SessionMessage,
 )
 from internal.session import graph_state, image_plan, previews
-from internal.session.context import session_db
 from internal.session.events import session_event_bus
 from internal.session.graph import (
     ANGLE_GATE_NODE,
@@ -83,18 +83,6 @@ def _llm_failure_reply(user_content: str, err: LlmProviderError) -> str:
     if _uses_cjk(user_content):
         return f"AI 服務暫時唔可用（{err.kind}{extra}）：{err.message}"
     return f"AI service unavailable ({err.kind}{extra}): {err.message}"
-
-
-async def _rollback_quietly(db: AsyncSession, *, session_id: uuid.UUID) -> None:
-    """Reset a poisoned request session so persist / HTTP teardown can proceed."""
-    try:
-        await db.rollback()
-    except Exception:
-        logger.warning(
-            "rollback after session turn failure failed (session=%s)",
-            session_id,
-            exc_info=True,
-        )
 
 
 def user_turn_metadata(
@@ -752,7 +740,6 @@ async def _persist_after_invoke(
 
 
 async def _invoke_graph(
-    db: AsyncSession,
     session: Session,
     *,
     graph_input: dict[str, Any] | None,
@@ -780,71 +767,71 @@ async def _invoke_graph(
     progress_events: list[dict[str, Any]] = []
     started = time.perf_counter()
 
-    async with company_llm_scope(db, company_id):
-        with (
-            session_db(db),
-            turn_trace(
-                session_id=session_id,
-                user_id=user_id,
-                company_id=company_id,
-            ),
-        ):
-            session_event_bus.begin_turn_progress(session_id)
-            try:
-                result = await graph.ainvoke(graph_input, config)
-                snapshot = await graph.aget_state(config)
-                values = dict(snapshot.values or result or {})
-                still_interrupted = bool(snapshot.next)
-                parked_node = str(snapshot.next[0]) if snapshot.next else None
-            except asyncio.CancelledError:
-                progress_events = session_event_bus.end_turn_progress(session_id)
-                raise
-            except Exception as exc:
-                provider_error = _extract_llm_provider_error(exc)
-                if provider_error is None:
-                    logger.exception("Session turn failed (session=%s)", session_id)
-                    await _rollback_quietly(db, session_id=session_id)
-                    fail_msg = _turn_failure_reply(user_content)
-                    values = {
-                        "error": fail_msg,
-                        "messages": [
-                            *message_dicts,
-                            {"role": "assistant", "content": fail_msg},
-                        ],
-                    }
-                    still_interrupted = False
-                else:
-                    logger.warning(
-                        "LLM provider error during session turn (session=%s model=%s kind=%s): %s",
+    async with open_session() as bundle_db:
+        bundle = await resolve.load_company_llm_bundle(bundle_db, company_id)
+    with (
+        llm_bundle_scope(bundle),
+        turn_trace(
+            session_id=session_id,
+            user_id=user_id,
+            company_id=company_id,
+        ),
+    ):
+        session_event_bus.begin_turn_progress(session_id)
+        try:
+            result = await graph.ainvoke(graph_input, config)
+            snapshot = await graph.aget_state(config)
+            values = dict(snapshot.values or result or {})
+            still_interrupted = bool(snapshot.next)
+            parked_node = str(snapshot.next[0]) if snapshot.next else None
+        except asyncio.CancelledError:
+            progress_events = session_event_bus.end_turn_progress(session_id)
+            raise
+        except Exception as exc:
+            provider_error = _extract_llm_provider_error(exc)
+            if provider_error is None:
+                logger.exception("Session turn failed (session=%s)", session_id)
+                fail_msg = _turn_failure_reply(user_content)
+                values = {
+                    "error": fail_msg,
+                    "messages": [
+                        *message_dicts,
+                        {"role": "assistant", "content": fail_msg},
+                    ],
+                }
+                still_interrupted = False
+            else:
+                logger.warning(
+                    "LLM provider error during session turn (session=%s model=%s kind=%s): %s",
+                    session_id,
+                    provider_error.model,
+                    provider_error.kind,
+                    provider_error.message,
+                )
+                try:
+                    snapshot = await graph.aget_state(config)
+                    values = dict(snapshot.values or {})
+                    still_interrupted = bool(snapshot.next)
+                    parked_node = str(snapshot.next[0]) if snapshot.next else None
+                except Exception:
+                    logger.exception(
+                        "aget_state after LLM error failed (session=%s)",
                         session_id,
-                        provider_error.model,
-                        provider_error.kind,
-                        provider_error.message,
                     )
-                    try:
-                        snapshot = await graph.aget_state(config)
-                        values = dict(snapshot.values or {})
-                        still_interrupted = bool(snapshot.next)
-                        parked_node = str(snapshot.next[0]) if snapshot.next else None
-                    except Exception:
-                        logger.exception(
-                            "aget_state after LLM error failed (session=%s)",
-                            session_id,
-                        )
-                        values = {}
-                        still_interrupted = False
-                        parked_node = None
-                    values["error"] = provider_error.message
-                    values["messages"] = [
-                        *(values.get("messages") or message_dicts),
-                        {
-                            "role": "assistant",
-                            "content": _llm_failure_reply(user_content, provider_error),
-                        },
-                    ]
-            finally:
-                if not progress_events:
-                    progress_events = session_event_bus.end_turn_progress(session_id)
+                    values = {}
+                    still_interrupted = False
+                    parked_node = None
+                values["error"] = provider_error.message
+                values["messages"] = [
+                    *(values.get("messages") or message_dicts),
+                    {
+                        "role": "assistant",
+                        "content": _llm_failure_reply(user_content, provider_error),
+                    },
+                ]
+        finally:
+            if not progress_events:
+                progress_events = session_event_bus.end_turn_progress(session_id)
 
     duration_ms = max(0, int((time.perf_counter() - started) * 1000))
     return (
@@ -882,11 +869,8 @@ async def revise_while_image_parked(
     accepted = graph_state.strip_discard_meta(accepted)
     pre_mode = anchor.get("pre_mode") if isinstance(anchor.get("pre_mode"), str) else session.mode
     await _adelete_graph_thread(session.id)
-    cleared = dict(state)
-    cleared["awaiting_image_ok"] = False
-    session.state = cleared
-    if session.mode != MODE_PREVIEW:
-        session.mode = MODE_PREVIEW
+    # ADR 0066 — keep awaiting_image_ok=true in Postgres through the turn;
+    # Tx3 re-parks with the new staged script, so a crash keeps the card.
     return await run_session_turn(
         db,
         session,
@@ -997,6 +981,9 @@ async def run_session_turn(
     entry.prior_message_count = len(message_dicts)
 
     try:
+        # ADR 0066 — Tx1 boundary: user_msg + hydration are durable here;
+        # the graph invoke below holds zero DB connections.
+        await db.commit()
         (
             values,
             still_interrupted,
@@ -1005,7 +992,6 @@ async def run_session_turn(
             progress_events,
             duration_ms,
         ) = await _invoke_graph(
-            db,
             session,
             graph_input=graph_input,
             user_content=user_content,
@@ -1169,6 +1155,9 @@ async def _resume_parked_turn(
         if apply_pick is not None:
             await apply_pick(message_dicts)
 
+        # ADR 0066 — Tx1 boundary: awaiting_* stays set in Postgres until
+        # Tx3 so a crash mid-resume keeps the parked card for Retry/Discard.
+        await db.commit()
         (
             values,
             still_interrupted,
@@ -1177,7 +1166,6 @@ async def _resume_parked_turn(
             progress_events,
             duration_ms,
         ) = await _invoke_graph(
-            db,
             session,
             graph_input=None,
             user_content="",
@@ -1366,7 +1354,14 @@ async def stop_session_turn(
     """
     entry = session_turn_registry.get(session.id)
     if entry is not None and not entry.task.done():
+        if entry.kind == "image_op":
+            # ADR 0066 — Stop is a turn verb; a regen / plan-edit / upload
+            # op is not a cancel target. It runs out and frees its lock.
+            raise SessionTurnConflict("busy", "Session image operation in progress")
         if entry.cancelling:
+            # Release the request connection while blocked on the turn's
+            # compensation commit — the wait can run up to the task's end.
+            await db.rollback()
             await entry.discarded.wait()
             await db.refresh(session)
             awaiting = _session_park_flags(session)
@@ -1382,6 +1377,7 @@ async def stop_session_turn(
             entry.mode = "interrupt"
         entry.cancelling = True
         entry.task.cancel()
+        await db.rollback()  # no conn held across the up-to-60s cancel wait
         try:
             await asyncio.wait_for(entry.discarded.wait(), timeout=60.0)
         except TimeoutError:

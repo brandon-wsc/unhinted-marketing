@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy.exc import SQLAlchemyError
 
 from internal.session import draft_harness as DH
 from internal.session import harness as H
@@ -161,9 +162,17 @@ async def test_run_propose_angles_brainstorm_miss_falls_back(
 
 
 @pytest.mark.asyncio
-async def test_run_propose_angles_no_session_db() -> None:
+async def test_run_propose_angles_db_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0066 — an unreachable DB degrades to the tool error, never raises."""
+
+    def _closed_factory() -> object:
+        raise SQLAlchemyError("db unavailable")
+
+    monkeypatch.setattr("internal.session.context.open_session", _closed_factory)
     result = await DH.run_propose_angles(_payload())
-    assert json.loads(result.reply) == {"error": "no_session_db"}
+    assert json.loads(result.reply) == {"error": "db_unavailable"}
     assert result.state_update == {}
     assert result.ready is False
 

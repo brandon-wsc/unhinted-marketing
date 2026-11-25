@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, patch
 
 import yaml
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.config import settings
 from internal.llm import recorder
@@ -116,7 +115,6 @@ def _signal_response(signals: list[dict[str, Any]], region: str) -> QueryMarketT
 @contextmanager
 def _tool_stubs(signals: list[dict[str, Any]]) -> Generator[None]:
     async def fake_fetch(
-        _db: AsyncSession,
         queries: list[str],
         **_kwargs: object,
     ) -> list[dict[str, Any]]:

@@ -32,7 +32,7 @@ from internal.memory.repos import (
 )
 from internal.session import agent as SA
 from internal.session import prompts
-from internal.session.context import get_db
+from internal.session.context import short_db
 from internal.session.events import session_event_bus
 from internal.session.image_format import (
     DEFAULT_IMAGE_FORMAT,
@@ -613,7 +613,6 @@ async def angle_gate(state: SessionState) -> dict[str, Any]:
 
 @agent_progress("grounding_check")
 async def grounding_check(state: SessionState) -> dict[str, Any]:
-    db = get_db()
     ids = list(state.get("source_signal_ids") or [])
     if not ids:
         # Empty refs are honest: the draft leaned on no market signal, so
@@ -629,7 +628,8 @@ async def grounding_check(state: SessionState) -> dict[str, Any]:
             }
         return {"source_signal_ids": [], "grounding_ok": True, "reviewer_feedback": ""}
 
-    found = await get_signals_by_ids(db, ids)
+    async with short_db() as db:
+        found = await get_signals_by_ids(db, ids)
     found_ids = {s.signal_id for s in found}
     missing = [sid for sid in ids if sid not in found_ids]
     kept = [sid for sid in ids if sid in found_ids]

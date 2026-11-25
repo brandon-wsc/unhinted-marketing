@@ -42,7 +42,7 @@ from internal.session import execute_harness as EH
 from internal.session import harness as H
 from internal.session import ingest as ingest_mod
 from internal.session import prompts
-from internal.session.context import get_db
+from internal.session.context import short_db
 from internal.session.image_format import (
     IMAGE_FORMAT_OPTIONS,
     image_format_from_text,
@@ -305,16 +305,15 @@ def _fallback_brief(catalog: list[dict[str, Any]], signals: list[dict[str, Any]]
 
 async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
     """Context → trend rank → product match → BriefOut, as one tool call."""
-    try:
-        db = get_db()
-    except RuntimeError:
-        return _propose_error("no_session_db")
-
     update: dict[str, Any] = {"mode": MODE_AGENT}
-    company = await _load_context(db, payload, update)
-    await _rank_trends(db, payload, company, update)
-
-    update.update(await _match_products(db, payload, update))
+    try:
+        async with short_db() as db:
+            company = await _load_context(db, payload, update)
+            await _rank_trends(db, payload, company, update)
+            update.update(await _match_products(db, payload, update))
+    except Exception:
+        logger.warning("propose_angles DB reads failed", exc_info=True)
+        return _propose_error("db_unavailable")
     if update["product_clarify"]:
         reply = json.dumps(
             {"clarify": True, "candidates": update["product_candidates"][:3]},

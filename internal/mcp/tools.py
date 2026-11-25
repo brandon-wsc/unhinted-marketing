@@ -459,6 +459,9 @@ async def cancel_post_draft(ctx: McpContext, args: SessionToolArgs) -> DraftCanc
         _pending_turns.pop(args.session_id, None)
     async with open_session() as db:
         session = await _load_session(db, ctx, args.session_id)
-        await service.stop_session_turn(db, session)
+        try:
+            await service.stop_session_turn(db, session)
+        except service.SessionTurnConflict as exc:
+            raise ToolRefusal(exc.reason, exc.detail) from exc
         await db.commit()
     return DraftCancelled(session_id=args.session_id)

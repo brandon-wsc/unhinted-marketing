@@ -1398,7 +1398,7 @@ export type paths = {
         head?: never;
         /**
          * Patch Session Image Plan
-         * @description Edit image plan → new image row + new draft (no LLM).
+         * @description Edit image plan → new image row + new draft (direction change stages a new script).
          */
         patch: operations["patch_session_image_plan_api_sessions__session_id__media__image_id__plan_patch"];
         trace?: never;

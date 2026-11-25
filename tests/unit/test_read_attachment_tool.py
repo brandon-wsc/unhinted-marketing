@@ -239,10 +239,10 @@ async def test_read_attachment_refuses_invalid_attachment_id(
 
 
 @pytest.mark.asyncio
-async def test_read_attachment_refuses_without_db_context(
+async def test_read_attachment_works_without_bound_db_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No ``session_db`` contextvar → refusal, never a RuntimeError leak."""
+    """ADR 0066 — unbound ``session_db`` opens its own short session."""
     calls: list[dict] = []
 
     async def stub(db, **kwargs):
@@ -252,9 +252,8 @@ async def test_read_attachment_refuses_without_db_context(
     patch_read_document_seam(monkeypatch, stub)
     result = await _call_tool(_deps(), attachment_id=str(ATTACHMENT_ID), query="優惠期")
     dump = _result_dump(result)
-    assert dump["slices"] == []
-    assert dump["error"]
-    assert calls == []
+    assert dump["slices"]
+    assert calls and calls[0]["query"] == "優惠期"
 
 
 @pytest.mark.asyncio
