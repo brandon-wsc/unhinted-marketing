@@ -39,7 +39,7 @@ async def open_postgres_checkpointer() -> tuple[
     pool: AsyncConnectionPool[AsyncConnection[Any]] = AsyncConnectionPool(
         conninfo=conninfo,
         min_size=1,
-        max_size=10,
+        max_size=settings.db_checkpoint_pool_size,
         # Recycle before common idle timeouts; validate every checkout.
         max_idle=300,
         max_lifetime=1800,

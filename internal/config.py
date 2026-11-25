@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     allow_insecure_jwt: bool = False
 
     database_url: str = "postgresql+asyncpg://unhinted:unhinted@localhost:5432/unhinted"
+    # A session turn holds one pooled conn for the whole LLM invoke — pool
+    # headroom must cover concurrent turns plus normal request traffic.
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout_seconds: float = 30.0
+    db_checkpoint_pool_size: int = 10
     jwt_secret: str = "change-me-to-a-long-random-secret-at-least-32-chars"
     jwt_access_expire_minutes: int = 15
     # ADR 0051 — external-app tokens are short-lived; the grant row is the real gate.

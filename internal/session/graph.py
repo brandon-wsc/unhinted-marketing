@@ -26,6 +26,7 @@ ANGLE_GATE_NODE = "angle_gate"
 IMAGE_PARK_NODE = "executor_image_gen"
 
 _compiled_graph: Any | None = None
+_memory_fallback_allowed = False
 
 
 def _with_llm_record_context(name: str, fn: Any) -> Any:
@@ -144,10 +145,25 @@ def set_session_graph(graph: Any | None) -> None:
     _compiled_graph = graph
 
 
+def allow_memory_checkpointer_fallback() -> None:
+    """Permit get_session_graph to lazy-build with MemorySaver (test seams)."""
+    global _memory_fallback_allowed
+    _memory_fallback_allowed = True
+
+
 def get_session_graph():
-    """Return the process graph (Postgres checkpointer after API lifespan)."""
+    """Return the process graph (Postgres checkpointer after API lifespan).
+
+    Uninitialized means the checkpointer lifespan never ran — fail fast
+    rather than silently keep checkpoints in-memory (parks would diverge).
+    Tests opt into the MemorySaver fallback via
+    ``allow_memory_checkpointer_fallback``.
+    """
     global _compiled_graph
     if _compiled_graph is None:
+        if not _memory_fallback_allowed:
+            msg = "Session graph not initialized — checkpointer lifespan did not run"
+            raise RuntimeError(msg)
         logger.warning("Session graph not initialized — using in-memory checkpointer")
         _compiled_graph = build_session_graph(checkpointer=MemorySaver())
     return _compiled_graph
