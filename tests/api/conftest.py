@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from cmd.api.main import create_app
 from internal.memory.database import get_db
-from internal.session.graph import set_session_graph
+from internal.session.graph import allow_memory_checkpointer_fallback, set_session_graph
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -154,6 +154,7 @@ async def app(session_factory, clean_db):
     from internal.memory.database import set_session_factory
 
     set_session_factory(session_factory)
+    allow_memory_checkpointer_fallback()
     application = create_app(lifespan_fn=_noop_lifespan)
 
     async def _override_get_db() -> AsyncIterator[AsyncSession]:
