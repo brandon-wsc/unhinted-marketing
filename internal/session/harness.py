@@ -50,7 +50,7 @@ from internal.llm.router import (
 from internal.memory import document_retrieve
 from internal.memory.repos import list_top_signals
 from internal.session import prompts
-from internal.session.context import get_db
+from internal.session.context import short_db
 from internal.session.events import session_event_bus
 from internal.session.io import omit_nulls
 from internal.session.tiers import NODE_MODEL_TIERS
@@ -113,12 +113,12 @@ async def lookup_market_trends(
     limit: int = 20,
 ) -> QueryMarketTrendsResponse:
     """Read-only HK signal lookup from PostgreSQL (no second store)."""
-    try:
-        db = get_db()
-    except RuntimeError:
-        return QueryMarketTrendsResponse(region=region, notes="no session db")
     capped = max(1, min(int(limit), 50))
-    rows = await list_top_signals(db, limit=capped, region=region)
+    try:
+        async with short_db() as db:
+            rows = await list_top_signals(db, limit=capped, region=region)
+    except Exception:  # noqa: BLE001 — the lookup tool degrades, never raises
+        return QueryMarketTrendsResponse(region=region, notes="no session db")
     signals = [
         QueryMarketTrendsSignal(
             signal_id=row.signal_id,
@@ -188,24 +188,21 @@ async def _run_read_attachment(
     if deps.company_id is None or deps.user_id is None:
         # §14 — without both ids the tool cannot re-check owner scope.
         return ReadAttachmentResponse(error="missing_scope")
-    try:
-        db = get_db()
-    except RuntimeError:
-        return ReadAttachmentResponse(error="no_session_db")
     deps.attachment_reads += 1
     if deps.attachment_reads > MAX_ATTACHMENT_READS_PER_TURN:
         return ReadAttachmentResponse(
             error=f"budget_exceeded: max {MAX_ATTACHMENT_READS_PER_TURN} reads per turn"
         )
     try:
-        result = await read_document(
-            db,
-            company_id=deps.company_id,
-            user_id=deps.user_id,
-            attachment_id=att_id,
-            query=q or None,
-            section=s or None,
-        )
+        async with short_db() as db:
+            result = await read_document(
+                db,
+                company_id=deps.company_id,
+                user_id=deps.user_id,
+                attachment_id=att_id,
+                query=q or None,
+                section=s or None,
+            )
     except Exception as exc:  # noqa: BLE001 — the tool must never raise to the LLM
         logger.warning("read_attachment seam failed: %s", exc)
         return ReadAttachmentResponse(error="read_failed")

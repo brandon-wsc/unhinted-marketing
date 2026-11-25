@@ -161,7 +161,15 @@ async def test_run_propose_angles_brainstorm_miss_falls_back(
 
 
 @pytest.mark.asyncio
-async def test_run_propose_angles_no_session_db() -> None:
+async def test_run_propose_angles_no_session_db(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0066 — an unreachable DB degrades to the tool error, never raises."""
+
+    def _closed_factory() -> object:
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr("internal.session.context.open_session", _closed_factory)
     result = await DH.run_propose_angles(_payload())
     assert json.loads(result.reply) == {"error": "no_session_db"}
     assert result.state_update == {}

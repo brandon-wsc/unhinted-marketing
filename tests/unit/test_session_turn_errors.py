@@ -119,7 +119,6 @@ async def test_invoke_graph_node_error_does_not_touch_expired_session() -> None:
             events,
             _duration,
         ) = await _invoke_graph(
-            db,
             session,
             graph_input={},
             user_content="幫我睇下市場",
@@ -133,7 +132,8 @@ async def test_invoke_graph_node_error_does_not_touch_expired_session() -> None:
     assert values["error"] == _turn_failure_reply("幫我睇下市場")
     assert values["messages"][-1]["role"] == "assistant"
     assert "失敗" in values["messages"][-1]["content"]
-    db.rollback.assert_awaited()
+    # ADR 0066 — no request session exists inside the invoke to roll back.
+    db.rollback.assert_not_awaited()
     graph.aget_state.assert_not_awaited()
     assert events == []
 
@@ -164,7 +164,6 @@ async def test_invoke_graph_llm_error_still_surfaces_provider_copy() -> None:
             _events,
             _duration,
         ) = await _invoke_graph(
-            db,
             session,
             graph_input={},
             user_content="hello",

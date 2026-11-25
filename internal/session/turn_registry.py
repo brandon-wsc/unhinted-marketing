@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 # "message" = plain chat turn; resume kinds re-park their interrupt on cancel.
-TurnKind = Literal["message", "resume_image", "choose_angle"]
+# "image_op" = non-turn AI op (regen / direction-change plan edit / upload)
+# — mutex only; never a cancel target (ADR 0066).
+TurnKind = Literal["message", "resume_image", "choose_angle", "image_op"]
 
 
 class TurnInFlightError(RuntimeError):
@@ -68,6 +70,35 @@ class SessionTurnRegistry:
                 pre_state=copy.deepcopy(pre_state),
                 user_message_id=user_message_id,
                 message_ids=[user_message_id],
+            )
+            self._entries[session_id] = entry
+            return entry
+
+    async def begin_image_op(
+        self,
+        session_id: uuid.UUID,
+        *,
+        task: asyncio.Task[Any],
+    ) -> TurnEntry:
+        """Non-cancellable mutex for non-turn image work (ADR 0066).
+
+        One session = one in-flight AI operation: regen / direction-change
+        plan edits / uploads contend with turns and each other here, so a
+        long ``FOR UPDATE`` no longer has to span external I/O. ``stop``
+        does not cancel these — the op runs out and releases in seconds.
+        """
+        async with self._lock:
+            if session_id in self._closed:
+                raise TurnInFlightError("session is being deleted")
+            existing = self._entries.get(session_id)
+            if existing is not None and not existing.task.done():
+                raise TurnInFlightError("session turn already in flight")
+            entry = TurnEntry(
+                task=task,
+                pre_state={},
+                user_message_id=uuid.uuid4(),
+                message_ids=[],
+                kind="image_op",
             )
             self._entries[session_id] = entry
             return entry

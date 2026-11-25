@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from internal.llm.resolve import company_llm_scope
+from internal.llm import resolve
+from internal.llm.resolve import CompanyLlmBundle, llm_bundle_scope
 from internal.llm.router import LlmProviderError
 from internal.media.storage import resolve_stored_url, sniff_image_bytes
 from internal.memory import repos
+from internal.memory.database import open_session
 from internal.memory.models import (
     Session,
 )
@@ -24,8 +28,165 @@ from internal.session.image_format import adapt_plan_to_format, plan_direction_c
 from internal.session.media import image_format_from_plan
 from internal.session.state import MODE_PREVIEW
 from internal.session.turn_registry import (
+    TurnEntry,
+    TurnInFlightError,
     session_turn_registry,
 )
+
+
+class ImageOpConflictError(RuntimeError):
+    """Draft changed under an in-flight image op (ADR 0066) — caller maps to 409."""
+
+
+async def _begin_image_op(session_id: uuid.UUID) -> TurnEntry:
+    """Take the session mutex for a non-turn image op (ADR 0066)."""
+    task = asyncio.current_task()
+    if task is None:
+        raise RuntimeError("image op requires a running asyncio task")
+    try:
+        return await session_turn_registry.begin_image_op(session_id, task=task)
+    except TurnInFlightError as exc:
+        raise ValueError("Session turn already in progress") from exc
+
+
+async def _lock_and_verify_image_op(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    *,
+    image_id: uuid.UUID,
+    expected_revision: int,
+) -> tuple[Session, Any]:
+    """Tx2 entry: short FOR UPDATE + optimistic revision check (ADR 0066)."""
+    session = await repos.get_session(db, session_id)
+    if session is None:
+        raise ValueError("Session not found")
+    await repos.lock_session_for_update(db, session.id)
+    existing = await repos.get_latest_preview_draft(db, session.id)
+    if existing is None or existing.revision != expected_revision:
+        raise ImageOpConflictError("Draft changed while the operation ran — retry")
+    if image_id not in list(existing.media_ids or []):
+        raise ImageOpConflictError("Image is no longer part of the current draft")
+    return session, existing
+
+
+@dataclass
+class _ImageOpSnapshot:
+    """Tx1 read-only state for an image op (ADR 0066)."""
+
+    session_mode: str
+    session_state: dict[str, Any]
+    company_id: uuid.UUID | None
+    expected_revision: int
+    media_ids: list[uuid.UUID]
+    source_signal_ids: list[str]
+    draft_copy: dict[str, Any]
+    old_plan: dict[str, Any]
+    old_url: str | None
+    old_format: str
+    old_role: str
+    old_seq: int
+    old_status: str
+
+
+async def _read_image_op_state(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    image_id: uuid.UUID,
+) -> _ImageOpSnapshot:
+    """Tx1 read for image ops — session/draft/slot validation, no lock."""
+    session = await repos.get_session(db, session_id)
+    if session is None:
+        raise ValueError("Session not found")
+    if session.mode != MODE_PREVIEW:
+        raise ValueError("Session is not in PREVIEW mode")
+    existing = await repos.get_latest_preview_draft(db, session.id)
+    if not existing:
+        raise ValueError("No preview draft yet")
+    media_ids = list(existing.media_ids or [])
+    if image_id not in media_ids:
+        raise ValueError("Image is not part of the current draft")
+    old = await repos.get_preview_image(db, image_id)
+    if old is None or old.session_id != session.id:
+        raise ValueError("Image not found")
+    session_state = dict(session.state or {})
+    return _ImageOpSnapshot(
+        session_mode=session.mode,
+        session_state=session_state,
+        company_id=session.company_id,
+        expected_revision=existing.revision,
+        media_ids=media_ids,
+        source_signal_ids=list(existing.source_signal_ids or []),
+        draft_copy=previews.normalize_draft_copy(
+            existing.copy or session_state.get("draft")
+        ),
+        old_plan=dict(old.plan or {}),
+        old_url=old.url,
+        old_format=old.format,
+        old_role=old.role,
+        old_seq=old.seq,
+        old_status=old.status,
+    )
+
+
+def _discard_anchor(
+    session_state: dict[str, Any],
+    session_mode: str,
+) -> tuple[dict[str, Any], str]:
+    """pre_state/pre_mode for a parked discard anchor (ADR 0004 / 0036)."""
+    pre_state = graph_state.strip_discard_meta(session_state)
+    pre_mode = session_mode
+    anchor = session_state.get("turn_discard")
+    if isinstance(anchor, dict) and isinstance(anchor.get("pre_state"), dict):
+        pre_state = graph_state.strip_discard_meta(anchor["pre_state"])
+        if isinstance(anchor.get("pre_mode"), str):
+            pre_mode = anchor["pre_mode"]
+    return pre_state, pre_mode
+
+
+@dataclass
+class _ImageRowSpec:
+    """Column set for the appended preview_images row in a Tx2 swap."""
+
+    url: str | None
+    plan: dict[str, Any]
+    fmt: str
+    role: str
+    seq: int
+    status: str
+
+
+async def _swap_image_and_bump(
+    db: AsyncSession,
+    session: Session,
+    *,
+    image_id: uuid.UUID,
+    media_ids: list[uuid.UUID],
+    spec: _ImageRowSpec,
+) -> dict[str, Any]:
+    """Tx2 write: append the image row, swap media_ids, bump the draft."""
+    row = await repos.insert_preview_image(
+        db,
+        session_id=session.id,
+        url=spec.url,
+        plan=spec.plan,
+        format=spec.fmt,
+        role=spec.role,
+        seq=spec.seq,
+        status=spec.status,
+    )
+    new_ids = _replace_media_id(media_ids, image_id, row.id)
+    rows = await repos.get_preview_images_by_ids(db, new_ids)
+    media, primary_url, primary_plan = previews._payloads_from_image_rows(rows)
+    result = await previews._bump_preview_revision(
+        db,
+        session,
+        media_ids=new_ids,
+        media=media,
+        primary_url=primary_url,
+        primary_plan=primary_plan,
+    )
+    await db.commit()
+    return result
 
 
 def _replace_media_id(
@@ -54,43 +215,43 @@ def _fallback_direction_copy(
 
 
 async def _rewrite_copy_for_direction(
-    db: AsyncSession,
-    session: Session,
+    bundle: CompanyLlmBundle | None,
     *,
     draft: dict[str, Any],
     plan: dict[str, Any],
     note: str,
+    voice_pack: dict[str, Any],
 ) -> dict[str, Any]:
     """New caption that matches the pending image plan. Fallback keeps tests offline."""
     from internal.llm.router import has_llm_credentials
 
-    if has_llm_credentials():
-        import json
+    with llm_bundle_scope(bundle):
+        if has_llm_credentials():
+            import json
 
-        from internal.session import execute_harness as EH
+            from internal.session import execute_harness as EH
 
-        payload = {
-            "draft": draft,
-            "user_feedback": note,
-            "reviewer_feedback": "",
-            "voice_pack": (session.state or {}).get("voice_pack") or {},
-            "signals": [],
-            "allowed_signal_ids": [],
-            "image_format": image_format_from_plan(plan, fallback="single"),
-            "image_plan": plan,
-        }
-        async with company_llm_scope(db, session.company_id):
+            payload = {
+                "draft": draft,
+                "user_feedback": note,
+                "reviewer_feedback": "",
+                "voice_pack": voice_pack,
+                "signals": [],
+                "allowed_signal_ids": [],
+                "image_format": image_format_from_plan(plan, fallback="single"),
+                "image_plan": plan,
+            }
             parsed = await EH.run_edit_copy_agent(
                 json.dumps(payload, ensure_ascii=False),
             )
-        if parsed and str(parsed.caption or "").strip():
-            return previews.normalize_draft_copy(
-                {
-                    "caption": parsed.caption,
-                    "hashtags": parsed.hashtags,
-                    "cta": parsed.cta,
-                }
-            )
+            if parsed and str(parsed.caption or "").strip():
+                return previews.normalize_draft_copy(
+                    {
+                        "caption": parsed.caption,
+                        "hashtags": parsed.hashtags,
+                        "cta": parsed.cta,
+                    }
+                )
     return _fallback_direction_copy(draft, plan, note)
 
 
@@ -235,108 +396,119 @@ async def _stage_pending_image_draft(
 
 
 async def update_session_image_plan(
-    db: AsyncSession,
-    session: Session,
     *,
+    session_id: uuid.UUID,
     image_id: uuid.UUID,
     plan: dict[str, Any],
 ) -> dict[str, Any]:
-    """Edit plan. A direction/format change stages a new script and parks for Execute."""
-    if session.mode != MODE_PREVIEW:
-        raise ValueError("Session is not in PREVIEW mode")
-    if session_turn_registry.is_busy(session.id):
-        raise ValueError("Session turn already in progress")
-    await repos.lock_session_for_update(db, session.id)
-    existing = await repos.get_latest_preview_draft(db, session.id)
-    if not existing:
-        raise ValueError("No preview draft yet")
-    media_ids = list(existing.media_ids or [])
-    if image_id not in media_ids:
-        raise ValueError("Image is not part of the current draft")
-    old = await repos.get_preview_image(db, image_id)
-    if old is None or old.session_id != session.id:
-        raise ValueError("Image not found")
+    """Edit plan. A direction/format change stages a new script and parks for Execute.
 
-    fmt = image_format_from_plan(plan, fallback=old.format)
-    old_fmt = image_format_from_plan(old.plan, fallback=old.format)
-    new_plan = adapt_plan_to_format(dict(plan), fmt, previous_format=old_fmt)
-    fmt = image_format_from_plan(new_plan, fallback=fmt)
-    if plan_direction_changed(dict(old.plan or {}), new_plan):
-        current_copy = previews.normalize_draft_copy(existing.copy or (session.state or {}).get("draft"))
-        note = (
-            f"創作方向變咗。新圖格式係 {fmt}。"
-            f"畫面：{str(new_plan.get('prompt') or '')[:300]}。"
-            "請改寫 caption、hashtags、cta 去配合呢個畫面同格式。"
-        )
-        copy = await _rewrite_copy_for_direction(
-            db, session, draft=current_copy, plan=new_plan, note=note
-        )
-        pre_state = graph_state.strip_discard_meta(session.state)
-        pre_mode = session.mode
-        anchor = (session.state or {}).get("turn_discard")
-        if isinstance(anchor, dict) and isinstance(anchor.get("pre_state"), dict):
-            pre_state = graph_state.strip_discard_meta(anchor["pre_state"])
-            if isinstance(anchor.get("pre_mode"), str):
-                pre_mode = anchor["pre_mode"]
-        staged = await _stage_pending_image_draft(
-            db,
-            session,
-            copy=copy,
-            image_plan=new_plan,
-            source_signal_ids=list(existing.source_signal_ids or []),
-        )
-        if staged is None:
-            raise ValueError("Could not stage the new image version")
-        _apply_pending_image_state(session, staged, pre_state=pre_state, pre_mode=pre_mode)
-        events = [
-            {"type": "draft.copy_updated", "data": staged["copy"]},
-            {
-                "type": "preview.updated",
-                "data": previews.preview_updated_payload(
-                    revision=int(staged["revision"]),
-                    approval_token=str(staged["approval_token"]),
-                    image_url=staged.get("image_url"),
-                    copy=staged["copy"],
-                    platform=staged.get("platform"),
-                    media=staged.get("media") or [],
-                    source_signals=staged.get("source_signals"),
+    ADR 0066 — op lock + short transactions: Tx1 reads state and preloads
+    the LLM bundle, the copy rewrite runs with zero DB connections, and
+    Tx2 re-locks + re-verifies ``expected_revision`` before writing.
+    """
+    entry = await _begin_image_op(session_id)
+    try:
+        async with open_session() as db:
+            snap = await _read_image_op_state(db, session_id, image_id)
+            fmt = image_format_from_plan(plan, fallback=snap.old_format)
+            old_fmt = image_format_from_plan(snap.old_plan, fallback=snap.old_format)
+            new_plan = adapt_plan_to_format(dict(plan), fmt, previous_format=old_fmt)
+            fmt = image_format_from_plan(new_plan, fallback=fmt)
+            direction_changed = plan_direction_changed(snap.old_plan, new_plan)
+            bundle = (
+                await resolve.load_company_llm_bundle(db, snap.company_id)
+                if direction_changed and snap.company_id is not None
+                else None
+            )
+
+        copy: dict[str, Any] | None = None
+        pre_state: dict[str, Any] = {}
+        pre_mode = snap.session_mode
+        if direction_changed:
+            note = (
+                f"創作方向變咗。新圖格式係 {fmt}。"
+                f"畫面：{str(new_plan.get('prompt') or '')[:300]}。"
+                "請改寫 caption、hashtags、cta 去配合呢個畫面同格式。"
+            )
+            # The rewrite is an LLM call — no DB session held here.
+            copy = await _rewrite_copy_for_direction(
+                bundle,
+                draft=snap.draft_copy,
+                plan=new_plan,
+                note=note,
+                voice_pack=snap.session_state.get("voice_pack") or {},
+            )
+            pre_state, pre_mode = _discard_anchor(snap.session_state, snap.session_mode)
+
+        async with open_session() as db:
+            session, existing = await _lock_and_verify_image_op(
+                db,
+                session_id,
+                image_id=image_id,
+                expected_revision=snap.expected_revision,
+            )
+            if direction_changed:
+                staged = await _stage_pending_image_draft(
+                    db,
+                    session,
+                    copy=copy or {},
+                    image_plan=new_plan,
+                    source_signal_ids=snap.source_signal_ids,
+                )
+                if staged is None:
+                    raise ValueError("Could not stage the new image version")
+                _apply_pending_image_state(
+                    session, staged, pre_state=pre_state, pre_mode=pre_mode
+                )
+                await db.commit()
+                events = [
+                    {"type": "draft.copy_updated", "data": staged["copy"]},
+                    {
+                        "type": "preview.updated",
+                        "data": previews.preview_updated_payload(
+                            revision=int(staged["revision"]),
+                            approval_token=str(staged["approval_token"]),
+                            image_url=staged.get("image_url"),
+                            copy=staged["copy"],
+                            platform=staged.get("platform"),
+                            media=staged.get("media") or [],
+                            source_signals=staged.get("source_signals"),
+                        ),
+                    },
+                    {"type": "draft.awaiting_image_ok", "data": {"awaiting": True}},
+                ]
+                await session_event_bus.publish_many(session.id, events)
+                return {**staged, "awaiting_image_ok": True, "events": events}
+
+            return await _swap_image_and_bump(
+                db,
+                session,
+                image_id=image_id,
+                media_ids=list(existing.media_ids or []),
+                spec=_ImageRowSpec(
+                    url=snap.old_url,
+                    plan=new_plan,
+                    fmt=fmt,
+                    role=snap.old_role,
+                    seq=snap.old_seq,
+                    status=snap.old_status if snap.old_url else "pending",
                 ),
-            },
-            {"type": "draft.awaiting_image_ok", "data": {"awaiting": True}},
-        ]
-        await session_event_bus.publish_many(session.id, events)
-        return {**staged, "awaiting_image_ok": True, "events": events}
-
-    row = await repos.insert_preview_image(
-        db,
-        session_id=session.id,
-        url=old.url,
-        plan=new_plan,
-        format=fmt,
-        role=old.role,
-        seq=old.seq,
-        status=old.status if old.url else "pending",
-    )
-    new_ids = _replace_media_id(media_ids, image_id, row.id)
-    rows = await repos.get_preview_images_by_ids(db, new_ids)
-    media, primary_url, primary_plan = previews._payloads_from_image_rows(rows)
-    return await previews._bump_preview_revision(
-        db,
-        session,
-        media_ids=new_ids,
-        media=media,
-        primary_url=primary_url,
-        primary_plan=primary_plan,
-    )
+            )
+    finally:
+        await session_turn_registry.clear(session_id, entry=entry)
 
 
 async def regen_session_image(
-    db: AsyncSession,
-    session: Session,
     *,
+    session_id: uuid.UUID,
     image_id: uuid.UUID,
 ) -> dict[str, Any]:
-    """Re-sample the current locked plan. Refuses a pending direction change."""
+    """Re-sample the current locked plan. Refuses a pending direction change.
+
+    ADR 0066 — op lock + Tx1 read / generate with no session / Tx2 lock +
+    optimistic revision check.
+    """
     from internal.llm.router import (
         generate_image,
         has_llm_credentials,
@@ -345,69 +517,70 @@ async def regen_session_image(
     from internal.media.storage import media_object_key, persist_generated_image
     from internal.session.image_format import compose_generation_prompt
 
-    if session.mode != MODE_PREVIEW:
-        raise ValueError("Session is not in PREVIEW mode")
-    if (session.state or {}).get("awaiting_image_ok"):
-        raise ValueError(
-            "This version is waiting to generate. Execute or discard before resampling."
-        )
-    if session_turn_registry.is_busy(session.id):
-        raise ValueError("Session turn already in progress")
-    await repos.lock_session_for_update(db, session.id)
-    existing = await repos.get_latest_preview_draft(db, session.id)
-    if not existing:
-        raise ValueError("No preview draft yet")
-    media_ids = list(existing.media_ids or [])
-    if image_id not in media_ids:
-        raise ValueError("Image is not part of the current draft")
-    old = await repos.get_preview_image(db, image_id)
-    if old is None or old.session_id != session.id:
-        raise ValueError("Image not found")
-
-    # Same locked plan only — do not rewrite format or prompt (ADR 0036).
-    plan = dict(old.plan or {})
-    fmt = image_format_from_plan(plan, fallback=old.format)
-    plan["format"] = fmt
-    prompt = compose_generation_prompt(plan)
-    if not prompt:
-        prompt = f"Clean modern social media image for Hong Kong brand, format={fmt}"
-
-    async with company_llm_scope(db, session.company_id):
-        image_model = resolve_image_model()
-        if not has_llm_credentials() or (image_model and image_model.lower() == "placeholder"):
-            url = f"placeholder://local/{session.id}/regen-{secrets.token_hex(4)}.png"
-        elif not image_model:
-            raise LlmProviderError(
-                "No image model configured (set LLM_IMAGE_MODEL).",
-                kind="unsupported",
+    entry = await _begin_image_op(session_id)
+    try:
+        async with open_session() as db:
+            snap = await _read_image_op_state(db, session_id, image_id)
+            if snap.session_state.get("awaiting_image_ok"):
+                raise ValueError(
+                    "This version is waiting to generate. Execute or discard before resampling."
+                )
+            # Same locked plan only — do not rewrite format or prompt (ADR 0036).
+            plan = dict(snap.old_plan)
+            fmt = image_format_from_plan(plan, fallback=snap.old_format)
+            plan["format"] = fmt
+            bundle = (
+                await resolve.load_company_llm_bundle(db, snap.company_id)
+                if snap.company_id is not None
+                else None
             )
-        else:
-            raw_ref = await generate_image(prompt=prompt)
-            rev = (existing.revision if existing else 0) + 1
-            key = media_object_key(session_id=str(session.id), revision=rev)
-            url = await persist_generated_image(raw_ref, key=key)
 
-    row = await repos.insert_preview_image(
-        db,
-        session_id=session.id,
-        url=url,
-        plan=plan,
-        format=fmt,
-        role=old.role,
-        seq=old.seq,
-        status="ready",
-    )
-    new_ids = _replace_media_id(media_ids, image_id, row.id)
-    rows = await repos.get_preview_images_by_ids(db, new_ids)
-    media, primary_url, primary_plan = previews._payloads_from_image_rows(rows)
-    return await previews._bump_preview_revision(
-        db,
-        session,
-        media_ids=new_ids,
-        media=media,
-        primary_url=primary_url,
-        primary_plan=primary_plan,
-    )
+        prompt = compose_generation_prompt(plan)
+        if not prompt:
+            prompt = f"Clean modern social media image for Hong Kong brand, format={fmt}"
+
+        # Generation + S3 persist run with zero DB connections.
+        with llm_bundle_scope(bundle):
+            image_model = resolve_image_model()
+            if not has_llm_credentials() or (
+                image_model and image_model.lower() == "placeholder"
+            ):
+                url = f"placeholder://local/{session_id}/regen-{secrets.token_hex(4)}.png"
+            elif not image_model:
+                raise LlmProviderError(
+                    "No image model configured (set LLM_IMAGE_MODEL).",
+                    kind="unsupported",
+                )
+            else:
+                raw_ref = await generate_image(prompt=prompt)
+                key = media_object_key(
+                    session_id=str(session_id), revision=snap.expected_revision + 1
+                )
+                url = await persist_generated_image(raw_ref, key=key)
+
+        async with open_session() as db:
+            session, existing = await _lock_and_verify_image_op(
+                db,
+                session_id,
+                image_id=image_id,
+                expected_revision=snap.expected_revision,
+            )
+            return await _swap_image_and_bump(
+                db,
+                session,
+                image_id=image_id,
+                media_ids=list(existing.media_ids or []),
+                spec=_ImageRowSpec(
+                    url=url,
+                    plan=plan,
+                    fmt=fmt,
+                    role=snap.old_role,
+                    seq=snap.old_seq,
+                    status="ready",
+                ),
+            )
+    finally:
+        await session_turn_registry.clear(session_id, entry=entry)
 
 
 async def add_session_image(
@@ -491,69 +664,63 @@ async def remove_session_image(
 
 
 async def upload_session_image(
-    db: AsyncSession,
-    session: Session,
     *,
+    session_id: uuid.UUID,
     image_id: uuid.UUID,
     data: bytes,
     content_type: str,
 ) -> dict[str, Any]:
-    """Upload user image → new preview_images row + replace slot in draft."""
+    """Upload user image → new preview_images row + replace slot in draft.
+
+    ADR 0066 — the S3 put runs with no session or row lock held.
+    """
     from internal.media.storage import MediaStorageError, media_object_key, put_bytes
 
-    if session.mode != MODE_PREVIEW:
-        raise ValueError("Session is not in PREVIEW mode")
-    if session_turn_registry.is_busy(session.id):
-        raise ValueError("Session turn already in progress")
-    await repos.lock_session_for_update(db, session.id)
-    existing = await repos.get_latest_preview_draft(db, session.id)
-    if not existing:
-        raise ValueError("No preview draft yet")
-    media_ids = list(existing.media_ids or [])
-    if image_id not in media_ids:
-        raise ValueError("Image is not part of the current draft")
-    old = await repos.get_preview_image(db, image_id)
-    if old is None or old.session_id != session.id:
-        raise ValueError("Image not found")
-
-    if not data:
-        raise ValueError("Empty upload")
-    if len(data) > _UPLOAD_MAX_BYTES:
-        raise ValueError("Image too large (max 10MB)")
-    sniffed = sniff_image_bytes(data)
-    if not sniffed:
-        raise ValueError("File must be an image (jpeg, png, webp, or gif)")
-    ct, ext = sniffed
-
-    plan = dict(old.plan or {})
-    fmt = image_format_from_plan(plan, fallback=old.format)
-    plan["format"] = fmt
-
-    rev = (existing.revision if existing else 0) + 1
-    key = media_object_key(session_id=str(session.id), revision=rev, ext=ext)
+    entry = await _begin_image_op(session_id)
     try:
-        await put_bytes(key=key, data=data, content_type=ct)
-    except MediaStorageError as exc:
-        raise MediaStorageError(str(exc)) from exc
+        async with open_session() as db:
+            snap = await _read_image_op_state(db, session_id, image_id)
+            plan = dict(snap.old_plan)
+            fmt = image_format_from_plan(plan, fallback=snap.old_format)
+            plan["format"] = fmt
 
-    row = await repos.insert_preview_image(
-        db,
-        session_id=session.id,
-        url=key,
-        plan=plan,
-        format=fmt,
-        role=old.role,
-        seq=old.seq,
-        status="ready",
-    )
-    new_ids = _replace_media_id(media_ids, image_id, row.id)
-    rows = await repos.get_preview_images_by_ids(db, new_ids)
-    media, primary_url, primary_plan = previews._payloads_from_image_rows(rows)
-    return await previews._bump_preview_revision(
-        db,
-        session,
-        media_ids=new_ids,
-        media=media,
-        primary_url=primary_url,
-        primary_plan=primary_plan,
-    )
+        if not data:
+            raise ValueError("Empty upload")
+        if len(data) > _UPLOAD_MAX_BYTES:
+            raise ValueError("Image too large (max 10MB)")
+        sniffed = sniff_image_bytes(data)
+        if not sniffed:
+            raise ValueError("File must be an image (jpeg, png, webp, or gif)")
+        ct, ext = sniffed
+
+        key = media_object_key(
+            session_id=str(session_id), revision=snap.expected_revision + 1, ext=ext
+        )
+        try:
+            await put_bytes(key=key, data=data, content_type=ct)
+        except MediaStorageError as exc:
+            raise MediaStorageError(str(exc)) from exc
+
+        async with open_session() as db:
+            session, existing = await _lock_and_verify_image_op(
+                db,
+                session_id,
+                image_id=image_id,
+                expected_revision=snap.expected_revision,
+            )
+            return await _swap_image_and_bump(
+                db,
+                session,
+                image_id=image_id,
+                media_ids=list(existing.media_ids or []),
+                spec=_ImageRowSpec(
+                    url=key,
+                    plan=plan,
+                    fmt=fmt,
+                    role=snap.old_role,
+                    seq=snap.old_seq,
+                    status="ready",
+                ),
+            )
+    finally:
+        await session_turn_registry.clear(session_id, entry=entry)

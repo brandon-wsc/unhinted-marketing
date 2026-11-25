@@ -68,6 +68,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0063](./0063-session-agent-end-replies.md) | Session agent replies land only at END; continuation replies stream live-only | Accepted |
 | [0064](./0064-legacy-topology-cutover.md) | Legacy session topology cutover — delete the `route_intent` pipeline | Accepted |
 | [0065](./0065-shared-state-backends.md) | Shared-state backends — optional Redis behind an in-process default | Proposed |
+| [0066](./0066-short-lived-db-transactions.md) | Short-lived DB transactions — no conn/lock held across external I/O | Proposed |
 
 ## Format
 

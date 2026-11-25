@@ -9,6 +9,7 @@ by "calling" it in the same model call.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,7 +22,7 @@ from internal.memory.repos import list_top_signals
 from internal.session import harness as H
 from internal.session import ingest as ingest_mod
 from internal.session import prompts
-from internal.session.context import get_db
+from internal.session.context import short_db
 from internal.session.fast_rules import (
     QUERY_SOURCE_FALLBACK,
     QUERY_SOURCE_LLM,
@@ -32,6 +33,8 @@ from internal.session.io import QueryGenOut
 from internal.session.tiers import NODE_MODEL_TIERS
 
 RESEARCH_TOOL_NAMES = frozenset({"ingest_web_search", "query_market_trends"})
+
+logger = logging.getLogger(__name__)
 
 _model_override: BaseChatModel | None = None
 
@@ -67,14 +70,9 @@ async def _run_ingest_web_search(
     key = q.lower()
     if any(existing.lower() == key for existing in deps.queries_run):
         return []
-    try:
-        db = get_db()
-    except RuntimeError:
-        return [{"error": "no_session_db"}]
     deps.queries_run.append(q)
     errors: list[str] = []
     items = await ingest_mod.fetch_and_upsert_tavily(
-        db,
         [q],
         topic=topic,
         time_range=time_range,
@@ -152,11 +150,6 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
     ``state_update`` mirrors ``research_ingest``'s SessionState slice so
     downstream grounding sees identical shape.
     """
-    try:
-        db = get_db()
-    except RuntimeError:
-        return _research_tool_error("no_session_db")
-
     rdeps = ResearchDeps()
     try:
         parsed = await run_query_generator_agent(
@@ -185,7 +178,6 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
         tavily_items = [item for item in rdeps.ingested if item.get("signal_id")]
     else:
         tavily_items = await ingest_mod.fetch_and_upsert_tavily(
-            db,
             queries,
             topic=topic_s,
             time_range=range_s,
@@ -193,7 +185,15 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
             errors=tavily_errors,
         )
 
-    pg_signals = await list_top_signals(db, limit=20, region="HK")
+    try:
+        async with short_db() as db:
+            pg_signals = await list_top_signals(db, limit=20, region="HK")
+    except Exception:
+        logger.warning(
+            "research PG signal read failed; continuing with Tavily items only",
+            exc_info=True,
+        )
+        pg_signals = []
     merged = ingest_mod.merge_pg_and_tavily(
         tavily_items, ingest_mod.signal_row_dicts(pg_signals)
     )

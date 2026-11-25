@@ -55,7 +55,7 @@ def test_research_lc_tool_allowlist_excludes_publish() -> None:
 async def test_research_agent_calls_ingest_web_search(monkeypatch: pytest.MonkeyPatch) -> None:
     fetched: list[list[str]] = []
 
-    async def fake_fetch(_db: object, queries: list[str], **_kwargs: object) -> list[dict]:
+    async def fake_fetch(queries: list[str], **_kwargs: object) -> list[dict]:
         fetched.append(list(queries))
         return _tavily_items(queries[0] if queries else "")
 
@@ -103,7 +103,7 @@ async def test_research_tool_stashes_ingest_via_agent(
 ) -> None:
     """ADR 0064 — the research tool owns the old query_generator→ingest pair."""
 
-    async def fake_fetch(_db: object, queries: list[str], **_kwargs: object) -> list[dict]:
+    async def fake_fetch(queries: list[str], **_kwargs: object) -> list[dict]:
         return _tavily_items(queries[0] if queries else "")
 
     async def _no_pg(*_a, **_k):
@@ -274,19 +274,20 @@ async def test_ingest_web_search_caps_at_three_queries() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ingest_web_search_reports_no_session_db(
+async def test_ingest_web_search_works_unbound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No ``session_db`` contextvar → error payload, never a fake empty list."""
-    async def fake_fetch(*_args: object, **_kwargs: object) -> list[dict]:
-        raise AssertionError("fetch must not run without a session db")
+    """ADR 0066 — fetch_and_upsert owns its session; the tool works unbound."""
+    async def fake_fetch(queries: list[str], **_kwargs: object) -> list[dict]:
+        return _tavily_items(queries[0] if queries else "")
 
     monkeypatch.setattr(ingest_mod, "fetch_and_upsert_tavily", fake_fetch)
     deps = RH.ResearchDeps()
     out = await _ingest_tool(deps).ainvoke({"query": "hk"})
-    assert json.loads(out) == [{"error": "no_session_db"}]
-    assert deps.queries_run == []
-    assert deps.ingested == []
+    slices = json.loads(out)
+    assert slices and slices[0]["signal_id"] == "tavily:abc"
+    assert deps.queries_run == ["hk"]
+    assert deps.ingested
 
 
 @pytest.mark.asyncio
@@ -341,7 +342,7 @@ async def test_run_research_tool_merges_agent_queries_and_pg(
             time_range="week",
         )
 
-    async def fake_fetch(_db: object, queries: list[str], **_kw: object) -> list[dict]:
+    async def fake_fetch(queries: list[str], **_kw: object) -> list[dict]:
         fetched.append(list(queries))
         return _tavily_items(queries[0])
 
@@ -407,7 +408,7 @@ async def test_run_research_tool_parse_miss_uses_fallback_queries(
 
     fetched: list[list[str]] = []
 
-    async def fake_fetch(_db: object, queries: list[str], **_kw: object) -> list[dict]:
+    async def fake_fetch(queries: list[str], **_kw: object) -> list[dict]:
         fetched.append(list(queries))
         return []
 
@@ -427,10 +428,27 @@ async def test_run_research_tool_parse_miss_uses_fallback_queries(
 
 
 @pytest.mark.asyncio
-async def test_run_research_tool_no_session_db() -> None:
+async def test_run_research_tool_no_session_db(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0066 — an unreachable DB degrades to empty PG signals, never raises."""
+
+    async def _no_agent(_prompt: str, _deps: RH.ResearchDeps) -> QueryGenOut | None:
+        return None
+
+    async def _no_tavily(*_a: object, **_k: object) -> list[dict]:
+        return []
+
+    def _closed_factory() -> object:
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(RH, "run_query_generator_agent", _no_agent)
+    monkeypatch.setattr(ingest_mod, "fetch_and_upsert_tavily", _no_tavily)
+    monkeypatch.setattr("internal.session.context.open_session", _closed_factory)
     result = await RH.run_research_tool({"research": {}})
-    assert json.loads(result.reply) == {"error": "no_session_db"}
-    assert result.state_update == {}
+    reply = json.loads(result.reply)
+    assert reply["signals"] == []
+    assert result.state_update["research_signals"] == []
 
 
 @pytest.mark.asyncio

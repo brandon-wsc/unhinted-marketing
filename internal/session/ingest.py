@@ -8,8 +8,10 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from internal.memory.database import open_session
 from internal.memory.repos import upsert_signal
 from internal.perception.tavily import TavilySearchError, search_tavily
+from internal.session.context import get_db_or_none
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +52,6 @@ def signal_slices(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def fetch_and_upsert_tavily(
-    db: AsyncSession,
     queries: list[str],
     *,
     topic: str = "news",
@@ -67,6 +68,11 @@ async def fetch_and_upsert_tavily(
     "no hits" apart from "search failed". An item that fails to upsert is
     still returned — the fetched content stays usable — with
     ``metrics.upsert_failed`` set so it is never mistaken for a stored row.
+
+    ADR 0066 — searches run with no DB session; ``raw_news_events`` upserts
+    commit on their own short session (signals are knowledge-plane facts,
+    not turn-scoped — they must survive a Discard). A bound ``session_db``
+    (tests) is used as-is without committing — the binder owns the txn.
     """
     search_fn = search or search_tavily
     upsert_fn = upsert or upsert_signal
@@ -101,22 +107,40 @@ async def fetch_and_upsert_tavily(
             metrics["query"] = query[:200]
             tavily_items.append({**item, "metrics": metrics})
 
-    for item in tavily_items:
-        try:
-            await upsert_fn(
-                db,
-                signal_id=item["signal_id"],
-                source=item["source"],
-                title=item["title"],
-                url=item.get("url"),
-                excerpt=item.get("excerpt"),
-                metrics=item.get("metrics") or {},
-            )
-        except Exception:
-            logger.exception("failed to upsert Tavily signal %s", item.get("signal_id"))
-            item["metrics"]["upsert_failed"] = True
-    if tavily_items:
+    if not tavily_items:
+        return tavily_items
+
+    async def _upsert_all(db: AsyncSession) -> None:
+        for item in tavily_items:
+            try:
+                await upsert_fn(
+                    db,
+                    signal_id=item["signal_id"],
+                    source=item["source"],
+                    title=item["title"],
+                    url=item.get("url"),
+                    excerpt=item.get("excerpt"),
+                    metrics=item.get("metrics") or {},
+                )
+            except Exception:
+                logger.exception(
+                    "failed to upsert Tavily signal %s", item.get("signal_id")
+                )
+                item["metrics"]["upsert_failed"] = True
         await db.flush()
+
+    bound = get_db_or_none()
+    if bound is not None:
+        await _upsert_all(bound)
+        return tavily_items
+    try:
+        async with open_session() as db:
+            await _upsert_all(db)
+            await db.commit()
+    except Exception:
+        logger.exception("Tavily signal upsert transaction failed")
+        for item in tavily_items:
+            item["metrics"]["upsert_failed"] = True
     return tavily_items
 
 
