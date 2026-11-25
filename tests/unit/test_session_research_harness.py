@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy.exc import SQLAlchemyError
 
 from internal.perception.tavily import TavilySearchError
 from internal.session import harness as H
@@ -428,7 +429,7 @@ async def test_run_research_tool_parse_miss_uses_fallback_queries(
 
 
 @pytest.mark.asyncio
-async def test_run_research_tool_no_session_db(
+async def test_run_research_tool_db_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ADR 0066 — an unreachable DB degrades to empty PG signals, never raises."""
@@ -440,7 +441,7 @@ async def test_run_research_tool_no_session_db(
         return []
 
     def _closed_factory() -> object:
-        raise RuntimeError("db unavailable")
+        raise SQLAlchemyError("db unavailable")
 
     monkeypatch.setattr(RH, "run_query_generator_agent", _no_agent)
     monkeypatch.setattr(ingest_mod, "fetch_and_upsert_tavily", _no_tavily)

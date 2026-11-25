@@ -32,14 +32,20 @@ no LLM call, no image generation, no Tavily/Meta/S3 HTTP, no
 
 - **Tx1 (short)**: ownership/park checks already done by callers, then
   `add_session_message` for the typed input, `touch_session`, transcript
-  load, attachment join hydration, BYOK `CompanyLlmBundle` preload —
-  `commit()` and the connection returns to the pool.
-- **Invoke (zero SQLAlchemy connections held)**: `graph.ainvoke` runs
-  under `llm_bundle_scope(bundle)` with **no `session_db` binding**.
-  Graph-side DB access goes through `context.short_db()`: each node/tool
-  opens `open_session()`, does its reads/writes in milliseconds, and
-  releases. `session_db(bound)` remains as the test seam — a bound
-  session wins over `open_session()` so unit tests keep `AsyncMock`s.
+  load, attachment join hydration — `commit()` and the connection
+  returns to the pool.
+- **Invoke (zero SQLAlchemy connections held)**: `_invoke_graph` preloads
+  the BYOK `CompanyLlmBundle` on its own short `open_session()`, then
+  `graph.ainvoke` runs under `llm_bundle_scope(bundle)` with **no
+  `session_db` binding**. Graph-side DB access goes through
+  `context.short_db()`: each node/tool opens `open_session()`, does its
+  reads/writes in milliseconds, and releases. `session_db(bound)`
+  remains as the test seam — a bound session wins over `open_session()`
+  so unit tests keep `AsyncMock`s. One explicit exception: LangGraph
+  checkpoint writes during `ainvoke` go through `AsyncPostgresSaver`'s
+  own bounded psycopg pool (`internal/session/checkpointer.py`), not
+  the SQLAlchemy `SessionLocal` pool this ADR governs — that pool is
+  sized separately and is not user-turn-proportional.
 - **Tx3 (short)**: `_persist_after_invoke` (assistant messages, staged
   preview, `session.state`, node steps) or the
   `CancelledError` compensation (`_discard_turn_state` /
@@ -72,8 +78,11 @@ Tx3 as the result.
 ### 4. Research-ingested signals commit independently of the turn
 
 `ingest.fetch_and_upsert_tavily` does its Tavily searches with no session
-open, then opens its own `short_db()` and commits `raw_news_events`
-upserts directly. Signals are shared knowledge-plane facts — they must
+open, then opens its own `open_session()` and commits `raw_news_events`
+upserts directly. (It uses `get_db_or_none()` rather than `short_db()`
+because commit ownership differs: a bound `session_db` — the test seam —
+is used as-is without committing, since the binder owns that
+transaction.) Signals are shared knowledge-plane facts — they must
 not roll back when a user discards a draft (previously they rode the turn
 transaction and vanished with it). Upsert failures keep the existing
 `metrics.upsert_failed` marker; the search results still reach the draft.
@@ -97,7 +106,9 @@ S3) previously held `FOR UPDATE` across LLM/image/S3 work. They now:
   to the draft, then insert + bump.
 
 A stale `expected_revision` means another write landed mid-flight →
-`ImageOpConflictError` → HTTP 409. `POST /stop` against an `image_op`
+`ImageOpConflictError` → HTTP 409, and the object already uploaded under
+`revision + 1` is deleted best-effort so a conflict leaves no S3/local
+orphan. `POST /stop` against an `image_op`
 returns 409 busy — Stop stays a turn-level verb (ADR 0004); the op runs
 out and releases its lock in seconds.
 
@@ -150,10 +161,14 @@ during the up-to-60s cancel wait.
   `upload_session_image` take IDs, not ORM objects, and manage their own
   transactions + op lock.
 - `session_db()` remains, but the production invoke path no longer binds
-  it — `short_db()` bound-vs-open lookup is the single seam both tests
-  and prod use.
-- `internal/mcp/tools.py` needs no changes: its `open_session` per call
-  was already short-lived; service-level Tx1 commits are compatible.
+  it — `short_db()` bound-vs-open lookup is the seam both tests and prod
+  use for graph-side DB ops (`ingest` manages its own session + commit,
+  as noted in §4).
+- `internal/mcp/tools.py` callers map `SessionTurnConflict` to
+  `ToolRefusal` (HTTP routes map it to 409): an in-flight `image_op`
+  otherwise surfaces as a raw error to the MCP client. Its
+  `open_session` per call was already short-lived; service-level Tx1
+  commits are compatible.
 - Regression guardrail: tests assert no `_db_var` binding exists during
   `graph.ainvoke`, so a future node cannot quietly re-introduce a held
   connection.

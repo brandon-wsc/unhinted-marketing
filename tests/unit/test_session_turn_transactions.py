@@ -11,10 +11,9 @@ from __future__ import annotations
 import asyncio
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from unittest.mock import patch
 
 from internal.llm.resolve import CompanyLlmBundle
 from internal.session import service

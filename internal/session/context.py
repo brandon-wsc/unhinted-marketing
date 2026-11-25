@@ -19,13 +19,6 @@ from internal.memory.database import open_session
 _db_var: ContextVar[AsyncSession | None] = ContextVar("session_db", default=None)
 
 
-def get_db() -> AsyncSession:
-    db = _db_var.get()
-    if db is None:
-        raise RuntimeError("Session DB context not set — call set_db() before graph.ainvoke")
-    return db
-
-
 def get_db_or_none() -> AsyncSession | None:
     return _db_var.get()
 

@@ -313,7 +313,7 @@ async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
             update.update(await _match_products(db, payload, update))
     except Exception:
         logger.warning("propose_angles DB reads failed", exc_info=True)
-        return _propose_error("no_session_db")
+        return _propose_error("db_unavailable")
     if update["product_clarify"]:
         reply = json.dumps(
             {"clarify": True, "candidates": update["product_candidates"][:3]},

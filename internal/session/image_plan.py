@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -33,13 +34,14 @@ from internal.session.turn_registry import (
     session_turn_registry,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class ImageOpConflictError(RuntimeError):
     """Draft changed under an in-flight image op (ADR 0066) — caller maps to 409."""
 
 
 async def _begin_image_op(session_id: uuid.UUID) -> TurnEntry:
-    """Take the session mutex for a non-turn image op (ADR 0066)."""
     task = asyncio.current_task()
     if task is None:
         raise RuntimeError("image op requires a running asyncio task")
@@ -56,7 +58,6 @@ async def _lock_and_verify_image_op(
     image_id: uuid.UUID,
     expected_revision: int,
 ) -> tuple[Session, Any]:
-    """Tx2 entry: short FOR UPDATE + optimistic revision check (ADR 0066)."""
     session = await repos.get_session(db, session_id)
     if session is None:
         raise ValueError("Session not found")
@@ -71,8 +72,6 @@ async def _lock_and_verify_image_op(
 
 @dataclass
 class _ImageOpSnapshot:
-    """Tx1 read-only state for an image op (ADR 0066)."""
-
     session_mode: str
     session_state: dict[str, Any]
     company_id: uuid.UUID | None
@@ -93,7 +92,6 @@ async def _read_image_op_state(
     session_id: uuid.UUID,
     image_id: uuid.UUID,
 ) -> _ImageOpSnapshot:
-    """Tx1 read for image ops — session/draft/slot validation, no lock."""
     session = await repos.get_session(db, session_id)
     if session is None:
         raise ValueError("Session not found")
@@ -132,7 +130,6 @@ def _discard_anchor(
     session_state: dict[str, Any],
     session_mode: str,
 ) -> tuple[dict[str, Any], str]:
-    """pre_state/pre_mode for a parked discard anchor (ADR 0004 / 0036)."""
     pre_state = graph_state.strip_discard_meta(session_state)
     pre_mode = session_mode
     anchor = session_state.get("turn_discard")
@@ -145,8 +142,6 @@ def _discard_anchor(
 
 @dataclass
 class _ImageRowSpec:
-    """Column set for the appended preview_images row in a Tx2 swap."""
-
     url: str | None
     plan: dict[str, Any]
     fmt: str
@@ -163,7 +158,6 @@ async def _swap_image_and_bump(
     media_ids: list[uuid.UUID],
     spec: _ImageRowSpec,
 ) -> dict[str, Any]:
-    """Tx2 write: append the image row, swap media_ids, bump the draft."""
     row = await repos.insert_preview_image(
         db,
         session_id=session.id,
@@ -401,12 +395,7 @@ async def update_session_image_plan(
     image_id: uuid.UUID,
     plan: dict[str, Any],
 ) -> dict[str, Any]:
-    """Edit plan. A direction/format change stages a new script and parks for Execute.
-
-    ADR 0066 — op lock + short transactions: Tx1 reads state and preloads
-    the LLM bundle, the copy rewrite runs with zero DB connections, and
-    Tx2 re-locks + re-verifies ``expected_revision`` before writing.
-    """
+    """Edit plan. A direction/format change stages a new script and parks for Execute."""
     entry = await _begin_image_op(session_id)
     try:
         async with open_session() as db:
@@ -431,7 +420,6 @@ async def update_session_image_plan(
                 f"畫面：{str(new_plan.get('prompt') or '')[:300]}。"
                 "請改寫 caption、hashtags、cta 去配合呢個畫面同格式。"
             )
-            # The rewrite is an LLM call — no DB session held here.
             copy = await _rewrite_copy_for_direction(
                 bundle,
                 draft=snap.draft_copy,
@@ -504,17 +492,17 @@ async def regen_session_image(
     session_id: uuid.UUID,
     image_id: uuid.UUID,
 ) -> dict[str, Any]:
-    """Re-sample the current locked plan. Refuses a pending direction change.
-
-    ADR 0066 — op lock + Tx1 read / generate with no session / Tx2 lock +
-    optimistic revision check.
-    """
+    """Re-sample the current locked plan. Refuses a pending direction change."""
     from internal.llm.router import (
         generate_image,
         has_llm_credentials,
         resolve_image_model,
     )
-    from internal.media.storage import media_object_key, persist_generated_image
+    from internal.media.storage import (
+        delete_key,
+        media_object_key,
+        persist_generated_image,
+    )
     from internal.session.image_format import compose_generation_prompt
 
     entry = await _begin_image_op(session_id)
@@ -539,7 +527,7 @@ async def regen_session_image(
         if not prompt:
             prompt = f"Clean modern social media image for Hong Kong brand, format={fmt}"
 
-        # Generation + S3 persist run with zero DB connections.
+        stored_key: str | None = None
         with llm_bundle_scope(bundle):
             image_model = resolve_image_model()
             if not has_llm_credentials() or (
@@ -553,32 +541,44 @@ async def regen_session_image(
                 )
             else:
                 raw_ref = await generate_image(prompt=prompt)
-                key = media_object_key(
+                stored_key = media_object_key(
                     session_id=str(session_id), revision=snap.expected_revision + 1
                 )
-                url = await persist_generated_image(raw_ref, key=key)
+                url = await persist_generated_image(raw_ref, key=stored_key)
 
-        async with open_session() as db:
-            session, existing = await _lock_and_verify_image_op(
-                db,
-                session_id,
-                image_id=image_id,
-                expected_revision=snap.expected_revision,
-            )
-            return await _swap_image_and_bump(
-                db,
-                session,
-                image_id=image_id,
-                media_ids=list(existing.media_ids or []),
-                spec=_ImageRowSpec(
-                    url=url,
-                    plan=plan,
-                    fmt=fmt,
-                    role=snap.old_role,
-                    seq=snap.old_seq,
-                    status="ready",
-                ),
-            )
+        try:
+            async with open_session() as db:
+                session, existing = await _lock_and_verify_image_op(
+                    db,
+                    session_id,
+                    image_id=image_id,
+                    expected_revision=snap.expected_revision,
+                )
+                return await _swap_image_and_bump(
+                    db,
+                    session,
+                    image_id=image_id,
+                    media_ids=list(existing.media_ids or []),
+                    spec=_ImageRowSpec(
+                        url=url,
+                        plan=plan,
+                        fmt=fmt,
+                        role=snap.old_role,
+                        seq=snap.old_seq,
+                        status="ready",
+                    ),
+                )
+        except Exception:
+            if stored_key is not None:
+                try:
+                    await delete_key(stored_key)
+                except Exception:
+                    logger.warning(
+                        "orphaned regen object cleanup failed: %s",
+                        stored_key,
+                        exc_info=True,
+                    )
+            raise
     finally:
         await session_turn_registry.clear(session_id, entry=entry)
 
@@ -670,11 +670,13 @@ async def upload_session_image(
     data: bytes,
     content_type: str,
 ) -> dict[str, Any]:
-    """Upload user image → new preview_images row + replace slot in draft.
-
-    ADR 0066 — the S3 put runs with no session or row lock held.
-    """
-    from internal.media.storage import MediaStorageError, media_object_key, put_bytes
+    """Upload user image → new preview_images row + replace slot in draft."""
+    from internal.media.storage import (
+        MediaStorageError,
+        delete_key,
+        media_object_key,
+        put_bytes,
+    )
 
     entry = await _begin_image_op(session_id)
     try:
@@ -701,26 +703,37 @@ async def upload_session_image(
         except MediaStorageError as exc:
             raise MediaStorageError(str(exc)) from exc
 
-        async with open_session() as db:
-            session, existing = await _lock_and_verify_image_op(
-                db,
-                session_id,
-                image_id=image_id,
-                expected_revision=snap.expected_revision,
-            )
-            return await _swap_image_and_bump(
-                db,
-                session,
-                image_id=image_id,
-                media_ids=list(existing.media_ids or []),
-                spec=_ImageRowSpec(
-                    url=key,
-                    plan=plan,
-                    fmt=fmt,
-                    role=snap.old_role,
-                    seq=snap.old_seq,
-                    status="ready",
-                ),
-            )
+        try:
+            async with open_session() as db:
+                session, existing = await _lock_and_verify_image_op(
+                    db,
+                    session_id,
+                    image_id=image_id,
+                    expected_revision=snap.expected_revision,
+                )
+                return await _swap_image_and_bump(
+                    db,
+                    session,
+                    image_id=image_id,
+                    media_ids=list(existing.media_ids or []),
+                    spec=_ImageRowSpec(
+                        url=key,
+                        plan=plan,
+                        fmt=fmt,
+                        role=snap.old_role,
+                        seq=snap.old_seq,
+                        status="ready",
+                    ),
+                )
+        except Exception:
+            try:
+                await delete_key(key)
+            except Exception:
+                logger.warning(
+                    "orphaned upload object cleanup failed: %s",
+                    key,
+                    exc_info=True,
+                )
+            raise
     finally:
         await session_turn_registry.clear(session_id, entry=entry)

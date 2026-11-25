@@ -96,7 +96,7 @@ class SessionTurnRegistry:
             entry = TurnEntry(
                 task=task,
                 pre_state={},
-                user_message_id=uuid.uuid4(),
+                user_message_id=uuid.UUID(int=0),
                 message_ids=[],
                 kind="image_op",
             )

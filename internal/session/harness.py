@@ -117,8 +117,9 @@ async def lookup_market_trends(
     try:
         async with short_db() as db:
             rows = await list_top_signals(db, limit=capped, region=region)
-    except Exception:  # noqa: BLE001 — the lookup tool degrades, never raises
-        return QueryMarketTrendsResponse(region=region, notes="no session db")
+    except Exception:
+        logger.warning("market trends lookup failed", exc_info=True)
+        return QueryMarketTrendsResponse(region=region, notes="db_unavailable")
     signals = [
         QueryMarketTrendsSignal(
             signal_id=row.signal_id,
@@ -203,8 +204,8 @@ async def _run_read_attachment(
                 query=q or None,
                 section=s or None,
             )
-    except Exception as exc:  # noqa: BLE001 — the tool must never raise to the LLM
-        logger.warning("read_attachment seam failed: %s", exc)
+    except Exception:
+        logger.warning("read_attachment seam failed", exc_info=True)
         return ReadAttachmentResponse(error="read_failed")
     if not isinstance(result, dict) or not result:
         # §14 — unknown / out-of-scope ids are indistinguishable.

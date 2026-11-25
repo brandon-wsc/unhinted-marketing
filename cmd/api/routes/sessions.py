@@ -1,9 +1,10 @@
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import (
     APIRouter,
@@ -544,17 +545,53 @@ async def _resolve_message_attachments(
             )
 
 
+@asynccontextmanager
+async def _authed_owned_session(
+    credentials: HTTPAuthorizationCredentials,
+    session_id: uuid.UUID,
+) -> AsyncGenerator[tuple[AsyncSession, User, Session], None]:
+    async with open_session() as db:
+        user = await resolve_current_user(credentials, db)
+        session = await _require_owned_session(db, session_id, user)
+        yield db, user, session
+
+
+async def _require_authed_session(
+    credentials: HTTPAuthorizationCredentials,
+    session_id: uuid.UUID,
+) -> None:
+    async with _authed_owned_session(credentials, session_id):
+        pass
+
+
+async def _turn_response_kwargs(
+    session_id: uuid.UUID,
+    user: User,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    async with open_session() as db:
+        session = await _require_owned_session(db, session_id, user)
+        all_msgs = await repos.list_session_messages(db, session.id)
+        values = result["values"]
+        return {
+            "session": _session_response(session),
+            "messages": await _messages_response(db, all_msgs),
+            "interrupted": result["interrupted"],
+            "mode": session.mode,
+            "revision": values.get("revision") or None,
+            "pending_confirm": bool(values.get("pending_confirm")),
+            "approval_token": values.get("approval_token"),
+            "events": result["events"],
+        }
+
+
 @router.post("/{session_id}/messages", response_model=PostMessageResponse)
 async def post_message(
     session_id: uuid.UUID,
     body: PostMessageRequest,
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
 ) -> PostMessageResponse:
-    # ADR 0066 — pre-checks and the response read run on short sessions; no
-    # connection is held while the turn runs.
-    async with open_session() as db:
-        user = await resolve_current_user(credentials, db)
-        session = await _require_owned_session(db, session_id, user)
+    async with _authed_owned_session(credentials, session_id) as (db, user, session):
         await _resolve_message_attachments(db, session, user, body.attachment_ids)
         await _enforce_member_token_limit(db, session, user)
     try:
@@ -574,20 +611,9 @@ async def post_message(
             detail={"reason": exc.reason, "message": exc.detail},
         ) from exc
 
-    async with open_session() as db:
-        session = await _require_owned_session(db, session_id, user)
-        all_msgs = await repos.list_session_messages(db, session.id)
-        values = result["values"]
-        return PostMessageResponse(
-            session=_session_response(session),
-            messages=await _messages_response(db, all_msgs),
-            interrupted=result["interrupted"],
-            mode=session.mode,
-            revision=values.get("revision") or None,
-            pending_confirm=bool(values.get("pending_confirm")),
-            approval_token=values.get("approval_token"),
-            events=result["events"],
-        )
+    return PostMessageResponse(
+        **await _turn_response_kwargs(session_id, user, result)
+    )
 
 
 @router.post("/{session_id}/resume-image", response_model=ResumeImageResponse)
@@ -597,9 +623,7 @@ async def resume_image(
     body: Annotated[ResumeImageRequest, Body()] = ResumeImageRequest(),
 ) -> ResumeImageResponse:
     """Resume parked interrupt_before executor_image_gen (ADR 0004 / 0036)."""
-    async with open_session() as db:
-        user = await resolve_current_user(credentials, db)
-        session = await _require_owned_session(db, session_id, user)
+    async with _authed_owned_session(credentials, session_id) as (db, user, session):
         await _enforce_member_token_limit(db, session, user)
     try:
         result = await run_detached_turn(
@@ -621,20 +645,9 @@ async def resume_image(
             detail=str(exc),
         ) from exc
 
-    async with open_session() as db:
-        session = await _require_owned_session(db, session_id, user)
-        all_msgs = await repos.list_session_messages(db, session.id)
-        values = result["values"]
-        return ResumeImageResponse(
-            session=_session_response(session),
-            messages=await _messages_response(db, all_msgs),
-            interrupted=result["interrupted"],
-            mode=session.mode,
-            revision=values.get("revision") or None,
-            pending_confirm=bool(values.get("pending_confirm")),
-            approval_token=values.get("approval_token"),
-            events=result["events"],
-        )
+    return ResumeImageResponse(
+        **await _turn_response_kwargs(session_id, user, result)
+    )
 
 
 @router.post("/{session_id}/choose-angle", response_model=ChooseAngleResponse)
@@ -644,9 +657,7 @@ async def choose_angle(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
 ) -> ChooseAngleResponse:
     """Pick a brainstormed angle — resume parked interrupt_before angle_gate (ADR 0029)."""
-    async with open_session() as db:
-        user = await resolve_current_user(credentials, db)
-        session = await _require_owned_session(db, session_id, user)
+    async with _authed_owned_session(credentials, session_id) as (db, user, session):
         await _enforce_member_token_limit(db, session, user)
     if body.angle_index is None and not (body.angle or "").strip():
         raise HTTPException(
@@ -675,20 +686,9 @@ async def choose_angle(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
 
-    async with open_session() as db:
-        session = await _require_owned_session(db, session_id, user)
-        all_msgs = await repos.list_session_messages(db, session.id)
-        values = result["values"]
-        return ChooseAngleResponse(
-            session=_session_response(session),
-            messages=await _messages_response(db, all_msgs),
-            interrupted=result["interrupted"],
-            mode=session.mode,
-            revision=values.get("revision") or None,
-            pending_confirm=bool(values.get("pending_confirm")),
-            approval_token=values.get("approval_token"),
-            events=result["events"],
-        )
+    return ChooseAngleResponse(
+        **await _turn_response_kwargs(session_id, user, result)
+    )
 
 
 @router.post("/{session_id}/stop", response_model=StopSessionResponse)
@@ -1005,9 +1005,7 @@ async def patch_session_image_plan(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
 ) -> PreviewMediaMutationResponse:
     """Edit image plan → new image row + new draft (ADR 0066 — op lock + short txns)."""
-    async with open_session() as db:
-        user = await resolve_current_user(credentials, db)
-        await _require_owned_session(db, session_id, user)
+    await _require_authed_session(credentials, session_id)
     try:
         result = await update_session_image_plan(
             session_id=session_id, image_id=image_id, plan=dict(body.plan or {})
@@ -1037,9 +1035,7 @@ async def post_session_image_regen(
     """Regenerate image from plan → new image row + new draft."""
     from internal.llm.router import LlmProviderError
 
-    async with open_session() as db:
-        user = await resolve_current_user(credentials, db)
-        session = await _require_owned_session(db, session_id, user)
+    async with _authed_owned_session(credentials, session_id) as (db, user, session):
         await _enforce_member_token_limit(db, session, user)
     try:
         result = await regen_session_image(session_id=session_id, image_id=image_id)
@@ -1120,9 +1116,7 @@ async def post_session_image_upload(
     file: Annotated[UploadFile, File(...)],
 ) -> PreviewMediaMutationResponse:
     """Upload image bytes → new preview_images row + replace slot in draft."""
-    async with open_session() as db:
-        user = await resolve_current_user(credentials, db)
-        await _require_owned_session(db, session_id, user)
+    await _require_authed_session(credentials, session_id)
     raw = await file.read()
     content_type = file.content_type or "application/octet-stream"
     try:

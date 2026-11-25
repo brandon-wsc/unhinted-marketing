@@ -767,8 +767,6 @@ async def _invoke_graph(
     progress_events: list[dict[str, Any]] = []
     started = time.perf_counter()
 
-    # ADR 0066 — the bundle preload is its own short session; the invoke
-    # holds zero DB connections. Graph-side DB ops go through short_db().
     async with open_session() as bundle_db:
         bundle = await resolve.load_company_llm_bundle(bundle_db, company_id)
     with (
