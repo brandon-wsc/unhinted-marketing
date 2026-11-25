@@ -1004,7 +1004,7 @@ async def patch_session_image_plan(
     body: UpdateImagePlanRequest,
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
 ) -> PreviewMediaMutationResponse:
-    """Edit image plan → new image row + new draft (ADR 0066 — op lock + short txns)."""
+    """Edit image plan → new image row + new draft (direction change stages a new script)."""
     await _require_authed_session(credentials, session_id)
     try:
         result = await update_session_image_plan(
