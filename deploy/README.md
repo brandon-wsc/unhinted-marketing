@@ -199,5 +199,10 @@ losing `BYOK_ENCRYPTION_KEY`, ADR 0020).
 - **Media** — local disk under `appdata` by default (ADR 0024); optional S3
   env seeds the first `storage_configs` row, then Settings → Storage in the app
   is the source of truth (ADR 0025).
+- **Optional Redis (`--profile redis`)** — single-replica installs run on
+  Postgres alone with `REDIS_URL` unset. For high-concurrency multi-replica API
+  scaling (ADR 0065 / 0067), set `REDIS_URL=redis://redis:6379/0` in `.env` and
+  start with `docker compose --profile redis up -d` (or point `REDIS_URL` at an
+  external Redis without enabling the profile).
 - The root `docker-compose.yml` is the dev database only (db + adminer) — it is
   unrelated to these deployment packages.

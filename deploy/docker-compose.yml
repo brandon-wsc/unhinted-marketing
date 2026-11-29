@@ -20,6 +20,7 @@ x-backend-env: &backend-env
   DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
   DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-30}
   DB_CHECKPOINT_POOL_SIZE: ${DB_CHECKPOINT_POOL_SIZE:-10}
+  REDIS_URL: ${REDIS_URL:-}
   MEDIA_ROOT: /app/data/media
   WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:8484}
   CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8484}
@@ -49,6 +50,16 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
+      retries: 10
+
+  redis:
+    profiles: ["redis"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
       retries: 10
 
   # Only `api` carries `build:` — migrate/scheduler/worker share the same

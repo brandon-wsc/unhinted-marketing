@@ -18,6 +18,7 @@ x-backend-env: &backend-env
   DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
   DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-30}
   DB_CHECKPOINT_POOL_SIZE: ${DB_CHECKPOINT_POOL_SIZE:-10}
+  REDIS_URL: ${REDIS_URL:-}
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
   BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:?set BYOK_ENCRYPTION_KEY in .env}
   MEDIA_ROOT: /app/data/media
@@ -39,6 +40,16 @@ x-backend-env: &backend-env
   S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-}
 
 services:
+  redis:
+    profiles: ["redis"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # Only `api` carries `build:` — migrate/scheduler/worker share the same
   # image tag, and a multi-service bake racing one tag fails with "already exists".
   migrate:

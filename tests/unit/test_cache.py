@@ -146,3 +146,33 @@ def test_redis_backends_when_url_set(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(C.get_cache(), C.RedisCache)
     assert isinstance(C.get_rate_limiter(), C.RedisRateLimiter)
     C.reset_shared_state_for_tests()
+
+
+@pytest.mark.parametrize("env_var", ["UVICORN_WORKERS", "WEB_CONCURRENCY"])
+def test_multi_worker_guard_fails_fast_without_redis(
+    monkeypatch: pytest.MonkeyPatch,
+    env_var: str,
+) -> None:
+    monkeypatch.setattr(settings, "redis_url", None)
+    monkeypatch.delenv("UVICORN_WORKERS", raising=False)
+    monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+    monkeypatch.setenv(env_var, "2")
+    with pytest.raises(RuntimeError, match="REDIS_URL"):
+        C.assert_multi_worker_redis_configured()
+
+
+def test_multi_worker_guard_allows_single_worker_or_redis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("UVICORN_WORKERS", raising=False)
+    monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+    monkeypatch.setattr(settings, "redis_url", None)
+    C.assert_multi_worker_redis_configured()
+
+    monkeypatch.setenv("UVICORN_WORKERS", "1")
+    monkeypatch.setenv("WEB_CONCURRENCY", "not-a-number")
+    C.assert_multi_worker_redis_configured()
+
+    monkeypatch.setenv("UVICORN_WORKERS", "4")
+    monkeypatch.setattr(settings, "redis_url", "redis://localhost:6379/0")
+    C.assert_multi_worker_redis_configured()

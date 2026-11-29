@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import threading
 import time
 import uuid
@@ -278,6 +279,29 @@ async def aclose_shared_state() -> None:
     if _redis_client is not None:
         await _redis_client.aclose()
         _redis_client = None
+
+
+_MULTI_WORKER_ENV_VARS = ("UVICORN_WORKERS", "WEB_CONCURRENCY")
+
+
+def assert_multi_worker_redis_configured() -> None:
+    """Fail fast when multi-worker API scaling is requested without REDIS_URL (ADR 0067)."""
+    if settings.redis_url:
+        return
+    for var in _MULTI_WORKER_ENV_VARS:
+        raw = os.environ.get(var, "").strip()
+        if not raw:
+            continue
+        try:
+            count = int(raw)
+        except ValueError:
+            continue
+        if count > 1:
+            msg = (
+                f"{var}={count} requires REDIS_URL to be set "
+                "(ADR 0067: multi-replica API coordination needs Redis)."
+            )
+            raise RuntimeError(msg)
 
 
 def reset_shared_state_for_tests() -> None:

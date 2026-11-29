@@ -1,0 +1,33 @@
+# Unhinted
+
+AI marketing assistant for Hong Kong brands: background market-signal ingestion paired with user-guided sessions from chat through recommendation, preview, and human-confirmed publishing.
+
+## Language
+
+### Deployment & Scaling
+
+**Deployment Mode**:
+Who operates the installation — either self-hosted on-premises or vendor-hosted cloud.
+_Avoid_: Scale tier, replica mode
+
+**Scale Topology**:
+Whether the API runs as a single process or across multiple concurrent replicas. Independent of Deployment Mode.
+_Avoid_: Cloud mode, on-prem mode
+
+### Session Execution
+
+**Session Lease**:
+Exclusive right to run one in-flight operation on a Session (a Turn, an Image Operation, an MCP Run, or a Deletion). At most one active lease exists per Session.
+_Avoid_: Turn lock, registry entry
+
+**Turn**:
+A single conversational execution on a Session (sending a message, choosing a parked angle, or resuming parked image generation) that can be cancelled via Stop.
+_Avoid_: Run, operation, request
+
+**Image Operation**:
+A non-conversational media mutation on a Session's preview (regenerating an image, revising an image plan's direction, or uploading media). Holds a Session Lease to prevent races, but is not cancellable via Stop.
+_Avoid_: Image turn, turn
+
+**MCP Run**:
+A background drafting workflow initiated by an external MCP client that may span multiple consecutive Turns (such as auto-answering parked gates) under one OAuth grant.
+_Avoid_: Pending turn, MCP turn
