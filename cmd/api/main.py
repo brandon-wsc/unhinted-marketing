@@ -78,6 +78,15 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # ADR 0067 §2 — cancel local in-flight leases before shared resources
+        # close: image ops get a grace window, turns/MCP runs cancel without
+        # touching user messages or parked flags.
+        from internal.session.leases import session_leases
+
+        try:
+            await session_leases.shutdown()
+        except Exception:
+            logging.getLogger(__name__).warning("lease shutdown failed", exc_info=True)
         set_session_graph(None)
         await drain_llm_records()
         await drain_node_steps()

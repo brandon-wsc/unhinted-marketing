@@ -45,6 +45,7 @@ from internal.memory.models import (
 from internal.session import previews
 from internal.session.graph import set_session_graph
 from internal.session.guards import MemberTokenLimitExceeded
+from internal.session.leases import session_leases
 from internal.session.state import MODE_PREVIEW
 from schemas.mcp import (
     RevisePostDraftArgs,
@@ -259,9 +260,9 @@ async def test_auto_drive_rechecks_cap_at_every_gate(client, monkeypatch) -> Non
     monkeypatch.setattr(tools, "enforce_member_token_limit", counted)
 
     result = await tools.start_post_draft(ctx, StartPostDraftArgs(brief="中秋推廣", auto=True))
-    rec = tools._pending_turns.get(result.session_id)
-    if rec is not None:  # may already be done + popped by _on_turn_done
-        await asyncio.wait_for(asyncio.shield(rec.task), timeout=30)
+    handle = session_leases.get_local(result.session_id)
+    if handle is not None and handle.task is not None:
+        await asyncio.wait_for(asyncio.shield(handle.task), timeout=30)
 
     # start turn + angle gate + image gate — each a turn boundary.
     assert calls == 3
@@ -272,7 +273,7 @@ async def test_auto_drive_rechecks_cap_at_every_gate(client, monkeypatch) -> Non
         picks = (session.origin or {}).get("auto_picks") or {}
         assert picks["angle_index"] == STUB_RECOMMENDED_ANGLE
         assert picks["image_approved"] is True
-    tools._pending_turns.clear()
+    session_leases.reset_for_tests()
 
 
 async def test_auto_drive_ready_preview_carries_image(client) -> None:
@@ -288,15 +289,15 @@ async def test_auto_drive_ready_preview_carries_image(client) -> None:
     set_session_graph(ParkingSessionGraph())
 
     result = await tools.start_post_draft(ctx, StartPostDraftArgs(brief="中秋推廣", auto=True))
-    rec = tools._pending_turns.get(result.session_id)
-    if rec is not None:
-        await asyncio.wait_for(asyncio.shield(rec.task), timeout=30)
+    handle = session_leases.get_local(result.session_id)
+    if handle is not None and handle.task is not None:
+        await asyncio.wait_for(asyncio.shield(handle.task), timeout=30)
 
     state = await tools.get_post_draft(ctx, SessionToolArgs(session_id=result.session_id))
     assert state.status == "ready"
     assert state.preview.image_url == "placeholder://stub-image"
     assert [m.url for m in state.preview.media] == ["placeholder://stub-image"]
-    tools._pending_turns.clear()
+    session_leases.reset_for_tests()
 
 
 # --- B1: draft status mapping ---------------------------------------------------
@@ -312,13 +313,16 @@ async def test_pending_spawn_reports_running_not_ready(client) -> None:
         sid = session.id
 
     pending = asyncio.get_running_loop().create_task(asyncio.sleep(60))
-    tools._pending_turns[sid] = tools._PendingTurn(task=pending, grant_id=None)
+    async with open_session() as db:
+        handle = await session_leases.acquire(db, sid, kind="mcp_run")
+        await db.commit()
+    handle.task = pending
     try:
         result = await tools.get_post_draft(ctx, SessionToolArgs(session_id=sid))
         assert result.status == "running"
     finally:
         pending.cancel()
-        tools._pending_turns.pop(sid, None)
+        await session_leases.release_handle(handle)
 
 
 async def test_turn_failure_reports_failed(client) -> None:
@@ -405,7 +409,10 @@ async def test_revise_while_turn_in_flight_is_a_tool_error(client) -> None:
         sid = session.id
 
     pending = asyncio.get_running_loop().create_task(asyncio.sleep(60))
-    tools._pending_turns[sid] = tools._PendingTurn(task=pending, grant_id=None)
+    async with open_session() as db:
+        handle = await session_leases.acquire(db, sid, kind="mcp_run")
+        await db.commit()
+    handle.task = pending
     try:
         with pytest.raises(ToolRefusal) as exc:
             await tools.revise_post_draft(
@@ -414,7 +421,7 @@ async def test_revise_while_turn_in_flight_is_a_tool_error(client) -> None:
         assert exc.value.reason == "turn_in_flight"
     finally:
         pending.cancel()
-        tools._pending_turns.pop(sid, None)
+        await session_leases.release_handle(handle)
 
 
 async def test_cancel_kills_the_adapter_pending_task(client) -> None:
@@ -429,14 +436,26 @@ async def test_cancel_kills_the_adapter_pending_task(client) -> None:
         await db.commit()
         sid = session.id
 
-    pending = asyncio.get_running_loop().create_task(asyncio.sleep(60))
-    tools._pending_turns[sid] = tools._PendingTurn(task=pending, grant_id=ctx.claims.grant_id)
+    async with open_session() as db:
+        handle = await session_leases.acquire(
+            db, sid, kind="mcp_run", grant_id=ctx.claims.grant_id
+        )
+        await db.commit()
+
+    async def _runner() -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await session_leases.release_handle(handle)
+
+    pending = asyncio.get_running_loop().create_task(_runner())
+    session_leases.bind_task(handle, pending)
 
     result = await tools.cancel_post_draft(ctx, SessionToolArgs(session_id=sid))
 
     assert result.status == "cancelled"
     assert pending.cancelled()
-    assert not tools._is_turn_pending(sid)
+    assert not await session_leases.is_busy(sid)
     state = await tools.get_post_draft(ctx, SessionToolArgs(session_id=sid))
     assert state.status != "running"
 
@@ -446,19 +465,24 @@ async def test_concurrent_grant_cap_refuses_extra_drafts(client) -> None:
     holders = []
     try:
         for _ in range(tools.GRANT_MAX_CONCURRENT):
-            sid = uuid.uuid4()
             task = asyncio.get_running_loop().create_task(asyncio.sleep(60))
-            tools._pending_turns[sid] = tools._PendingTurn(
-                task=task, grant_id=ctx.claims.grant_id
-            )
-            holders.append((sid, task))
+            async with open_session() as db:
+                session = await repos.create_session(
+                    db, user_id=ctx.claims.user_id, company_id=ctx.claims.company_id
+                )
+                handle = await session_leases.acquire(
+                    db, session.id, kind="mcp_run", grant_id=ctx.claims.grant_id
+                )
+                await db.commit()
+            handle.task = task
+            holders.append((task, handle))
         with pytest.raises(ToolRefusal) as exc:
             await tools.start_post_draft(ctx, StartPostDraftArgs(brief="中秋推廣"))
         assert exc.value.reason == "rate_limited"
     finally:
-        for sid, task in holders:
+        for task, handle in holders:
             task.cancel()
-            tools._pending_turns.pop(sid, None)
+            await session_leases.release_handle(handle)
 
 
 # --- B2: OAuth error shape + headers + last_used_at -----------------------------
