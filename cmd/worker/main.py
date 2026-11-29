@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.roles import parse_platform_level
@@ -29,6 +29,7 @@ from internal.memory.repos import (
     finish_job,
     get_company,
     list_top_signals,
+    next_pending_due_in,
     reclaim_stale_jobs,
     reset_market_signals,
     upsert_social_account,
@@ -117,13 +118,9 @@ async def _claim_and_run(worker_id: str) -> tuple[bool, float | None]:
     async with open_session() as db:
         job = await claim_next_job(db, worker_id=worker_id)
         if job is None:
-            due = await db.scalar(
-                select(func.min(Job.run_after - func.now())).where(
-                    Job.status == "pending"
-                )
-            )
+            due_in = await next_pending_due_in(db)
             await db.commit()
-            return False, (due.total_seconds() if due is not None else None)
+            return False, due_in
         await db.commit()
         logger.info(
             "claimed job %s kind=%s attempt %d/%d",

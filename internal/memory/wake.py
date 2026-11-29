@@ -4,7 +4,8 @@ Two lanes share one contract: they only wake the drain loop. The jobs row
 remains the source of truth and the slow sweep stays the backstop.
 
 Producers mark the DB session inside ``enqueue_job`` /
-``upsert_instance_settings``; session-level hooks (registered in
+``upsert_instance_settings``; ``finish_job`` and ``reclaim_stale_jobs``
+mark too when a slot frees. Session-level hooks (registered in
 ``database.py``) emit the hints bound to commit:
 
 - ``before_commit``: one ``pg_notify('jobs', '')`` per transaction
@@ -45,8 +46,8 @@ def _sync_session(db) -> Session:
     return getattr(db, "sync_session", db)
 
 
-def mark_job_enqueued(db) -> None:
-    """Job row landed this txn → notify once + kick the worker on commit."""
+def mark_jobs_changed(db) -> None:
+    """Jobs table changed this txn → notify once + kick the worker on commit."""
     info = _sync_session(db).info
     info[_NOTIFY_KEY] = True
     info.setdefault(_KICKS_KEY, set()).add("worker")

@@ -201,13 +201,6 @@ async def test_execute_guarded_rolls_back_before_marking_failed(
         async def __aexit__(self, *_exc):
             return False
 
-    class _SemCM:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_exc):
-            return False
-
     async def boom(*_a, **_k):
         raise RuntimeError("ingest boom")
 
@@ -215,7 +208,6 @@ async def test_execute_guarded_rolls_back_before_marking_failed(
         finished.update(kwargs)
 
     monkeypatch.setattr(R, "SessionLocal", lambda: _SessionCM())
-    monkeypatch.setattr(R, "_get_semaphore", lambda: _SemCM())
     monkeypatch.setattr(R, "_execute", boom)
     monkeypatch.setattr(R, "finish_question_run", fake_finish)
     await R._execute_guarded(run_id=uuid.uuid4(), company_id=uuid.uuid4())

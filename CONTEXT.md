@@ -31,3 +31,13 @@ _Avoid_: Image turn, turn
 **MCP Run**:
 A background drafting workflow initiated by an external MCP client that may span multiple consecutive Turns (such as auto-answering parked gates) under one OAuth grant.
 _Avoid_: Pending turn, MCP turn
+
+### Background Work
+
+**Background Job**:
+A queued unit of off-request work in Postgres (`hot_search`, `promote_signals`, `questions`, `attachment_ingest`, `attachment_embed`), claimed by a worker process under a time-bounded lease.
+_Avoid_: Task, worker run
+
+**Question Run**:
+A single per-company execution record of the recommended-questions graph, used for deduplication and admin cost/step tracing. Created inside a `questions` Background Job (or a CLI run); it is not the queue entry or the concurrency unit.
+_Avoid_: Question job, worker job

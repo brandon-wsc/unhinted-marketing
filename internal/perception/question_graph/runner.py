@@ -1,4 +1,4 @@
-"""Question run lifecycle (ADR 0018): dedupe, semaphore, persistence.
+"""Question run lifecycle (ADR 0018): dedupe, persistence.
 
 Dedupe is DB-enforced (partial unique index on one running run per company) —
 multi-worker safe, no in-memory futures. HTTP callers enqueue a ``questions``
@@ -46,17 +46,9 @@ TRIGGER_REFRESH = "refresh"
 TRIGGER_SCHEDULER = "scheduler"
 
 _live_run_ids: set[uuid.UUID] = set()
-_semaphore: asyncio.Semaphore | None = None
 _GRAPH_TIMEOUT = timedelta(minutes=6)
 _REFRESH_ABANDON_AFTER = timedelta(seconds=45)
 _JOIN_ABANDON_AFTER = timedelta(minutes=2)
-
-
-def _get_semaphore() -> asyncio.Semaphore:
-    global _semaphore
-    if _semaphore is None:
-        _semaphore = asyncio.Semaphore(settings.question_run_max_concurrency)
-    return _semaphore
 
 
 def _as_aware(value: datetime) -> datetime:
@@ -191,7 +183,7 @@ async def run_company_now(
 async def _execute_guarded(*, run_id: uuid.UUID, company_id: uuid.UUID) -> None:
     _live_run_ids.add(run_id)
     try:
-        async with _get_semaphore(), SessionLocal() as db:
+        async with SessionLocal() as db:
             try:
                 await _execute(db, run_id=run_id, company_id=company_id)
             except Exception as exc:
