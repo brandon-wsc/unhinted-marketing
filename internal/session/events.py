@@ -15,7 +15,7 @@ from internal.cache import KEY_PREFIX, get_redis_client
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable
 
     from redis.asyncio.client import PubSub
 
@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 15.0
 QUEUE_MAXSIZE = 64
 _EVENT_CHANNEL_PREFIX = f"{KEY_PREFIX}:ev:"
+
+
+class _RedisPubSubClient(Protocol):
+    def publish(self, channel: str, message: bytes) -> Awaitable[int]: ...
+
+    def pubsub(self) -> PubSub: ...
 
 
 class EventTransport(Protocol):
@@ -133,7 +139,7 @@ class RedisEventTransport:
 
     def __init__(
         self,
-        client: aioredis.Redis,
+        client: _RedisPubSubClient,
         *,
         poll_timeout: float = 0.5,
         reconnect_initial: float = 0.5,
@@ -313,8 +319,14 @@ class RedisEventTransport:
                     ignore_subscribe_messages=True,
                     timeout=self._poll_timeout,
                 )
-            except (aioredis.RedisError, RuntimeError):
+            except aioredis.RedisError:
                 logger.warning("event bus reader error — reconnecting", exc_info=True)
+                delay = await self._reconnect(delay)
+                continue
+            except RuntimeError as exc:
+                if "pubsub connection not set" not in str(exc):
+                    raise
+                logger.warning("event bus pubsub connection reset — reconnecting")
                 delay = await self._reconnect(delay)
                 continue
             delay = self._reconnect_initial

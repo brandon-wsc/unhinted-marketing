@@ -20,13 +20,13 @@ from internal.session.events import (
 )
 
 
-class _BoomPubSubClient(fakeredis.aioredis.FakeRedis):
+class _BoomPubSubClient:
     """Raises RedisError on publish and pubsub subscribe."""
 
     async def publish(self, *_a: object, **_k: object) -> NoReturn:
         raise aioredis.RedisError("redis down")
 
-    def pubsub(self, *_a: object, **_k: object) -> Any:
+    def pubsub(self) -> Any:
         return _BoomPubSub()
 
 
@@ -134,7 +134,7 @@ async def test_redis_transport_cross_replica_fanout_and_multiplex() -> None:
         RedisEventTransport(replica_a_client, poll_timeout=0.02, reconnect_initial=0.02)
     )
     transport_b = RedisEventTransport(
-        replica_b_client,  # type: ignore[arg-type]
+        replica_b_client,
         poll_timeout=0.02,
         reconnect_initial=0.02,
     )
@@ -207,7 +207,7 @@ async def test_redis_transport_reconnects_and_resubscribes_after_outage() -> Non
     real_client = fakeredis.aioredis.FakeRedis(server=server)
     flaky = _FlakyClient(real_client)
     transport = RedisEventTransport(
-        flaky,  # type: ignore[arg-type]
+        flaky,
         poll_timeout=0.02,
         reconnect_initial=0.02,
         reconnect_max=0.05,
