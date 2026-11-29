@@ -211,6 +211,10 @@ class RedisEventTransport:
             self._reader_task = asyncio.create_task(self._reader_loop())
 
     async def _subscribe_redis_channel(self, channel: str) -> None:
+        async with self._lock:
+            closed = self._closed
+        if closed:
+            return
         async with self._sub_lock:
             if self._closed:
                 return
@@ -323,8 +327,8 @@ class RedisEventTransport:
                 logger.warning("event bus reader error — reconnecting", exc_info=True)
                 delay = await self._reconnect(delay)
                 continue
-            except RuntimeError as exc:
-                if "pubsub connection not set" not in str(exc):
+            except RuntimeError:
+                if pubsub.connection is not None:
                     raise
                 logger.warning("event bus pubsub connection reset — reconnecting")
                 delay = await self._reconnect(delay)
