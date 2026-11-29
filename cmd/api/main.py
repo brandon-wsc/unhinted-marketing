@@ -28,6 +28,7 @@ from cmd.api.routes.social import oauth_callback_router
 from cmd.api.routes.social import router as social_router
 from cmd.api.routes.storage import router as storage_router
 from internal.auth.rate_limit import assert_jwt_secret_safe
+from internal.cache import assert_multi_worker_redis_configured
 from internal.config import settings
 from internal.llm.keys import assert_byok_encryption_key_safe
 from internal.llm.recorder import drain as drain_llm_records
@@ -80,6 +81,9 @@ async def lifespan(app: FastAPI):
         set_session_graph(None)
         await drain_llm_records()
         await drain_node_steps()
+        from internal.session.events import session_event_bus
+
+        await session_event_bus.aclose()
         from internal.cache import aclose_shared_state
 
         await aclose_shared_state()
@@ -90,6 +94,7 @@ def create_app(*, lifespan_fn: Any = lifespan) -> FastAPI:
     """Build the API app. Tests pass a noop lifespan to skip Postgres checkpointer."""
     assert_jwt_secret_safe()
     assert_byok_encryption_key_safe()
+    assert_multi_worker_redis_configured()
     application = FastAPI(
         title="Unhinted API",
         version="1.0.0-beta",

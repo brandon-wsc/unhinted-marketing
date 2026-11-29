@@ -1,0 +1,76 @@
+# ADR 0067 — Multi-replica coordination: Postgres session leases and Redis pub/sub event bus
+
+- **Status:** Proposed
+- **Date:** 2026-11-28
+- **Supersedes:** —
+- **Amends:** — (completes the multi-replica follow-ups named in [ADR 0065](./0065-shared-state-backends.md) and [ADR 0066](./0066-short-lived-db-transactions.md))
+- **Related:** [ADR 0002](./0002-rest-source-of-truth-sse-enhancement.md) (REST SSOT; SSE enhancement), [ADR 0004](./0004-stop-discard-and-image-resume.md) (Stop discard lifecycle), [ADR 0023](./0023-deployment-mode-flag.md) (Deployment Mode), [ADR 0027](./0027-docker-deploy-packages.md) (all-in-one on-prem compose), [ADR 0035](./0035-queue-then-interrupt.md) (Stop interrupt mode), [ADR 0039](./0039-postgres-job-queue.md) (Postgres job queue), [ADR 0051](./0051-remote-mcp-server.md) (MCP per-grant concurrency), [ADR 0065](./0065-shared-state-backends.md) (Redis non-authoritative boundary), [ADR 0066](./0066-short-lived-db-transactions.md) (short-lived DB transactions)
+
+## Context
+
+After ADR 0065 (shared rate limits and TTL caches behind `REDIS_URL`) and ADR 0066 (short-lived DB transactions), four pieces of state remain process-local and prevent running more than one API or worker process safely:
+
+1. **`session_turn_registry`** (`internal/session/turn_registry.py`) — busy guard, `Image Operation` mutex, `DELETE /sessions` guard (`try_close`), and Stop cancel target live in memory.
+2. **`SessionEventBus`** (`internal/session/events.py`) — SSE fan-out only reaches tabs connected to the same API replica running the turn.
+3. **MCP `_pending_turns` + `GRANT_MAX_CONCURRENT`** (`internal/mcp/tools.py`) — per-process map covering the `create_task` → `begin()` gap, multi-turn `auto=true` runs, and the 3-concurrent-draft grant cap.
+4. **`question_run_max_concurrency`** (`internal/perception/question_graph/runner.py`) — per-process `asyncio.Semaphore`; scaling workers multiplies LLM concurrency.
+
+Separately, **Deployment Mode** (`onprem` vs `cloud`, ADR 0023) and **Scale Topology** (1 API replica vs N replicas) are orthogonal: most self-hosted installs run a single async API process on Postgres alone (already high-concurrency for I/O-bound LLM workloads after ADR 0066), while high-concurrency on-prem installs and cloud deployments scale out to N API replicas using the same code path.
+
+## Decision
+
+### 1. Two-tier scaling model switched by `REDIS_URL`
+
+- **`REDIS_URL` unset** → single API replica (Postgres-only, in-process compatibility backends; preserves ADR 0027's zero-dependency on-prem default).
+- **`REDIS_URL` set** → multi-replica API (same code path for cloud and high-concurrency on-prem).
+- **Startup fail-fast guard:** `create_app()` refuses to boot (`RuntimeError`) when `UVICORN_WORKERS > 1` or `WEB_CONCURRENCY > 1` and `REDIS_URL` is unset, preventing silent split-brain SSE and `limit × N` rate limits.
+- **Compose opt-in:** `deploy/docker-compose.yml` and `deploy/docker-compose.external-db.yml` pass `REDIS_URL` through and include an optional `redis` sidecar under `profiles: ["redis"]` (off by default).
+
+We explicitly do **not** ship a third "Postgres-only multi-replica SSE" backend: `pg_notify` has a hard 8 KB payload limit (broken by large `preview.updated` payloads), high-frequency `message.delta` chunks would load Postgres, and PgBouncer/Neon transaction poolers are incompatible with `LISTEN` (ADR 0058).
+
+### 2. Authoritative execution ownership lives in Postgres (`Session Lease`)
+
+Keeping ADR 0065 §3 ("Redis holds non-authoritative state only"), all authoritative mutual exclusion lives in a Postgres `session_leases` table — one active lease per session across every deployment tier:
+
+- **Unified operation kinds:** `Turn` (`message` / `resume_image` / `choose_angle`), `Image Operation` (`image_op`), `MCP Run` (`mcp_run`), and `Deleting` (`deleting`).
+- **Heartbeat + TTL:** active leases carry a 45 s TTL renewed every ~15 s while the operation runs. An expired lease (`expires_at < now()`) is treated as dead and can be atomically overwritten/reclaimed by subsequent requests; combined with ADR 0066 (Tx1 commits `user_msg`, Tx3 flips parked flags), a crashed replica leaves the session in a consistent idle/parked state.
+- **Cross-replica `Stop` preserves the synchronous REST contract (ADR 0004 / 0035):** Tx1 persists the discard/restore compensation anchor (`pre_state`, `message_ids`, `parked_restore`, `pre_mode`, `accepted_revision`) on the lease. When `POST /stop` lands on Replica B while Replica A holds the lease, Replica B stamps `cancel_requested_at` + `cancel_mode` in Postgres, publishes a wakeup signal over `EventTransport`, releases its DB connection, and waits for Replica A to compensate and release the lease before returning `{status: "cancelled", preview, ...}`. If Replica A is dead or times out, Replica B executes compensation from the persisted anchor.
+- **`MCP Run` owns a single `Session Lease`:** MCP tools acquire a `Session Lease` (with `grant_id`) before returning `TurnStarted` and reuse it across `auto=true` sub-turns, eliminating `_pending_turns` and the `create_task` → `begin()` race. `GRANT_MAX_CONCURRENT` is enforced by counting active leases for `grant_id` in Postgres; `cancel_post_draft` cancels both the outer auto-driver and active inner turn via the same lease cancel path.
+- **Graceful shutdown:** API lifespan `finally` cancels local in-flight tasks within a bounded grace window (5–10 s) and releases leases owned by the shutting-down replica without deleting `user_msg` or clearing parked flags, avoiding a 45 s stall on rolling deploys.
+
+### 3. Ephemeral fan-out behind an `EventTransport` compatibility layer
+
+`internal/session/events.py` splits transport from `SessionEventBus`:
+
+- **`EventTransport` protocol:** channel-scoped `publish(channel, payload)`, `subscribe(channel)`, and `aclose()`, reused for SSE (`sse:{session_id}`) and cross-replica cancel wakeups (`cancel:{session_id}`).
+- **`MemoryEventTransport` (`REDIS_URL` unset):** existing in-process queues.
+- **`RedisEventTransport` (`REDIS_URL` set):** multiplexed Redis Pub/Sub — **one** shared Redis Pub/Sub connection and background reader task per API replica, demultiplexed to local per-subscriber `asyncio.Queue`s (`O(replicas)` Redis connections, not `O(tabs)`). Channels are namespaced under `unh:ev:`.
+- **Fail-open degradation (ADR 0002 / 0065 §6):** `RedisError` on publish or subscribe logs and degrades without raising into request or SSE paths; the reader reconnects with backoff and re-subscribes all active channels. During a Redis blip, live deltas may drop while REST responses and SSE reconnect `session.snapshot` reconcile final state; `Stop` still succeeds because Replica A polls `cancel_requested_at` on its lease heartbeat.
+- **`_turn_progress` stays process-local:** only the replica executing the turn records and drains it for that turn's REST replay.
+
+### 4. Global worker `question_run_max_concurrency` in Postgres
+
+`claim_next_job` (`internal/memory/repos.py`) enforces `QUESTION_RUN_MAX_CONCURRENCY` globally across all worker replicas by guarding `kind = 'questions'` claims with a transaction-scoped advisory lock and a running-job count check, while allowing `hot_search` and `promote_signals` jobs to claim normally when the question cap is full.
+
+### 5. Delivery slices & explicit non-goals
+
+Landed in three incremental PRs:
+1. **PR 1 (this ADR):** `EventTransport` compatibility layer (`MemoryEventTransport` / `RedisEventTransport`), multi-worker startup guard, compose `REDIS_URL` + `--profile redis`, `CONTEXT.md` glossary.
+2. **PR 2:** `session_leases` migration, Postgres `Session Lease` + cross-replica `Stop`, `MCP Run` unification, graceful shutdown lease release.
+3. **PR 3:** Global `QUESTION_RUN_MAX_CONCURRENCY` cap in `claim_next_job`.
+
+Non-goals (deferred to separate PRs per ADR 0066 §6): splitting `execute_publish` (`PUBLISH_INFLIGHT`) and splitting worker `question_graph` transactions.
+
+## Alternatives considered
+
+- **Postgres `LISTEN/NOTIFY` for multi-replica SSE (3-tier model):** rejected — 8 KB payload cap, token-delta write load on Postgres, and incompatibility with PgBouncer/Neon transaction poolers.
+- **Redis locks (`SET NX PX`) for turn ownership:** rejected — reverses ADR 0065 §3, loses active locks across Redis restarts, and cannot atomically coordinate `DELETE /sessions` with Postgres transactions.
+- **Redis Streams (`XADD`/`XREAD`) with `Last-Event-ID` replay for SSE:** rejected — adds stream trimming and cursor complexity when ADR 0002 already makes REST + `session.snapshot` the recovery contract.
+- **Async `202 Accepted` for cross-replica `Stop`:** rejected — breaks the synchronous `Stop` response contract (preview repaint) and requires frontend protocol changes.
+
+## Consequences
+
+- Single-replica on-prem installs continue to run with zero Redis dependency (`REDIS_URL` unset).
+- Multi-replica deployments (cloud or high-concurrency on-prem with `--profile redis` / external Redis) run one unified code path with `O(replicas)` Redis pub/sub connections.
+- Until PR 2 lands, `REDIS_URL` shares rate limits, TTL caches, and SSE fan-out across replicas; full multi-replica turn ownership / Stop / MCP concurrency completes with PR 2.
+- Domain terms (`Deployment Mode`, `Scale Topology`, `Session Lease`, `Turn`, `Image Operation`, `MCP Run`) are recorded in `CONTEXT.md`.
