@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-08-24
 - **Supersedes:** —
+- **Amends:** the §2 "global semaphore" is superseded by [ADR 0067](./0067-multi-replica-coordination.md) §4 — the global cap lives in the Postgres job claim (`claim_next_job`), not an in-process `asyncio.Semaphore`
 - **Related:** [ADR 0003](./0003-confirm-without-llm.md) (Confirm stays HTTP); [ADR 0009](./0009-research-gate-and-tavily-ingest.md) (Tavily is ingest, persist to PG); [ADR 0007](./0007-admin-trace-viewer.md) (session node-steps stay session-scoped); [ADR 0011](./0011-knowledge-commit-without-llm.md) (org catalog commit stays HTTP)
 
 ## Context
@@ -39,7 +40,7 @@ Full research far exceeds a landing spinner (the multi-node graph takes tens of 
 
 - **Background execution:** the graph runs as a task decoupled from the request handler (no awaiting a long graph inside a uvicorn worker). **“Join” means polling `question_runs` in PostgreSQL, never in-memory futures** — the contract must hold with multiple API workers.
 - **Run status contract:** `question_runs.status` = `running | succeeded | failed`; `failed` is terminal and surfaced via the 202 body.
-- **Stampede:** one active run per company (Postgres advisory lock). A **global semaphore** additionally caps concurrent graph runs so the scheduler fan-out (N companies × deep graph at one tick) does not burst LLM + Tavily cost. Scheduler invokes the **same** graph + lock; it is refresh, not the only fill.
+- **Stampede:** one active run per company (Postgres advisory lock). A **global cap** additionally bounds concurrent graph runs so the scheduler fan-out (N companies × deep graph at one tick) does not burst LLM + Tavily cost — enforced at the Postgres job claim (`QUESTION_RUN_MAX_CONCURRENCY`, [ADR 0067](./0067-multi-replica-coordination.md) §4; originally an in-process semaphore). Scheduler invokes the **same** graph + lock; it is refresh, not the only fill.
 - **Cadence:** per-company **jitter** (hash of `company_id`) staggers the 12h tick; `question_cache_ttl_hours` must exceed the scheduler interval (13h vs 12h) so cache does not expire just before the tick.
 - **New company:** first landing GET is the fill trigger. Register-time enqueue is optional later, not required here.
 - Authorized members no longer get 404 “run the question-generator worker” as the empty contract.

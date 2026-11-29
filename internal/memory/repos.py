@@ -2220,9 +2220,6 @@ async def list_all_media_refs(db: AsyncSession) -> list[str]:
 
 _JOB_RETRY_BASE_SECONDS = 30
 _JOB_RETRY_MAX_SECONDS = 1800
-# Lease a running job is considered live for — shared by the global
-# questions cap (ADR 0067 §4), has_live_questions_job, and the reclaim
-# sweep so an abandoned claim cannot wedge the queue or hold a cap slot.
 _JOB_LEASE_MINUTES = 15
 _QUESTIONS_CLAIM_LOCK_KEY = "job_claim:questions"
 
@@ -2259,6 +2256,24 @@ async def _live_question_job_count(db: AsyncSession) -> int:
     )
 
 
+async def _questions_claim_blocked(db: AsyncSession, cap: int) -> bool:
+    """Whether the claim pick must exclude ``kind = 'questions'`` (ADR 0067 §4).
+
+    ``cap <= 0`` pauses the kind. With no due questions row nothing needs
+    serializing, but the kind stays excluded so a row committed between this
+    check and the claim UPDATE cannot slip past the advisory-lock path. With
+    a due row the claim is serialized under a transaction-scoped advisory
+    lock and blocks at/over the live-lease running count.
+    """
+    if cap <= 0 or not await _due_questions_exists(db):
+        return True
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": _QUESTIONS_CLAIM_LOCK_KEY},
+    )
+    return await _live_question_job_count(db) >= cap
+
+
 async def enqueue_job(
     db: AsyncSession,
     *,
@@ -2292,7 +2307,7 @@ async def enqueue_job(
         # wake hint (pg_notify + worker kick). Dedupe no-ops stay silent.
         from internal.memory import wake
 
-        wake.mark_job_enqueued(db)
+        wake.mark_jobs_changed(db)
     return job
 
 
@@ -2309,23 +2324,8 @@ async def claim_next_job(db: AsyncSession, *, worker_id: str) -> Job | None:
     running questions jobs under a live lease. At/over the cap (or when the
     cap is ``<= 0``, an ops pause) the claim still proceeds for other kinds.
     """
-    cap = settings.question_run_max_concurrency
-    questions_blocked = cap <= 0
-    if not questions_blocked:
-        if not await _due_questions_exists(db):
-            # No due questions row could win the FIFO pick — exclude the kind
-            # anyway so a row committed between this check and the UPDATE
-            # cannot slip past the advisory-lock path.
-            questions_blocked = True
-        else:
-            await db.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                {"key": _QUESTIONS_CLAIM_LOCK_KEY},
-            )
-            questions_blocked = await _live_question_job_count(db) >= cap
-
     conditions = [Job.status == "pending", Job.run_after <= func.now()]
-    if questions_blocked:
+    if await _questions_claim_blocked(db, settings.question_run_max_concurrency):
         conditions.append(Job.kind != "questions")
     due = (
         select(Job.id)
@@ -2393,12 +2393,10 @@ async def finish_job(
         job.error = (error or "")[:500] or None
     await db.flush()
     if job.kind == "questions" and await _due_questions_exists(db):
-        # Freed a global-cap slot with due work queued — wake idle replicas
-        # the same way an enqueue does (ADR 0067 §4). A retried job lands
-        # pending with a future run_after, so it is not counted as due here.
+        # ADR 0067 §4
         from internal.memory import wake
 
-        wake.mark_job_enqueued(db)
+        wake.mark_jobs_changed(db)
     return job
 
 
@@ -2408,9 +2406,10 @@ async def reclaim_stale_jobs(
     """Return ``running`` jobs whose lease expired to ``pending``.
 
     A crashed worker must not wedge the queue: anything still ``running``
-    with a ``locked_at`` older than the lease is claimable again.
+    with a ``locked_at`` older than the lease is claimable again. The lease
+    window is evaluated on the DB clock — worker app clocks may skew.
     """
-    cutoff = datetime.now(UTC) - timedelta(minutes=older_than_minutes)
+    cutoff = func.now() - timedelta(minutes=older_than_minutes)
     result = await db.execute(
         update(Job)
         .where(Job.status == "running", Job.locked_at < cutoff)
@@ -2418,11 +2417,9 @@ async def reclaim_stale_jobs(
     )
     reclaimed = _affected_rows(result)
     if reclaimed:
-        # Reclaimed rows are claimable again — wake idle replicas so a
-        # freed questions slot is picked up without waiting for the sweep.
         from internal.memory import wake
 
-        wake.mark_job_enqueued(db)
+        wake.mark_jobs_changed(db)
     return reclaimed
 
 
@@ -2439,9 +2436,10 @@ async def has_live_questions_job(
     under a lease younger than ``lease_minutes`` — the jobs row is the
     cross-process proof that a fill is owned (ADR 0039), which an in-process
     ``_live_run_ids`` set cannot see. ``exclude_job_id`` keeps the caller's own
-    row from counting as "another worker owns this".
+    row from counting as "another worker owns this". The lease window is
+    evaluated on the DB clock — worker app clocks may skew.
     """
-    cutoff = datetime.now(UTC) - timedelta(minutes=lease_minutes)
+    cutoff = func.now() - timedelta(minutes=lease_minutes)
     stmt = (
         select(Job.id)
         .where(

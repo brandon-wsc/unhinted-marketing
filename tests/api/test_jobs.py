@@ -336,9 +336,6 @@ async def test_claim_and_run_reports_due_in_on_db_clock(
         assert len(rows) == 1  # nothing claimed, nothing queued twice
 
 
-# --- ADR 0067 §4 — global questions concurrency cap ------------------------
-
-
 @pytest.mark.asyncio
 async def test_claim_questions_respects_global_cap(session_factory, monkeypatch) -> None:
     """cap=2: two questions claims succeed, other kinds still claim, 4th → None."""
@@ -347,8 +344,13 @@ async def test_claim_questions_respects_global_cap(session_factory, monkeypatch)
     monkeypatch.setattr(settings, "question_run_max_concurrency", 2)
     async with session_factory() as db:
         for key in ("cap:q1", "cap:q2", "cap:q3"):
-            await repos.enqueue_job(db, kind="questions", dedupe_key=key)
-        await repos.enqueue_job(db, kind="hot_search", dedupe_key="cap:h1")
+            await repos.enqueue_job(
+                db,
+                kind="questions",
+                dedupe_key=key,
+                run_after=datetime(2020, 1, 1, tzinfo=UTC),
+            )
+        await repos.enqueue_job(db, kind="hot_search", dedupe_key="cap:h1", run_after=datetime(2020, 1, 1, tzinfo=UTC))
         await db.commit()
 
     async def claim(worker_id: str) -> Job | None:
@@ -361,14 +363,12 @@ async def test_claim_questions_respects_global_cap(session_factory, monkeypatch)
     assert first is not None and first.kind == "questions"
     assert second is not None and second.kind == "questions"
 
-    # Cap full — non-questions kinds claim normally (ADR 0067 §4).
     third = await claim("w3")
     assert third is not None and third.kind == "hot_search"
 
     fourth = await claim("w4")
-    assert fourth is None  # cap:q3 stays pending under the global cap
+    assert fourth is None
 
-    # Finishing a slot frees it for the queued questions job.
     async with session_factory() as db:
         job = await db.get(Job, first.id)
         await repos.finish_job(db, job, ok=True)
@@ -385,7 +385,12 @@ async def test_claim_questions_cap_race_serialized(session_factory, monkeypatch)
     monkeypatch.setattr(settings, "question_run_max_concurrency", 1)
     async with session_factory() as db:
         for key in ("race:q1", "race:q2"):
-            await repos.enqueue_job(db, kind="questions", dedupe_key=key)
+            await repos.enqueue_job(
+                db,
+                kind="questions",
+                dedupe_key=key,
+                run_after=datetime(2020, 1, 1, tzinfo=UTC),
+            )
         await db.commit()
 
     async def claim(worker_id: str) -> Job | None:
@@ -412,8 +417,15 @@ async def test_claim_questions_cap_ignores_expired_lease(
         stale = await repos.enqueue_job(db, kind="questions", dedupe_key="dead:q1")
         stale.status = "running"
         stale.locked_by = "dead-worker"
-        stale.locked_at = datetime.now(UTC) - timedelta(minutes=30)
-        await repos.enqueue_job(db, kind="questions", dedupe_key="dead:q2")
+        # Fixed far-past stamps — the lease window runs on the DB clock and
+        # must not flip under host/container clock drift.
+        stale.locked_at = datetime(2020, 1, 1, tzinfo=UTC)
+        await repos.enqueue_job(
+            db,
+            kind="questions",
+            dedupe_key="dead:q2",
+            run_after=datetime(2020, 1, 1, tzinfo=UTC),
+        )
         await db.commit()
 
     async with session_factory() as db:
@@ -429,8 +441,8 @@ async def test_claim_questions_cap_zero_pauses_kind(session_factory, monkeypatch
 
     monkeypatch.setattr(settings, "question_run_max_concurrency", 0)
     async with session_factory() as db:
-        await repos.enqueue_job(db, kind="questions", dedupe_key="pause:q1")
-        await repos.enqueue_job(db, kind="hot_search", dedupe_key="pause:h1")
+        await repos.enqueue_job(db, kind="questions", dedupe_key="pause:q1", run_after=datetime(2020, 1, 1, tzinfo=UTC))
+        await repos.enqueue_job(db, kind="hot_search", dedupe_key="pause:h1", run_after=datetime(2020, 1, 1, tzinfo=UTC))
         await db.commit()
 
     async with session_factory() as db:
@@ -449,17 +461,15 @@ async def test_next_pending_due_in_hides_due_questions_when_capped(
 
     monkeypatch.setattr(settings, "question_run_max_concurrency", 1)
     async with session_factory() as db:
-        await repos.enqueue_job(db, kind="questions", dedupe_key="due:q1")
-        await repos.enqueue_job(db, kind="questions", dedupe_key="due:q2")
+        await repos.enqueue_job(db, kind="questions", dedupe_key="due:q1", run_after=datetime(2020, 1, 1, tzinfo=UTC))
+        await repos.enqueue_job(db, kind="questions", dedupe_key="due:q2", run_after=datetime(2020, 1, 1, tzinfo=UTC))
         await db.commit()
         claimed = await repos.claim_next_job(db, worker_id="w1")
         assert claimed is not None and claimed.kind == "questions"
         await db.commit()
 
-        # Only a due pending questions row remains — hidden by the cap.
         assert await repos.next_pending_due_in(db) is None
 
-        # A deferred questions row still arms the timer so retries wake.
         await repos.enqueue_job(
             db,
             kind="questions",
@@ -480,7 +490,7 @@ async def test_finish_questions_job_wakes_only_when_due_work_waits(
 ) -> None:
     conn, notes = await _listen_jobs(test_database_url)
     try:
-        await repos.enqueue_job(db_session, kind="questions", dedupe_key="fw:q1")
+        await repos.enqueue_job(db_session, kind="questions", dedupe_key="fw:q1", run_after=datetime(2020, 1, 1, tzinfo=UTC))
         await db_session.commit()
         assert await _wait_notes(notes, 1) == 1
 
@@ -488,15 +498,15 @@ async def test_finish_questions_job_wakes_only_when_due_work_waits(
         assert claimed is not None
         await db_session.commit()
         await asyncio.sleep(0.3)
-        assert len(notes) == 1  # a claim emits no hint
+        assert len(notes) == 1
 
         await repos.finish_job(db_session, claimed, ok=True)
         await db_session.commit()
         await asyncio.sleep(0.3)
-        assert len(notes) == 1  # nothing due pending → no wake
+        assert len(notes) == 1
 
-        await repos.enqueue_job(db_session, kind="questions", dedupe_key="fw:q2")
-        await repos.enqueue_job(db_session, kind="questions", dedupe_key="fw:q3")
+        await repos.enqueue_job(db_session, kind="questions", dedupe_key="fw:q2", run_after=datetime(2020, 1, 1, tzinfo=UTC))
+        await repos.enqueue_job(db_session, kind="questions", dedupe_key="fw:q3", run_after=datetime(2020, 1, 1, tzinfo=UTC))
         await db_session.commit()
         assert await _wait_notes(notes, 2) == 2
 
@@ -504,7 +514,7 @@ async def test_finish_questions_job_wakes_only_when_due_work_waits(
         assert claimed is not None
         await repos.finish_job(db_session, claimed, ok=True)
         await db_session.commit()
-        assert await _wait_notes(notes, 3) == 3  # freed slot + due work → wake
+        assert await _wait_notes(notes, 3) == 3
     finally:
         await conn.close()
 
@@ -518,7 +528,7 @@ async def test_reclaim_stale_jobs_emits_wake_hint(
         stale = await repos.enqueue_job(db_session, kind="questions", dedupe_key="rw:q1")
         stale.status = "running"
         stale.locked_by = "dead-worker"
-        stale.locked_at = datetime.now(UTC) - timedelta(minutes=30)
+        stale.locked_at = datetime(2020, 1, 1, tzinfo=UTC)
         await db_session.commit()
         assert await _wait_notes(notes, 1) == 1
 
@@ -529,6 +539,6 @@ async def test_reclaim_stale_jobs_emits_wake_hint(
         assert await repos.reclaim_stale_jobs(db_session) == 0
         await db_session.commit()
         await asyncio.sleep(0.3)
-        assert len(notes) == 2  # nothing reclaimed → no wake
+        assert len(notes) == 2
     finally:
         await conn.close()
