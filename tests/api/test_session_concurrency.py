@@ -109,6 +109,47 @@ async def test_delete_session_rejected_while_turn_busy(client, db_session) -> No
 
 
 @pytest.mark.asyncio
+async def test_stop_foreign_lease_stamps_and_takes_over(client, db_session) -> None:
+    """ADR 0067 §2 — a Stop landing on a foreign-owned lease stamps the cancel
+    durably, waits for the (dead) owner, then reaps the row via takeover."""
+    from datetime import UTC, datetime, timedelta
+
+    from internal.memory.models import SessionLease
+
+    data = await register_user(client)
+    user_id = uuid.UUID(data["user"]["id"])
+    company_id = uuid.UUID(data["user"]["organizations"][0]["id"])
+    session_id = await seed_preview_session(
+        db_session,
+        user_id=user_id,
+        company_id=company_id,
+        approval_token="foreign-stop-token-5",
+    )
+    sid = uuid.UUID(str(session_id))
+
+    db_session.add(
+        SessionLease(
+            session_id=sid,
+            lease_id=uuid.uuid4(),
+            owner_id="replica-b-dead",
+            kind="message",
+            expires_at=datetime.now(UTC) + timedelta(seconds=1.5),
+        )
+    )
+    await db_session.commit()
+
+    res = await client.post(
+        f"/api/sessions/{session_id}/stop",
+        headers=auth_header(data["access_token"]),
+        json={},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "cancelled"
+    # Owner never released — the waiter took over and reaped the row.
+    assert await db_session.get(SessionLease, sid) is None
+
+
+@pytest.mark.asyncio
 async def test_media_mutation_rejected_while_turn_busy(client, db_session) -> None:
     from internal.memory import repos
 

@@ -26,7 +26,6 @@ from internal.session.service import (
 
 @pytest.fixture(autouse=True)
 async def _memory_leases():
-    # Keyless lease store — no DB needed for unit-level lease checks.
     session_leases.set_store(MemoryLeaseStore())
     yield
     session_leases.reset_for_tests()

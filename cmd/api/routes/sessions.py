@@ -489,8 +489,6 @@ async def delete_session(
             except Exception:
                 logger.warning("attachment GC failed for key=%s", key, exc_info=True)
     finally:
-        # The lease row died with the session's cascade; release cleans the
-        # local handle (and the row on a rolled-back delete).
         await session_leases.release_handle(handle)
 
 

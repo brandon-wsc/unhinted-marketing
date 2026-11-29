@@ -84,6 +84,8 @@ class LeaseOp:
     # ADR 0035: "interrupt" keeps the op's messages on cancel; "discard" wipes.
     mode: str = "discard"
     prior_message_count: int = 0
+    pre_mode: str | None = None
+    accepted_revision: int | None = None
     # Inner op borrowed from an outer mcp_run lease — end_op, not release.
     inner: bool = False
     # Shutdown cancels without compensation (no user_msg delete, no flag wipe).
@@ -489,6 +491,8 @@ def _op_compensation(op: LeaseOp) -> dict[str, Any]:
         "parked_restore": op.parked_restore,
         "prior_message_count": op.prior_message_count,
         "mode": op.mode,
+        "pre_mode": op.pre_mode,
+        "accepted_revision": op.accepted_revision,
     }
 
 
@@ -500,8 +504,6 @@ class SessionLeaseManager:
         self._local: dict[uuid.UUID, LeaseHandle] = {}
         self.owner_id = f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(4)}"
 
-    # -- test seams ---------------------------------------------------------
-
     def set_store(self, store: LeaseStore) -> None:
         self._store = store
 
@@ -512,8 +514,6 @@ class SessionLeaseManager:
                     task.cancel()
             handle.done.set()
         self._local.clear()
-
-    # -- DB plumbing --------------------------------------------------------
 
     @asynccontextmanager
     async def _db(
@@ -531,8 +531,6 @@ class SessionLeaseManager:
             if commit:
                 await own.commit()
 
-    # -- reads --------------------------------------------------------------
-
     def get_local(self, session_id: uuid.UUID) -> LeaseHandle | None:
         return self._local.get(session_id)
 
@@ -547,19 +545,17 @@ class SessionLeaseManager:
             return await self._store.get(s, session_id)
 
     async def is_busy(self, session_id: uuid.UUID, *, db: AsyncSession | None = None) -> bool:
+        """True while any replica holds a live lease — except when the caller
+        IS the MCP Run driver that owns it (inner turns borrow at begin())."""
         handle = self._local.get(session_id)
         if handle is not None and not handle.done.is_set():
-            task = handle.task or (handle.op.task if handle.op else None)
+            task = self._handle_task(handle)
             if handle.kind == "mcp_run" and task is asyncio.current_task():
-                # The caller IS the MCP Run driver — inner turns borrow the
-                # lease at begin() instead of competing for it.
                 return False
             if task is None or not task.done():
                 return True
         row = await self.get(db, session_id)
         return row is not None and not row.expired
-
-    # -- acquire / attach ---------------------------------------------------
 
     async def acquire(
         self,
@@ -661,10 +657,11 @@ class SessionLeaseManager:
         handle.op = op
         return op
 
-    # -- op lifecycle -------------------------------------------------------
 
     async def persist_anchor(self, db: AsyncSession | None, op: LeaseOp) -> None:
-        """Write the op's compensation anchor — committed by the caller's Tx1."""
+        """Write the op's compensation anchor — must run inside the caller's
+        Tx1 *before* invoke, so a dead owner's compensation stays completable
+        by another replica from the persisted row alone."""
         if op.lease is None:
             return
         async with self._db(db, commit=db is None) as s:
@@ -699,7 +696,11 @@ class SessionLeaseManager:
         await self.release_handle(handle)
 
     async def release_handle(self, handle: LeaseHandle) -> None:
-        """Delete the row, drop the local handle, wake Stop waiters."""
+        """Delete the row, drop the local handle, stop its loops.
+
+        Safe when the row is already gone — the session cascade or a
+        rolled-back caller transaction may have removed it first.
+        """
         current = self._local.get(handle.session_id)
         if current is handle:
             self._local.pop(handle.session_id, None)
@@ -709,12 +710,7 @@ class SessionLeaseManager:
         handle.done.set()
         async with self._db(None, commit=True) as s:
             await self._store.release(s, handle.session_id, handle.lease_id)
-        await session_event_bus.publish_channel(
-            _cancel_channel(handle.session_id),
-            {"type": "lease.released", "data": {"lease_id": str(handle.lease_id)}},
-        )
 
-    # -- cancel paths -------------------------------------------------------
 
     def _apply_cancel_request(self, handle: LeaseHandle, mode: str | None) -> None:
         op = handle.op
@@ -722,7 +718,7 @@ class SessionLeaseManager:
             if mode == "interrupt" and op.kind == "message":
                 op.mode = "interrupt"
             op.cancelling = True
-        task = handle.task or (op.task if op else None)
+        task = self._handle_task(handle)
         if task is not None and not task.done():
             task.cancel()
 
@@ -769,26 +765,27 @@ class SessionLeaseManager:
     async def takeover(
         self, db: AsyncSession | None, session_id: uuid.UUID, lease_id: uuid.UUID
     ) -> LeaseRowSnapshot | None:
-        """Atomic delete-and-return — the winner finishes compensation."""
+        """Atomic delete-and-return — the winner finishes compensation, or a
+        dead (expired) lease is reaped before normal flow resumes."""
         async with self._db(db, commit=db is None) as s:
             return await self._store.reap(s, session_id, lease_id)
 
     async def verify_active(self, db: AsyncSession | None, op: LeaseOp) -> bool:
-        """Tx3 fencing — this lease_id must still own the session's row."""
+        """Tx3 fencing — a takeover must never see this op commit over the
+        compensated state the winner just wrote. False when the row is gone
+        or re-owned; a cancel stamp found on our own row is applied here so
+        the op unwinds through the normal cancelled-compensation path."""
         if op.lease is None:
             return True
         if op.lease.lost:
             return False
         row = await self.get(db, op.lease.session_id)
-        return row is not None and row.lease_id == op.lease.lease_id
+        if row is None or row.lease_id != op.lease.lease_id:
+            return False
+        if row.cancel_requested_at is not None:
+            self._apply_cancel_request(op.lease, row.cancel_mode)
+        return True
 
-    async def reap_expired(
-        self, db: AsyncSession | None, session_id: uuid.UUID, lease_id: uuid.UUID
-    ) -> LeaseRowSnapshot | None:
-        async with self._db(db, commit=db is None) as s:
-            return await self._store.reap(s, session_id, lease_id)
-
-    # -- grant accounting (MCP) ---------------------------------------------
 
     async def lock_grant(self, db: AsyncSession, grant_id: uuid.UUID) -> None:
         await self._store.lock_grant(db, grant_id)
@@ -799,7 +796,6 @@ class SessionLeaseManager:
         async with self._db(db, commit=False) as s:
             return await self._store.count_for_grant(s, grant_id)
 
-    # -- background loops ----------------------------------------------------
 
     async def _heartbeat_loop(self, handle: LeaseHandle) -> None:
         try:
@@ -849,7 +845,6 @@ class SessionLeaseManager:
                 exc_info=True,
             )
 
-    # -- graceful shutdown ---------------------------------------------------
 
     @staticmethod
     def _handle_task(handle: LeaseHandle) -> asyncio.Task[Any] | None:
@@ -882,7 +877,6 @@ class SessionLeaseManager:
             if task is not None and not task.done():
                 task.cancel()
 
-        # Give cancelled ops a beat to run their forfeit path, then release.
         for handle in handles:
             task = self._handle_task(handle)
             if task is not None and not task.done():
@@ -890,8 +884,6 @@ class SessionLeaseManager:
                     await asyncio.wait_for(asyncio.shield(task), timeout=image_op_grace)
             await self._release_after_shutdown(handle)
 
-        # Anything this replica still owns goes — covers handles that never
-        # bound a task or wedged mid-release.
         try:
             async with self._db(None, commit=True) as s:
                 await self._store.release_owner(s, self.owner_id)

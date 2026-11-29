@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from internal.session import service
+from internal.session.events import MemoryEventTransport, session_event_bus
 from internal.session.leases import (
     LeaseConflictError,
     MemoryLeaseStore,
@@ -40,12 +41,21 @@ async def manager(store: MemoryLeaseStore):
 
 
 @pytest.fixture(autouse=True)
-async def _global_memory_leases():
-    # stop_session_turn paths drive the process-global manager.
+async def _patch_process_global_leases():
     session_leases.set_store(MemoryLeaseStore())
     yield
     session_leases.reset_for_tests()
     session_leases.set_store(PostgresLeaseStore())
+
+
+async def _wait_watcher_subscribed(session_id: uuid.UUID) -> None:
+    transport = session_event_bus.get_transport()
+    assert isinstance(transport, MemoryEventTransport)
+    for _ in range(200):
+        if transport._subs.get(f"cancel:{session_id}"):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("lease watcher never subscribed")
 
 
 def _session() -> SimpleNamespace:
@@ -82,14 +92,11 @@ async def test_inner_op_borrows_mcp_run_lease(manager, store) -> None:
 
     op = await manager.begin(None, sid, task=driver, kind="message")
     assert op.inner is True
-
-    # The driver itself is not "busy" — it owns the lease.
     assert await manager.is_busy(sid) is False
 
     async def probe() -> bool:
         return await manager.is_busy(sid)
 
-    # Any other caller still sees the run as busy.
     assert await asyncio.create_task(probe()) is True
 
     await manager.clear(None, sid, entry=op)
@@ -117,7 +124,7 @@ async def test_cancel_wakeup_reaches_owner_over_bus(manager, store) -> None:
     task = asyncio.create_task(_work())
     handle = await manager.acquire(None, sid, kind="message")
     manager.bind_task(handle, task)
-    await asyncio.sleep(0.1)  # let the watcher register its subscription
+    await _wait_watcher_subscribed(sid)
 
     await manager.request_cancel(None, sid, handle.lease_id, "discard")
 
@@ -193,6 +200,7 @@ async def test_cross_replica_stop_waits_for_release() -> None:
         await asyncio.sleep(0.05)
         await store.release(None, session.id, foreign.lease_id)
 
+    assert foreign is not None
     releaser = asyncio.create_task(_release())
     db = AsyncMock()
     with patch(
@@ -253,6 +261,7 @@ async def test_expired_foreign_lease_reaped_not_compensated() -> None:
     """An already-dead lease is reaped; ordinary idle/parked rules apply."""
     session = _session()
     store = session_leases._store
+    assert isinstance(store, MemoryLeaseStore)
     await store.try_acquire(
         None,
         session_id=session.id,

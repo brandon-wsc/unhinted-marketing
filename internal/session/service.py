@@ -38,7 +38,9 @@ from internal.session.leases import (
     STOP_HARD_WAIT_SECONDS,
     LeaseConflictError,
     LeaseFencedError,
+    LeaseHandle,
     LeaseOp,
+    LeaseRowSnapshot,
     OpKind,
     session_leases,
 )
@@ -483,8 +485,6 @@ async def _persist_after_invoke(
     pre_mode: str | None = None,
 ) -> dict[str, Any]:
     if entry is not None and not await session_leases.verify_active(db, entry):
-        # Fencing — a takeover reaped this lease_id while the graph ran;
-        # persisting now would overwrite the winner's compensated state.
         raise LeaseFencedError("session lease lost during invoke")
     if user_msg is not None:
         meta = user_turn_metadata(user_msg.metadata_ or {}, progress_events, duration_ms)
@@ -976,14 +976,13 @@ async def run_session_turn(
     try:
         entry = await session_leases.begin(db, session_id, task=task, kind="message")
     except LeaseConflictError as exc:
-        # Lost the race between the is_busy pre-check and lease acquire (the
-        # user row above is flushed, not committed — the request rolls back).
         raise SessionTurnConflict("busy", "Session turn already in progress") from exc
     entry.pre_state = pre_state
     entry.user_message_id = user_msg.id
     entry.message_ids = [user_msg.id]
     entry.prior_message_count = len(message_dicts)
-    # Tx1 anchor — another replica can finish the discard if this one dies.
+    entry.pre_mode = pre_mode or turn_mode
+    entry.accepted_revision = int((pre_state or {}).get("revision") or 0)
     await session_leases.persist_anchor(db, entry)
 
     try:
@@ -1030,13 +1029,11 @@ async def run_session_turn(
             pre_mode=pre_mode or turn_mode,
         )
     except LeaseFencedError:
-        # Takeover won — do not persist this op's output over the winner.
         await db.rollback()
         entry.discarded.set()
         raise SessionTurnConflict("busy", "Session turn was superseded")
     except asyncio.CancelledError:
         if entry.forfeit or (entry.lease is not None and entry.lease.lost):
-            # Shutdown cancel / lease lost: no user-visible compensation.
             await db.rollback()
             entry.discarded.set()
             raise
@@ -1054,8 +1051,9 @@ async def run_session_turn(
         entry.discarded.set()
         raise
     finally:
-        if not entry.cancelling:
-            await session_leases.clear(db, session_id, entry=entry)
+        # The task that ran the op always releases its lease — a remote
+        # cancel relies on this since no local Stop waiter will clear it.
+        await session_leases.clear(db, session_id, entry=entry)
 
 
 async def run_detached_turn(
@@ -1165,6 +1163,8 @@ async def _resume_parked_turn(
     # entry.message_ids merge); a bare resume deletes no prior user rows.
     entry.message_ids = [user_msg.id] if user_msg else []
     entry.prior_message_count = len(message_dicts)
+    entry.pre_mode = session.mode
+    entry.accepted_revision = int((entry.pre_state or {}).get("revision") or 0)
     await session_leases.persist_anchor(db, entry)
 
     try:
@@ -1244,8 +1244,9 @@ async def _resume_parked_turn(
         entry.discarded.set()
         raise
     finally:
-        if not entry.cancelling:
-            await session_leases.clear(db, session_id, entry=entry)
+        # The task that ran the op always releases its lease — a remote
+        # cancel relies on this since no local Stop waiter will clear it.
+        await session_leases.clear(db, session_id, entry=entry)
 
 
 async def resume_image_turn(
@@ -1409,12 +1410,93 @@ async def _compensate_from_anchor(
         await _interrupt_turn_state(db, session, entry=entry)
     else:
         pre_state = compensation.get("pre_state")
+        raw_rev = compensation.get("accepted_revision")
         await _discard_turn_state(
             db,
             session,
             pre_state=pre_state if isinstance(pre_state, dict) else {},
             message_ids=message_ids,
+            pre_mode=(
+                compensation.get("pre_mode")
+                if isinstance(compensation.get("pre_mode"), str)
+                else None
+            ),
+            accepted_revision=raw_rev if isinstance(raw_rev, int) else None,
         )
+
+
+async def _stop_foreign_owned(
+    db: AsyncSession,
+    session: Session,
+    *,
+    row: LeaseRowSnapshot,
+    mode: str,
+) -> dict[str, Any]:
+    """Stamp the cancel, wake the owner over the event transport, then wait
+    for release — taking over only after the row goes dead or the hard cap
+    hits (ADR 0067 §2). The stamp commits on its own session so the owner's
+    heartbeat sees it even when the pubsub wakeup is dropped."""
+    sid = session.id
+    await session_leases.request_cancel(None, sid, row.lease_id, mode)
+    await db.rollback()  # no conn held across the up-to-60s cancel wait
+    remaining = await session_leases.wait_release(
+        sid, lease_id=row.lease_id, timeout=STOP_HARD_WAIT_SECONDS
+    )
+    if remaining is not None:
+        taken = await session_leases.takeover(db, sid, remaining.lease_id)
+        if taken is not None:
+            await _compensate_from_anchor(db, session, taken.compensation, mode=mode)
+    await db.refresh(session)
+    awaiting = _session_park_flags(session)
+    return await _stop_response(
+        db,
+        session,
+        status="cancelled",
+        interrupted=any(awaiting.values()),
+        kept=mode == "interrupt",
+        **awaiting,
+    )
+
+
+async def _cancel_run_driver(
+    db: AsyncSession,
+    session: Session,
+    handle: LeaseHandle,
+    *,
+    mode: str,
+) -> dict[str, Any]:
+    """MCP Run holding the lease between inner turns — cancel the driver task
+    and wait for its release path (60s cap, then finish cleanup ourselves)."""
+    sid = session.id
+    owner_task = handle.task
+    assert owner_task is not None
+    owner_task.cancel()
+    row = await session_leases.get(None, sid)
+    if row is not None:
+        await session_leases.request_cancel(None, sid, row.lease_id, mode)
+    await db.rollback()
+    done_waiter = asyncio.ensure_future(handle.done.wait())
+    try:
+        await asyncio.wait_for(
+            asyncio.wait({done_waiter, owner_task}, return_when=asyncio.FIRST_COMPLETED),
+            timeout=60.0,
+        )
+    except TimeoutError:
+        logger.error("Timed out waiting for run release (session=%s)", sid)
+    finally:
+        done_waiter.cancel()
+    if not handle.done.is_set():
+        await session_leases.release_handle(handle)
+    await db.refresh(session)
+    awaiting = _session_park_flags(session)
+    return await _stop_response(
+        db,
+        session,
+        status="cancelled",
+        interrupted=any(awaiting.values()),
+        kept=False,
+        **awaiting,
+    )
 
 
 async def stop_session_turn(
@@ -1430,15 +1512,16 @@ async def stop_session_turn(
     discards the turn — unless ``mode="interrupt"``, which keeps an in-flight
     message turn's messages instead (queue-interrupt path).
     """
-    row = await session_leases.get(db, session.id)
+    sid = session.id
+    row = await session_leases.get(db, sid)
     if row is not None and row.expired:
         # Dead lease — ADR 0066 crash semantics already left user_msg and
         # parked flags consistent. Reap the row and follow the ordinary
         # idle/parked path.
-        await session_leases.reap_expired(db, session.id, row.lease_id)
+        await session_leases.takeover(db, sid, row.lease_id)
         row = None
 
-    handle = session_leases.get_local(session.id)
+    handle = session_leases.get_local(sid)
     entry = handle.op if handle is not None else None
     owner_task = handle.task if handle is not None else None
 
@@ -1448,28 +1531,8 @@ async def stop_session_turn(
         raise SessionTurnConflict("busy", "Session image operation in progress")
 
     if row is not None and row.owner_id != session_leases.owner_id:
-        # Cross-replica Stop: stamp the cancel, wake the owner over the
-        # event transport, then wait for release — taking over only after
-        # the row goes dead or the hard cap hits (ADR 0067 §2).
-        await session_leases.request_cancel(db, session.id, row.lease_id, mode)
-        await db.rollback()  # no conn held across the up-to-60s cancel wait
-        remaining = await session_leases.wait_release(
-            session.id, lease_id=row.lease_id, timeout=STOP_HARD_WAIT_SECONDS
-        )
-        if remaining is not None:
-            taken = await session_leases.takeover(db, session.id, remaining.lease_id)
-            if taken is not None:
-                await _compensate_from_anchor(db, session, taken.compensation, mode=mode)
-        await db.refresh(session)
-        awaiting = _session_park_flags(session)
-        return await _stop_response(
-            db,
-            session,
-            status="cancelled",
-            interrupted=any(awaiting.values()),
-            kept=mode == "interrupt",
-            **awaiting,
-        )
+        # ADR 0067 §2 — cross-replica Stop.
+        return await _stop_foreign_owned(db, session, row=row, mode=mode)
 
     if entry is not None and entry.task is not None and not entry.task.done():
         if entry.kind == "image_op":
@@ -1494,17 +1557,16 @@ async def stop_session_turn(
         if mode == "interrupt" and entry.kind == "message":
             entry.mode = "interrupt"
         entry.cancelling = True
-        entry.task.cancel()
         if entry.lease is not None:
-            # Stamp the row so other replicas and the heartbeat see the cancel.
             await session_leases.request_cancel(
-                None, session.id, entry.lease.lease_id, entry.mode
+                None, sid, entry.lease.lease_id, entry.mode
             )
+        entry.task.cancel()
         await db.rollback()  # no conn held across the up-to-60s cancel wait
         try:
             await asyncio.wait_for(entry.discarded.wait(), timeout=60.0)
         except TimeoutError:
-            logger.error("Timed out waiting for turn discard (session=%s)", session.id)
+            logger.error("Timed out waiting for turn discard (session=%s)", sid)
             if not entry.discarded.is_set():
                 if entry.mode == "interrupt" and entry.kind == "message":
                     await _interrupt_turn_state(db, session, entry=entry)
@@ -1527,7 +1589,7 @@ async def stop_session_turn(
                         message_ids=list(entry.message_ids),
                     )
                 entry.discarded.set()
-        await session_leases.clear(db, session.id, entry=entry)
+        await session_leases.clear(db, sid, entry=entry)
         await db.refresh(session)
         awaiting = _session_park_flags(session)
         return await _stop_response(
@@ -1540,38 +1602,7 @@ async def stop_session_turn(
         )
 
     if handle is not None and owner_task is not None and not owner_task.done():
-        # MCP Run holding the lease between inner turns — cancel the driver.
-        owner_task.cancel()
-        if row is not None:
-            await session_leases.request_cancel(None, session.id, row.lease_id, mode)
-        await db.rollback()
-        done_waiter = asyncio.ensure_future(handle.done.wait())
-        try:
-            await asyncio.wait_for(
-                asyncio.wait(
-                    {done_waiter, owner_task}, return_when=asyncio.FIRST_COMPLETED
-                ),
-                timeout=60.0,
-            )
-        except TimeoutError:
-            logger.error(
-                "Timed out waiting for run release (session=%s)", session.id
-            )
-        finally:
-            done_waiter.cancel()
-        if not handle.done.is_set():
-            # Driver died without its release path — finish cleanup here.
-            await session_leases.release_handle(handle)
-        await db.refresh(session)
-        awaiting = _session_park_flags(session)
-        return await _stop_response(
-            db,
-            session,
-            status="cancelled",
-            interrupted=any(awaiting.values()),
-            kept=False,
-            **awaiting,
-        )
+        return await _cancel_run_driver(db, session, handle, mode=mode)
 
     # Parked discard (no in-flight task) — drop the agent turn that created the draft.
     if await session_is_parked(session):
