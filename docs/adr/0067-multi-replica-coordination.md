@@ -1,6 +1,6 @@
 # ADR 0067 — Multi-replica coordination: Postgres session leases and Redis pub/sub event bus
 
-- **Status:** Accepted (slices 1–2 shipped; slice 3 queued)
+- **Status:** Accepted (all slices shipped)
 - **Date:** 2026-11-28
 - **Supersedes:** —
 - **Amends:** — (completes the multi-replica follow-ups named in [ADR 0065](./0065-shared-state-backends.md) and [ADR 0066](./0066-short-lived-db-transactions.md))
@@ -54,14 +54,19 @@ Keeping ADR 0065 §3 ("Redis holds non-authoritative state only"), all authorita
 
 ### 4. Global worker `question_run_max_concurrency` in Postgres
 
-`claim_next_job` (`internal/memory/repos.py`) enforces `QUESTION_RUN_MAX_CONCURRENCY` globally across all worker replicas by guarding `kind = 'questions'` claims with a transaction-scoped advisory lock and a running-job count check, while allowing `hot_search` and `promote_signals` jobs to claim normally when the question cap is full.
+`claim_next_job` (`internal/memory/repos.py`) enforces `QUESTION_RUN_MAX_CONCURRENCY` globally across all worker replicas — one worker process still runs one job at a time; this caps how many replicas may execute `kind = 'questions'` jobs concurrently:
+
+- **Serialized cap check:** when a due `pending` `questions` row exists, the claim takes `pg_advisory_xact_lock('job_claim:questions')` and counts running `questions` jobs under a live lease (`locked_at >= now() - 15 min`, the same `_JOB_LEASE_MINUTES` window the reclaim sweep and `has_live_questions_job` use — a crashed worker's abandoned row cannot hold a slot until the next sweep). At/over the cap the claim still proceeds for every other kind (`hot_search`, `promote_signals`, `attachment_*`); `QUESTION_RUN_MAX_CONCURRENCY <= 0` pauses `questions` claims entirely. With no due `questions` row the claim takes no advisory lock and excludes the kind from the pick, so a `questions` job committed between the check and the `UPDATE … FOR UPDATE SKIP LOCKED` cannot slip past the lock path.
+- **No due-timer hot-spin:** `next_pending_due_in` hides already-due `questions` rows while the cap is saturated (or paused) so workers do not wake on a 1 s timer for work they cannot claim; deferred `questions` rows still arm the timer so a backoff retry wakes workers promptly.
+- **Wake on release:** `finish_job` on a `questions` job (any outcome) and `reclaim_stale_jobs` (when it reclaims anything) reuse `wake.mark_job_enqueued` — one `pg_notify('jobs')` + worker kick on commit — so an idle replica picks up a freed slot without waiting for the sweep.
+- **CLI stays outside the cap:** `cmd.worker questions` runs `run_company_now` directly (ops tooling); the per-company `question_runs` dedupe still applies. The in-process `asyncio.Semaphore` in the question runner is removed — the Postgres claim is the single cap.
 
 ### 5. Delivery slices & explicit non-goals
 
 Landed in three incremental PRs:
 1. **PR 1 (shipped):** `EventTransport` compatibility layer (`MemoryEventTransport` / `RedisEventTransport`), multi-worker startup guard, compose `REDIS_URL` + `--profile redis`, `CONTEXT.md` glossary.
 2. **PR 2 (shipped):** `session_leases` migration, `internal/session/leases.py` (`SessionLeaseManager` + `PostgresLeaseStore`; `MemoryLeaseStore` is a keyless unit-test seam) replacing `turn_registry.py`, cross-replica `Stop` (cancel stamp + `cancel:{session_id}` wakeup + heartbeat fallback + anchor takeover), `lease_id` Tx3 fencing, `MCP Run` unification (`_pending_turns` removed; per-grant advisory lock + lease count), graceful shutdown lease release.
-3. **PR 3 (queued):** Global `QUESTION_RUN_MAX_CONCURRENCY` cap in `claim_next_job`.
+3. **PR 3 (shipped):** Global `QUESTION_RUN_MAX_CONCURRENCY` cap in `claim_next_job`.
 
 Non-goals (deferred to separate PRs per ADR 0066 §6): splitting `execute_publish` (`PUBLISH_INFLIGHT`) and splitting worker `question_graph` transactions.
 
@@ -76,5 +81,5 @@ Non-goals (deferred to separate PRs per ADR 0066 §6): splitting `execute_publis
 
 - Single-replica on-prem installs continue to run with zero Redis dependency (`REDIS_URL` unset).
 - Multi-replica deployments (cloud or high-concurrency on-prem with `--profile redis` / external Redis) run one unified code path with `O(replicas)` Redis pub/sub connections.
-- With slices 1–2 landed, `REDIS_URL` shares rate limits, TTL caches, SSE fan-out, and cancel wakeups across replicas while Postgres `session_leases` carries authoritative turn ownership / Stop / MCP concurrency; only the global question-run cap (slice 3) remains process-local.
-- Domain terms (`Deployment Mode`, `Scale Topology`, `Session Lease`, `Turn`, `Image Operation`, `MCP Run`) are recorded in `CONTEXT.md`.
+- With all slices landed, `REDIS_URL` shares rate limits, TTL caches, SSE fan-out, and cancel wakeups across replicas while Postgres `session_leases` carries authoritative turn ownership / Stop / MCP concurrency and `jobs` carries the global question-run cap; no correctness-bearing state remains process-local.
+- Domain terms (`Deployment Mode`, `Scale Topology`, `Session Lease`, `Turn`, `Image Operation`, `MCP Run`, `Background Job`, `Question Run`) are recorded in `CONTEXT.md`.

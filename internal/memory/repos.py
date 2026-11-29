@@ -5,13 +5,26 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, delete, desc, exists, func, or_, select, update
+from sqlalchemy import (
+    Text,
+    and_,
+    cast,
+    delete,
+    desc,
+    exists,
+    func,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Result
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from internal.config import settings
 from internal.memory.embeddings import embed_texts
 from internal.memory.models import (
     Attachment,
@@ -2207,6 +2220,43 @@ async def list_all_media_refs(db: AsyncSession) -> list[str]:
 
 _JOB_RETRY_BASE_SECONDS = 30
 _JOB_RETRY_MAX_SECONDS = 1800
+# Lease a running job is considered live for — shared by the global
+# questions cap (ADR 0067 §4), has_live_questions_job, and the reclaim
+# sweep so an abandoned claim cannot wedge the queue or hold a cap slot.
+_JOB_LEASE_MINUTES = 15
+_QUESTIONS_CLAIM_LOCK_KEY = "job_claim:questions"
+
+
+async def _due_questions_exists(db: AsyncSession) -> bool:
+    return (
+        await db.scalar(
+            select(Job.id)
+            .where(
+                Job.kind == "questions",
+                Job.status == "pending",
+                Job.run_after <= func.now(),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+async def _live_question_job_count(db: AsyncSession) -> int:
+    """Running ``questions`` jobs whose lease has not expired (DB clock)."""
+    cutoff = func.now() - timedelta(minutes=_JOB_LEASE_MINUTES)
+    return int(
+        await db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(
+                Job.kind == "questions",
+                Job.status == "running",
+                Job.locked_at >= cutoff,
+            )
+        )
+        or 0
+    )
 
 
 async def enqueue_job(
@@ -2247,15 +2297,39 @@ async def enqueue_job(
 
 
 async def claim_next_job(db: AsyncSession, *, worker_id: str) -> Job | None:
-    """Atomically claim the oldest due ``pending`` job (ADR 0039).
+    """Atomically claim the oldest due ``pending`` job (ADR 0039 + 0067 §4).
 
     One UPDATE … RETURNING whose inner SELECT is FOR UPDATE SKIP LOCKED —
     concurrent workers can never claim the same row. Never split this into a
     SELECT + UPDATE pair: that drops the concurrency guarantee. Caller commits.
+
+    ``questions`` claims additionally respect the global
+    ``QUESTION_RUN_MAX_CONCURRENCY`` cap: when a due questions row exists the
+    claim is serialized under a transaction-scoped advisory lock and counts
+    running questions jobs under a live lease. At/over the cap (or when the
+    cap is ``<= 0``, an ops pause) the claim still proceeds for other kinds.
     """
+    cap = settings.question_run_max_concurrency
+    questions_blocked = cap <= 0
+    if not questions_blocked:
+        if not await _due_questions_exists(db):
+            # No due questions row could win the FIFO pick — exclude the kind
+            # anyway so a row committed between this check and the UPDATE
+            # cannot slip past the advisory-lock path.
+            questions_blocked = True
+        else:
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": _QUESTIONS_CLAIM_LOCK_KEY},
+            )
+            questions_blocked = await _live_question_job_count(db) >= cap
+
+    conditions = [Job.status == "pending", Job.run_after <= func.now()]
+    if questions_blocked:
+        conditions.append(Job.kind != "questions")
     due = (
         select(Job.id)
-        .where(Job.status == "pending", Job.run_after <= func.now())
+        .where(*conditions)
         .order_by(Job.run_after, Job.created_at)
         .limit(1)
         .with_for_update(skip_locked=True)
@@ -2272,6 +2346,24 @@ async def claim_next_job(db: AsyncSession, *, worker_id: str) -> Job | None:
         .returning(Job)
     )
     return await db.scalar(stmt)
+
+
+async def next_pending_due_in(db: AsyncSession) -> float | None:
+    """Seconds until the earliest claimable job is due (DB clock).
+
+    ``questions`` rows already due are hidden while the global cap is
+    saturated (or paused at ``<= 0``) so callers do not hot-spin waiting for
+    a slot; deferred questions rows still arm the timer so a retry wakes
+    workers promptly.
+    """
+    conditions = [Job.status == "pending"]
+    cap = settings.question_run_max_concurrency
+    if cap <= 0:
+        conditions.append(Job.kind != "questions")
+    elif await _live_question_job_count(db) >= cap:
+        conditions.append(or_(Job.kind != "questions", Job.run_after > func.now()))
+    due = await db.scalar(select(func.min(Job.run_after - func.now())).where(*conditions))
+    return due.total_seconds() if due is not None else None
 
 
 async def finish_job(
@@ -2300,10 +2392,19 @@ async def finish_job(
         job.status = "failed"
         job.error = (error or "")[:500] or None
     await db.flush()
+    if job.kind == "questions" and await _due_questions_exists(db):
+        # Freed a global-cap slot with due work queued — wake idle replicas
+        # the same way an enqueue does (ADR 0067 §4). A retried job lands
+        # pending with a future run_after, so it is not counted as due here.
+        from internal.memory import wake
+
+        wake.mark_job_enqueued(db)
     return job
 
 
-async def reclaim_stale_jobs(db: AsyncSession, *, older_than_minutes: int = 15) -> int:
+async def reclaim_stale_jobs(
+    db: AsyncSession, *, older_than_minutes: int = _JOB_LEASE_MINUTES
+) -> int:
     """Return ``running`` jobs whose lease expired to ``pending``.
 
     A crashed worker must not wedge the queue: anything still ``running``
@@ -2315,7 +2416,14 @@ async def reclaim_stale_jobs(db: AsyncSession, *, older_than_minutes: int = 15) 
         .where(Job.status == "running", Job.locked_at < cutoff)
         .values(status="pending", locked_at=None, locked_by=None)
     )
-    return _affected_rows(result)
+    reclaimed = _affected_rows(result)
+    if reclaimed:
+        # Reclaimed rows are claimable again — wake idle replicas so a
+        # freed questions slot is picked up without waiting for the sweep.
+        from internal.memory import wake
+
+        wake.mark_job_enqueued(db)
+    return reclaimed
 
 
 async def has_live_questions_job(
@@ -2323,7 +2431,7 @@ async def has_live_questions_job(
     *,
     company_id: uuid.UUID,
     exclude_job_id: uuid.UUID | None = None,
-    lease_minutes: int = 15,
+    lease_minutes: int = _JOB_LEASE_MINUTES,
 ) -> bool:
     """True when a ``questions`` job for the company is queued or executing.
 
