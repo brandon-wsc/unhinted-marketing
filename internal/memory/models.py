@@ -417,6 +417,39 @@ class SessionMessage(Base):
     session: Mapped["Session"] = relationship(back_populates="messages")
 
 
+class SessionLease(Base):
+    """Authoritative Session Lease — one active operation per session (ADR 0067).
+
+    ``lease_id`` is the fencing token; ``expires_at`` is renewed by owner
+    heartbeats so a crashed replica's lease can be reclaimed.
+    """
+
+    __tablename__ = "session_leases"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    lease_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, unique=True)
+    owner_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    grant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, index=True
+    )
+    acquired_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancel_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    compensation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+
 class PreviewImage(Base):
     """Append-only image asset version for a session (ADR 0008)."""
 

@@ -33,6 +33,7 @@ TRUNCATE_TABLES = (
     "attachment_sessions",
     "document_chunks",
     "attachments",
+    "session_leases",
     "sessions",
     "llm_call_records",
     "recommended_questions",
