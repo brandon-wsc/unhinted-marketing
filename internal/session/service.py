@@ -34,15 +34,17 @@ from internal.session.graph import (
     IMAGE_PARK_NODE,
     get_session_graph,
 )
+from internal.session.leases import (
+    STOP_HARD_WAIT_SECONDS,
+    LeaseConflictError,
+    LeaseFencedError,
+    LeaseOp,
+    OpKind,
+    session_leases,
+)
 from internal.session.nodes import angle_pick_payload, offered_angles, offered_personas
 from internal.session.state import MODE_PREVIEW
 from internal.session.trace import turn_trace
-from internal.session.turn_registry import (
-    TurnEntry,
-    TurnInFlightError,
-    TurnKind,
-    session_turn_registry,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +182,7 @@ _PARK_NODE: dict[ParkKind, str] = {
     "image": IMAGE_PARK_NODE,
     "angle": ANGLE_GATE_NODE,
 }
-_PARK_ENTRY_KIND: dict[ParkKind, TurnKind] = {
+_PARK_ENTRY_KIND: dict[ParkKind, OpKind] = {
     "image": "resume_image",
     "angle": "choose_angle",
 }
@@ -215,7 +217,7 @@ async def session_is_parked(session: Session) -> bool:
 
 async def _require_parked(session: Session, kind: ParkKind) -> None:
     """Busy/parked guard shared by resume turn entry points."""
-    if session_turn_registry.is_busy(session.id):
+    if await session_leases.is_busy(session.id):
         raise SessionTurnConflict("busy", "Session turn already in progress")
     if await session_park_kind(session) != kind:
         raise SessionTurnConflict("not_parked", _PARK_NOT_PARKED[kind])
@@ -364,7 +366,7 @@ async def _interrupt_turn_state(
     db: AsyncSession,
     session: Session,
     *,
-    entry: TurnEntry,
+    entry: LeaseOp,
     user_msg: Any | None = None,
 ) -> None:
     """Interrupt-mode cancel: keep the turn's messages (ADR 0035).
@@ -395,7 +397,7 @@ async def _interrupt_turn_state(
                 role="assistant",
                 content=str(msg.get("content") or ""),
             )
-            session_turn_registry.track_message(session.id, saved.id)
+            session_leases.track_message(session.id, saved.id)
     if user_msg is None:
         user_msg = await db.get(SessionMessage, entry.user_message_id)
     if user_msg is not None:
@@ -476,10 +478,14 @@ async def _persist_after_invoke(
     provider_error: LlmProviderError | None,
     user_content: str,
     pre_state: dict[str, Any],
-    entry: TurnEntry | None,
+    entry: LeaseOp | None,
     duration_ms: int | None = None,
     pre_mode: str | None = None,
 ) -> dict[str, Any]:
+    if entry is not None and not await session_leases.verify_active(db, entry):
+        # Fencing — a takeover reaped this lease_id while the graph ran;
+        # persisting now would overwrite the winner's compensated state.
+        raise LeaseFencedError("session lease lost during invoke")
     if user_msg is not None:
         meta = user_turn_metadata(user_msg.metadata_ or {}, progress_events, duration_ms)
         if meta is not None:
@@ -527,7 +533,7 @@ async def _persist_after_invoke(
             )
             saved_assistant.append(saved)
             if entry is not None:
-                session_turn_registry.track_message(session.id, saved.id)
+                session_leases.track_message(session.id, saved.id)
 
     mode = values.get("mode") or session.mode
     session.mode = mode
@@ -860,7 +866,7 @@ async def revise_while_image_parked(
     The discard anchor stays the last accepted version, not the pending
     script being replaced.
     """
-    if session_turn_registry.is_busy(session.id):
+    if await session_leases.is_busy(session.id):
         raise SessionTurnConflict("busy", "Session turn already in progress")
     state = dict(session.state or {})
     anchor_raw = state.get("turn_discard")
@@ -904,7 +910,7 @@ async def run_session_turn(
     ``graph_state.graph_values``. A list (even empty) re-hydrates from the join.
     """
     session_id = session.id
-    if session_turn_registry.is_busy(session_id):
+    if await session_leases.is_busy(session_id):
         raise SessionTurnConflict("busy", "Session turn already in progress")
     if not skip_park_check:
         park_kind = await session_park_kind(session)
@@ -968,17 +974,17 @@ async def run_session_turn(
     if task is None:
         raise RuntimeError("run_session_turn requires a running asyncio task")
     try:
-        entry = await session_turn_registry.begin(
-            session_id,
-            task=task,
-            pre_state=pre_state,
-            user_message_id=user_msg.id,
-        )
-    except TurnInFlightError as exc:
-        # Lost the race between the is_busy pre-check and registration (the
+        entry = await session_leases.begin(db, session_id, task=task, kind="message")
+    except LeaseConflictError as exc:
+        # Lost the race between the is_busy pre-check and lease acquire (the
         # user row above is flushed, not committed — the request rolls back).
         raise SessionTurnConflict("busy", "Session turn already in progress") from exc
+    entry.pre_state = pre_state
+    entry.user_message_id = user_msg.id
+    entry.message_ids = [user_msg.id]
     entry.prior_message_count = len(message_dicts)
+    # Tx1 anchor — another replica can finish the discard if this one dies.
+    await session_leases.persist_anchor(db, entry)
 
     try:
         # ADR 0066 — Tx1 boundary: user_msg + hydration are durable here;
@@ -1023,7 +1029,17 @@ async def run_session_turn(
             duration_ms=duration_ms,
             pre_mode=pre_mode or turn_mode,
         )
+    except LeaseFencedError:
+        # Takeover won — do not persist this op's output over the winner.
+        await db.rollback()
+        entry.discarded.set()
+        raise SessionTurnConflict("busy", "Session turn was superseded")
     except asyncio.CancelledError:
+        if entry.forfeit or (entry.lease is not None and entry.lease.lost):
+            # Shutdown cancel / lease lost: no user-visible compensation.
+            await db.rollback()
+            entry.discarded.set()
+            raise
         if entry.mode == "interrupt":
             await _interrupt_turn_state(db, session, entry=entry, user_msg=user_msg)
         else:
@@ -1039,7 +1055,7 @@ async def run_session_turn(
         raise
     finally:
         if not entry.cancelling:
-            await session_turn_registry.clear(session_id, entry=entry)
+            await session_leases.clear(db, session_id, entry=entry)
 
 
 async def run_detached_turn(
@@ -1137,19 +1153,19 @@ async def _resume_parked_turn(
     if task is None:
         raise RuntimeError("_resume_parked_turn requires a running asyncio task")
     try:
-        entry = await session_turn_registry.begin(
-            session_id,
-            task=task,
-            pre_state=graph_state.strip_discard_meta(parked_restore),
-            user_message_id=user_msg.id if user_msg else uuid.uuid4(),
+        entry = await session_leases.begin(
+            db, session_id, task=task, kind=_PARK_ENTRY_KIND[kind]
         )
-    except TurnInFlightError as exc:
+    except LeaseConflictError as exc:
         raise SessionTurnConflict("busy", "Session turn already in progress") from exc
-    entry.kind = _PARK_ENTRY_KIND[kind]
+    entry.pre_state = graph_state.strip_discard_meta(parked_restore)
+    entry.user_message_id = user_msg.id if user_msg else uuid.uuid4()
     entry.parked_restore = parked_restore
     # A typed pick joins the original draft turn's discard scope (persisted via
     # entry.message_ids merge); a bare resume deletes no prior user rows.
     entry.message_ids = [user_msg.id] if user_msg else []
+    entry.prior_message_count = len(message_dicts)
+    await session_leases.persist_anchor(db, entry)
 
     try:
         if apply_pick is not None:
@@ -1208,7 +1224,15 @@ async def _resume_parked_turn(
             session.state = parked
             result["interrupted"] = True
         return result
+    except LeaseFencedError:
+        await db.rollback()
+        entry.discarded.set()
+        raise SessionTurnConflict("busy", "Session turn was superseded")
     except asyncio.CancelledError:
+        if entry.forfeit or (entry.lease is not None and entry.lease.lost):
+            await db.rollback()
+            entry.discarded.set()
+            raise
         await _restore_parked_after_resume_cancel(
             db,
             session,
@@ -1221,7 +1245,7 @@ async def _resume_parked_turn(
         raise
     finally:
         if not entry.cancelling:
-            await session_turn_registry.clear(session_id, entry=entry)
+            await session_leases.clear(db, session_id, entry=entry)
 
 
 async def resume_image_turn(
@@ -1339,6 +1363,60 @@ async def _stop_response(db: AsyncSession, session: Session, **fields: Any) -> d
     return fields
 
 
+def _anchor_message_ids(compensation: dict[str, Any]) -> list[uuid.UUID]:
+    """message_ids from a persisted lease compensation anchor."""
+    ids: list[uuid.UUID] = []
+    raw = compensation.get("message_ids")
+    if isinstance(raw, list):
+        for item in raw:
+            with contextlib.suppress(ValueError, TypeError):
+                ids.append(uuid.UUID(str(item)))
+    return ids
+
+
+async def _compensate_from_anchor(
+    db: AsyncSession,
+    session: Session,
+    compensation: dict[str, Any] | None,
+    *,
+    mode: str,
+) -> None:
+    """Finish Stop compensation on behalf of a dead lease owner (ADR 0067 §2).
+
+    The anchor persisted at Tx1 carries everything the owner's own cancel
+    path would have used, keyed on the inner op kind — the same three
+    branches the local timeout fallback runs.
+    """
+    if not compensation:
+        return
+    op_kind = compensation.get("kind")
+    message_ids = _anchor_message_ids(compensation)
+    parked_restore = compensation.get("parked_restore")
+    if op_kind in ("resume_image", "choose_angle") and isinstance(parked_restore, dict):
+        await _restore_parked_after_resume_cancel(
+            db,
+            session,
+            parked_state=parked_restore,
+            message_ids=message_ids,
+            kind="angle" if op_kind == "choose_angle" else "image",
+        )
+    elif mode == "interrupt" and op_kind == "message":
+        entry = LeaseOp(task=None, kind="message")
+        raw_user_msg = compensation.get("user_message_id")
+        with contextlib.suppress(ValueError, TypeError):
+            entry.user_message_id = uuid.UUID(str(raw_user_msg))
+        entry.prior_message_count = int(compensation.get("prior_message_count") or 0)
+        await _interrupt_turn_state(db, session, entry=entry)
+    else:
+        pre_state = compensation.get("pre_state")
+        await _discard_turn_state(
+            db,
+            session,
+            pre_state=pre_state if isinstance(pre_state, dict) else {},
+            message_ids=message_ids,
+        )
+
+
 async def stop_session_turn(
     db: AsyncSession,
     session: Session,
@@ -1352,8 +1430,48 @@ async def stop_session_turn(
     discards the turn — unless ``mode="interrupt"``, which keeps an in-flight
     message turn's messages instead (queue-interrupt path).
     """
-    entry = session_turn_registry.get(session.id)
-    if entry is not None and not entry.task.done():
+    row = await session_leases.get(db, session.id)
+    if row is not None and row.expired:
+        # Dead lease — ADR 0066 crash semantics already left user_msg and
+        # parked flags consistent. Reap the row and follow the ordinary
+        # idle/parked path.
+        await session_leases.reap_expired(db, session.id, row.lease_id)
+        row = None
+
+    handle = session_leases.get_local(session.id)
+    entry = handle.op if handle is not None else None
+    owner_task = handle.task if handle is not None else None
+
+    if row is not None and row.kind in ("image_op", "deleting"):
+        # ADR 0066 — Stop is a turn verb; image ops and deletions are not
+        # cancel targets no matter which replica owns them.
+        raise SessionTurnConflict("busy", "Session image operation in progress")
+
+    if row is not None and row.owner_id != session_leases.owner_id:
+        # Cross-replica Stop: stamp the cancel, wake the owner over the
+        # event transport, then wait for release — taking over only after
+        # the row goes dead or the hard cap hits (ADR 0067 §2).
+        await session_leases.request_cancel(db, session.id, row.lease_id, mode)
+        await db.rollback()  # no conn held across the up-to-60s cancel wait
+        remaining = await session_leases.wait_release(
+            session.id, lease_id=row.lease_id, timeout=STOP_HARD_WAIT_SECONDS
+        )
+        if remaining is not None:
+            taken = await session_leases.takeover(db, session.id, remaining.lease_id)
+            if taken is not None:
+                await _compensate_from_anchor(db, session, taken.compensation, mode=mode)
+        await db.refresh(session)
+        awaiting = _session_park_flags(session)
+        return await _stop_response(
+            db,
+            session,
+            status="cancelled",
+            interrupted=any(awaiting.values()),
+            kept=mode == "interrupt",
+            **awaiting,
+        )
+
+    if entry is not None and entry.task is not None and not entry.task.done():
         if entry.kind == "image_op":
             # ADR 0066 — Stop is a turn verb; a regen / plan-edit / upload
             # op is not a cancel target. It runs out and frees its lock.
@@ -1377,6 +1495,11 @@ async def stop_session_turn(
             entry.mode = "interrupt"
         entry.cancelling = True
         entry.task.cancel()
+        if entry.lease is not None:
+            # Stamp the row so other replicas and the heartbeat see the cancel.
+            await session_leases.request_cancel(
+                None, session.id, entry.lease.lease_id, entry.mode
+            )
         await db.rollback()  # no conn held across the up-to-60s cancel wait
         try:
             await asyncio.wait_for(entry.discarded.wait(), timeout=60.0)
@@ -1404,7 +1527,7 @@ async def stop_session_turn(
                         message_ids=list(entry.message_ids),
                     )
                 entry.discarded.set()
-        await session_turn_registry.clear(session.id, entry=entry)
+        await session_leases.clear(db, session.id, entry=entry)
         await db.refresh(session)
         awaiting = _session_park_flags(session)
         return await _stop_response(
@@ -1413,6 +1536,40 @@ async def stop_session_turn(
             status="cancelled",
             interrupted=any(awaiting.values()),
             kept=entry.mode == "interrupt" and entry.kind == "message",
+            **awaiting,
+        )
+
+    if handle is not None and owner_task is not None and not owner_task.done():
+        # MCP Run holding the lease between inner turns — cancel the driver.
+        owner_task.cancel()
+        if row is not None:
+            await session_leases.request_cancel(None, session.id, row.lease_id, mode)
+        await db.rollback()
+        done_waiter = asyncio.ensure_future(handle.done.wait())
+        try:
+            await asyncio.wait_for(
+                asyncio.wait(
+                    {done_waiter, owner_task}, return_when=asyncio.FIRST_COMPLETED
+                ),
+                timeout=60.0,
+            )
+        except TimeoutError:
+            logger.error(
+                "Timed out waiting for run release (session=%s)", session.id
+            )
+        finally:
+            done_waiter.cancel()
+        if not handle.done.is_set():
+            # Driver died without its release path — finish cleanup here.
+            await session_leases.release_handle(handle)
+        await db.refresh(session)
+        awaiting = _session_park_flags(session)
+        return await _stop_response(
+            db,
+            session,
+            status="cancelled",
+            interrupted=any(awaiting.values()),
+            kept=False,
             **awaiting,
         )
 

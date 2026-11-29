@@ -54,6 +54,7 @@ ZONE_EXCLUDE = {
     "internal/session/image_plan.py",  # pending image plan staging
     "internal/session/graph_state.py",  # graph invoke/state helpers shared by the HTTP-side modules
     "internal/session/guards.py",  # access guards imported by cmd/ and internal/mcp
+    "internal/session/leases.py",  # lease persistence imported by service/routes/mcp, not graph code (ADR 0067)
 }
 
 # Commit-side modules a zone file may never import — matched on the module

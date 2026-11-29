@@ -53,6 +53,7 @@ from internal.session.image_plan import (
     update_session_image_plan,
     upload_session_image,
 )
+from internal.session.leases import LeaseConflictError, session_leases
 from internal.session.nodes import angle_pick_payload, recommended_image_format
 from internal.session.previews import (
     DEFAULT_PLATFORM,
@@ -70,7 +71,6 @@ from internal.session.service import (
     run_session_turn,
     stop_session_turn,
 )
-from internal.session.turn_registry import session_turn_registry
 from internal.tools.publish import (
     PublishPreconditionError,
     execute_publish,
@@ -461,11 +461,13 @@ async def delete_session(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     session = await _require_owned_session(db, session_id, user)
-    if not await session_turn_registry.try_close(session.id):
+    try:
+        handle = await session_leases.acquire(db, session.id, kind="deleting")
+    except LeaseConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Session turn already in progress",
-        )
+        ) from exc
     try:
         await repos.lock_session_for_update(db, session.id)
         keys: list[str] | None
@@ -487,7 +489,9 @@ async def delete_session(
             except Exception:
                 logger.warning("attachment GC failed for key=%s", key, exc_info=True)
     finally:
-        session_turn_registry.reopen(session.id)
+        # The lease row died with the session's cascade; release cleans the
+        # local handle (and the row on a rolled-back delete).
+        await session_leases.release_handle(handle)
 
 
 async def _message_attachment_reachable(

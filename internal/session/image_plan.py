@@ -26,13 +26,13 @@ from internal.session.graph import (
     get_session_graph,
 )
 from internal.session.image_format import adapt_plan_to_format, plan_direction_changed
+from internal.session.leases import (
+    LeaseConflictError,
+    LeaseOp,
+    session_leases,
+)
 from internal.session.media import image_format_from_plan
 from internal.session.state import MODE_PREVIEW
-from internal.session.turn_registry import (
-    TurnEntry,
-    TurnInFlightError,
-    session_turn_registry,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -41,13 +41,13 @@ class ImageOpConflictError(RuntimeError):
     """Draft changed under an in-flight image op (ADR 0066) — caller maps to 409."""
 
 
-async def _begin_image_op(session_id: uuid.UUID) -> TurnEntry:
+async def _begin_image_op(session_id: uuid.UUID) -> LeaseOp:
     task = asyncio.current_task()
     if task is None:
         raise RuntimeError("image op requires a running asyncio task")
     try:
-        return await session_turn_registry.begin_image_op(session_id, task=task)
-    except TurnInFlightError as exc:
+        return await session_leases.begin_image_op(session_id, task=task)
+    except LeaseConflictError as exc:
         raise ValueError("Session turn already in progress") from exc
 
 
@@ -484,7 +484,7 @@ async def update_session_image_plan(
                 ),
             )
     finally:
-        await session_turn_registry.clear(session_id, entry=entry)
+        await session_leases.clear(None, session_id, entry=entry)
 
 
 async def regen_session_image(
@@ -580,7 +580,7 @@ async def regen_session_image(
                     )
             raise
     finally:
-        await session_turn_registry.clear(session_id, entry=entry)
+        await session_leases.clear(None, session_id, entry=entry)
 
 
 async def add_session_image(
@@ -593,7 +593,7 @@ async def add_session_image(
     """Add a new image slot (pending plan) → new image row + new draft."""
     if session.mode != MODE_PREVIEW:
         raise ValueError("Session is not in PREVIEW mode")
-    if session_turn_registry.is_busy(session.id):
+    if await session_leases.is_busy(session.id, db=db):
         raise ValueError("Session turn already in progress")
     await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
@@ -639,7 +639,7 @@ async def remove_session_image(
     """Remove image id from current draft media_ids → new draft (orphan row OK)."""
     if session.mode != MODE_PREVIEW:
         raise ValueError("Session is not in PREVIEW mode")
-    if session_turn_registry.is_busy(session.id):
+    if await session_leases.is_busy(session.id, db=db):
         raise ValueError("Session turn already in progress")
     await repos.lock_session_for_update(db, session.id)
     existing = await repos.get_latest_preview_draft(db, session.id)
@@ -736,4 +736,4 @@ async def upload_session_image(
                 )
             raise
     finally:
-        await session_turn_registry.clear(session_id, entry=entry)
+        await session_leases.clear(None, session_id, entry=entry)

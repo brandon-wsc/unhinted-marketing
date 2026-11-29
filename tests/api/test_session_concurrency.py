@@ -1,4 +1,4 @@
-"""Concurrent-request guards: busy turn registry + per-session row lock."""
+"""Concurrent-request guards: session lease + per-session row lock."""
 
 from __future__ import annotations
 
@@ -8,27 +8,21 @@ import uuid
 
 import pytest
 
-from internal.session.turn_registry import session_turn_registry
+from internal.session.leases import session_leases
 from tests.api.helpers import auth_header, register_user, seed_preview_session
 
 
 @pytest.fixture(autouse=True)
-async def _clear_registry():
-    session_turn_registry._entries.clear()
-    session_turn_registry._closed.clear()
+async def _clean_leases():
+    session_leases.reset_for_tests()
     yield
-    session_turn_registry._entries.clear()
-    session_turn_registry._closed.clear()
+    session_leases.reset_for_tests()
 
 
-async def _fake_busy(session_id: uuid.UUID) -> asyncio.Task:
+async def _fake_busy(db, session_id: uuid.UUID) -> asyncio.Task:
     task = asyncio.create_task(asyncio.sleep(60))
-    await session_turn_registry.begin(
-        session_id,
-        task=task,
-        pre_state={},
-        user_message_id=uuid.uuid4(),
-    )
+    await session_leases.begin(db, session_id, task=task, kind="message")
+    await db.commit()
     return task
 
 
@@ -36,7 +30,7 @@ async def _stop_fake(task: asyncio.Task, session_id: uuid.UUID) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
-    await session_turn_registry.clear(session_id)
+    await session_leases.clear(None, session_id)
 
 
 @pytest.mark.asyncio
@@ -51,7 +45,7 @@ async def test_draft_update_rejected_while_turn_busy(client, db_session) -> None
         approval_token="busy-draft-token-01",
     )
 
-    task = await _fake_busy(uuid.UUID(str(session_id)))
+    task = await _fake_busy(db_session, uuid.UUID(str(session_id)))
     try:
         res = await client.post(
             f"/api/sessions/{session_id}/draft",
@@ -103,7 +97,7 @@ async def test_delete_session_rejected_while_turn_busy(client, db_session) -> No
     headers = auth_header(data["access_token"])
     sid = uuid.UUID(str(session_id))
 
-    task = await _fake_busy(sid)
+    task = await _fake_busy(db_session, sid)
     try:
         res = await client.delete(f"/api/sessions/{session_id}", headers=headers)
         assert res.status_code == 409
@@ -131,7 +125,7 @@ async def test_media_mutation_rejected_while_turn_busy(client, db_session) -> No
     assert draft is not None and draft.media_ids
     image_id = draft.media_ids[0]
 
-    task = await _fake_busy(uuid.UUID(str(session_id)))
+    task = await _fake_busy(db_session, uuid.UUID(str(session_id)))
     try:
         res = await client.post(
             f"/api/sessions/{session_id}/media/{image_id}/remove",

@@ -14,6 +14,12 @@ from sqlalchemy.exc import InvalidRequestError
 
 from internal.llm.resolve import CompanyLlmBundle
 from internal.llm.router import LlmProviderError
+from internal.session.leases import (
+    LeaseConflictError,
+    MemoryLeaseStore,
+    PostgresLeaseStore,
+    session_leases,
+)
 from internal.session.service import (
     SessionTurnConflict,
     _invoke_graph,
@@ -22,14 +28,14 @@ from internal.session.service import (
     run_detached_turn,
     run_session_turn,
 )
-from internal.session.turn_registry import TurnInFlightError, session_turn_registry
 
 
 @pytest.fixture(autouse=True)
-async def _clear_registry():
-    session_turn_registry._entries.clear()
+async def _memory_leases():
+    session_leases.set_store(MemoryLeaseStore())
     yield
-    session_turn_registry._entries.clear()
+    session_leases.reset_for_tests()
+    session_leases.set_store(PostgresLeaseStore())
 
 
 @pytest.fixture(autouse=True)
@@ -213,8 +219,8 @@ async def test_run_session_turn_graph_error_persists_and_clears_registry() -> No
     persist.assert_awaited()
     assert persist.await_args.kwargs["provider_error"] is None
     assert "failed" in persist.await_args.kwargs["values"]["error"].lower()
-    assert session_turn_registry.get(session.id) is None
-    assert session_turn_registry.is_busy(session.id) is False
+    assert session_leases.get_local(session.id) is None
+    assert await session_leases.is_busy(session.id) is False
 
 
 @pytest.mark.asyncio
@@ -246,29 +252,26 @@ async def test_run_session_turn_clears_registry_when_session_id_expires() -> Non
     ):
         await run_session_turn(db, session, user_content="hi")
 
-    assert session_turn_registry.get(captured_id) is None
-    assert session_turn_registry.is_busy(captured_id) is False
+    assert session_leases.get_local(captured_id) is None
+    assert await session_leases.is_busy(captured_id) is False
 
 
 @pytest.mark.asyncio
-async def test_registry_second_begin_raises_in_flight() -> None:
+async def test_lease_second_begin_raises_conflict() -> None:
     session_id = uuid.uuid4()
-    entry = await session_turn_registry.begin(
-        session_id,
-        task=asyncio.current_task(),
-        pre_state={},
-        user_message_id=uuid.uuid4(),
+    await session_leases.begin(
+        None, session_id, task=asyncio.current_task(), kind="message"
     )
     try:
-        with pytest.raises(TurnInFlightError):
-            await session_turn_registry.begin(
+        with pytest.raises(LeaseConflictError):
+            await session_leases.begin(
+                None,
                 session_id,
                 task=asyncio.current_task(),
-                pre_state={},
-                user_message_id=uuid.uuid4(),
+                kind="message",
             )
     finally:
-        await session_turn_registry.clear(session_id, entry=entry)
+        await session_leases.clear(None, session_id)
 
 
 @pytest.mark.asyncio
@@ -292,13 +295,11 @@ async def test_run_session_turn_begin_race_is_busy_conflict() -> None:
             "internal.session.service.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch.object(session_turn_registry, "is_busy", return_value=False),
+        patch.object(session_leases, "is_busy", AsyncMock(return_value=False)),
         patch.object(
-            session_turn_registry,
+            session_leases,
             "begin",
-            AsyncMock(
-                side_effect=TurnInFlightError("session turn already in flight")
-            ),
+            AsyncMock(side_effect=LeaseConflictError()),
         ),
         pytest.raises(SessionTurnConflict) as exc,
     ):

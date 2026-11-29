@@ -10,6 +10,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from internal.session.leases import (
+    MemoryLeaseStore,
+    PostgresLeaseStore,
+    session_leases,
+)
 from internal.session.service import (
     SessionTurnConflict,
     choose_angle_turn,
@@ -17,15 +22,15 @@ from internal.session.service import (
     run_session_turn,
     stop_session_turn,
 )
-from internal.session.turn_registry import session_turn_registry
 
 
 @pytest.fixture(autouse=True)
-async def _clear_registry():
-    # Ensure no cross-test busy slots.
-    session_turn_registry._entries.clear()
+async def _memory_leases():
+    # Keyless lease store — no DB needed for unit-level lease checks.
+    session_leases.set_store(MemoryLeaseStore())
     yield
-    session_turn_registry._entries.clear()
+    session_leases.reset_for_tests()
+    session_leases.set_store(PostgresLeaseStore())
 
 
 def _session(*, awaiting: bool = False, turn_discard: dict | None = None) -> SimpleNamespace:
@@ -265,12 +270,7 @@ async def test_run_session_turn_rejects_when_busy() -> None:
         await asyncio.sleep(60)
 
     task = asyncio.create_task(_blocker())
-    await session_turn_registry.begin(
-        session.id,
-        task=task,
-        pre_state={},
-        user_message_id=uuid.uuid4(),
-    )
+    await session_leases.begin(None, session.id, task=task, kind="message")
     try:
         with pytest.raises(SessionTurnConflict) as exc:
             await run_session_turn(db, session, user_content="hello")
@@ -279,7 +279,7 @@ async def test_run_session_turn_rejects_when_busy() -> None:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await session_turn_registry.clear(session.id)
+        await session_leases.clear(None, session.id)
 
 
 @pytest.mark.asyncio
