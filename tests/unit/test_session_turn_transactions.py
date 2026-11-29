@@ -17,11 +17,22 @@ import pytest
 
 from internal.llm.resolve import CompanyLlmBundle
 from internal.session import service
-from internal.session.turn_registry import (
-    TurnEntry,
-    TurnInFlightError,
-    session_turn_registry,
+from internal.session.leases import (
+    LeaseConflictError,
+    LeaseHandle,
+    LeaseOp,
+    MemoryLeaseStore,
+    PostgresLeaseStore,
+    session_leases,
 )
+
+
+@pytest.fixture(autouse=True)
+async def _memory_leases():
+    session_leases.set_store(MemoryLeaseStore())
+    yield
+    session_leases.reset_for_tests()
+    session_leases.set_store(PostgresLeaseStore())
 
 
 @pytest.fixture(autouse=True)
@@ -71,37 +82,35 @@ async def test_image_op_lock_blocks_turns_and_ops() -> None:
     sid = uuid.uuid4()
     task = asyncio.current_task()
     assert task is not None
-    entry = await session_turn_registry.begin_image_op(sid, task=task)
+    entry = await session_leases.begin_image_op(sid, task=task)
     try:
         assert entry.kind == "image_op"
-        assert session_turn_registry.is_busy(sid)
-        with pytest.raises(TurnInFlightError):
-            await session_turn_registry.begin_image_op(sid, task=task)
-        with pytest.raises(TurnInFlightError):
-            await session_turn_registry.begin(
-                sid, task=task, pre_state={}, user_message_id=uuid.uuid4()
-            )
+        assert await session_leases.is_busy(sid)
+        with pytest.raises(LeaseConflictError):
+            await session_leases.begin_image_op(sid, task=task)
+        with pytest.raises(LeaseConflictError):
+            await session_leases.begin(None, sid, task=task, kind="message")
     finally:
-        await session_turn_registry.clear(sid, entry=entry)
-    assert not session_turn_registry.is_busy(sid)
+        await session_leases.clear(None, sid, entry=entry)
+    assert not await session_leases.is_busy(sid)
 
 
 @pytest.mark.asyncio
 async def test_stop_does_not_cancel_image_op() -> None:
     """ADR 0066 — POST /stop against an image_op is busy, not a cancel."""
     sid = uuid.uuid4()
-    entry = TurnEntry(
-        task=asyncio.current_task(),
-        pre_state={},
-        user_message_id=uuid.uuid4(),
-        message_ids=[],
-        kind="image_op",
+    task = asyncio.current_task()
+    assert task is not None
+    handle = LeaseHandle(
+        session_id=sid, lease_id=uuid.uuid4(), kind="image_op", grant_id=None
     )
-    session_turn_registry._entries[sid] = entry
+    op = LeaseOp(task=task, kind="image_op", lease=handle)
+    handle.op = op
+    session_leases._local[sid] = handle
     try:
         session = SimpleNamespace(id=sid)
         with pytest.raises(service.SessionTurnConflict):
             await service.stop_session_turn(AsyncMock(), session, mode="discard")
-        assert not entry.task.cancelled()
+        assert not task.cancelled()
     finally:
-        del session_turn_registry._entries[sid]
+        del session_leases._local[sid]

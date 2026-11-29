@@ -1,6 +1,6 @@
 # ADR 0067 — Multi-replica coordination: Postgres session leases and Redis pub/sub event bus
 
-- **Status:** Proposed
+- **Status:** Accepted (slices 1–2 shipped; slice 3 queued)
 - **Date:** 2026-11-28
 - **Supersedes:** —
 - **Amends:** — (completes the multi-replica follow-ups named in [ADR 0065](./0065-shared-state-backends.md) and [ADR 0066](./0066-short-lived-db-transactions.md))
@@ -34,9 +34,13 @@ Keeping ADR 0065 §3 ("Redis holds non-authoritative state only"), all authorita
 
 - **Unified operation kinds:** `Turn` (`message` / `resume_image` / `choose_angle`), `Image Operation` (`image_op`), `MCP Run` (`mcp_run`), and `Deleting` (`deleting`).
 - **Heartbeat + TTL:** active leases carry a 45 s TTL renewed every ~15 s while the operation runs. An expired lease (`expires_at < now()`) is treated as dead and can be atomically overwritten/reclaimed by subsequent requests; combined with ADR 0066 (Tx1 commits `user_msg`, Tx3 flips parked flags), a crashed replica leaves the session in a consistent idle/parked state.
-- **Cross-replica `Stop` preserves the synchronous REST contract (ADR 0004 / 0035):** Tx1 persists the discard/restore compensation anchor (`pre_state`, `message_ids`, `parked_restore`, `pre_mode`, `accepted_revision`) on the lease. When `POST /stop` lands on Replica B while Replica A holds the lease, Replica B stamps `cancel_requested_at` + `cancel_mode` in Postgres, publishes a wakeup signal over `EventTransport`, releases its DB connection, and waits for Replica A to compensate and release the lease before returning `{status: "cancelled", preview, ...}`. If Replica A is dead or times out, Replica B executes compensation from the persisted anchor.
-- **`MCP Run` owns a single `Session Lease`:** MCP tools acquire a `Session Lease` (with `grant_id`) before returning `TurnStarted` and reuse it across `auto=true` sub-turns, eliminating `_pending_turns` and the `create_task` → `begin()` race. `GRANT_MAX_CONCURRENT` is enforced by counting active leases for `grant_id` in Postgres; `cancel_post_draft` cancels both the outer auto-driver and active inner turn via the same lease cancel path.
-- **Graceful shutdown:** API lifespan `finally` cancels local in-flight tasks within a bounded grace window (5–10 s) and releases leases owned by the shutting-down replica without deleting `user_msg` or clearing parked flags, avoiding a 45 s stall on rolling deploys.
+- **Cross-replica `Stop` preserves the synchronous REST contract (ADR 0004 / 0035):** Tx1 persists the discard/restore compensation anchor (`pre_state`, `message_ids`, `parked_restore`, `pre_mode`, `accepted_revision`) on the lease. When `POST /stop` lands on Replica B while Replica A holds the lease, Replica B stamps `cancel_requested_at` + `cancel_mode` in Postgres, publishes a wakeup signal over `EventTransport` (`cancel:{session_id}` channel), releases its DB connection, and waits for Replica A to compensate and release the lease before returning `{status: "cancelled", preview, ...}`. If Replica A is dead or times out, Replica B executes compensation from the persisted anchor.
+  - `image_op` / `deleting` leases are never cancel targets — `POST /stop` answers 409 busy regardless of which replica owns them (ADR 0066).
+  - A lease already expired when `stop` lands is reaped, not compensated — ADR 0066 Tx1/Tx3 crash semantics already left `user_msg` and parked flags consistent, so the request follows the ordinary idle/parked path.
+  - The waiter takes over at the first of: lease release, `expires_at <= now()` (owner missed a heartbeat), or the 60 s hard cap — takeover atomically deletes the row and runs the persisted anchor.
+  - **Tx3 `lease_id` fencing:** `persist_after_invoke` verifies the op's `lease_id` still owns the row (and is un-cancelled) before committing — a zombie owner can never overwrite takeover-compensated state.
+- **`MCP Run` owns a single `Session Lease`:** MCP tools acquire a `Session Lease` (with `grant_id`) before returning `TurnStarted` and reuse it across `auto=true` sub-turns — inner turns borrow the outer lease (`inner` ops update and clear the row's compensation anchor rather than inserting a new row), eliminating `_pending_turns` and the `create_task` → `begin()` race. `GRANT_MAX_CONCURRENT` is enforced atomically: `start_post_draft` takes a per-grant `pg_advisory_xact_lock` and counts active `grant_id` leases in the same short transaction that creates the session + lease, so concurrent starts cannot race or orphan sessions. `cancel_post_draft` cancels both the outer auto-driver and the active inner turn via the same lease cancel path, then discards a re-parked draft in a second pass (the MCP two-step contract; Web `POST /stop` stays single-step).
+- **Graceful shutdown:** API lifespan `finally` cancels local in-flight tasks within a bounded grace window and releases leases owned by the shutting-down replica without deleting `user_msg` or clearing parked flags, avoiding a 45 s stall on rolling deploys. `Image Operation` work gets an 8 s grace window to finish paid generation before cancellation (orphan cleanup still applies); LLM `Turn` / `MCP Run` tasks are cancelled immediately, and an interrupted `MCP Run` persists a retryable `mcp_turn_error` so `get_post_draft` reports `failed` instead of a misleading `awaiting_reply`/stale `ready`.
 
 ### 3. Ephemeral fan-out behind an `EventTransport` compatibility layer
 
@@ -55,9 +59,9 @@ Keeping ADR 0065 §3 ("Redis holds non-authoritative state only"), all authorita
 ### 5. Delivery slices & explicit non-goals
 
 Landed in three incremental PRs:
-1. **PR 1 (this ADR):** `EventTransport` compatibility layer (`MemoryEventTransport` / `RedisEventTransport`), multi-worker startup guard, compose `REDIS_URL` + `--profile redis`, `CONTEXT.md` glossary.
-2. **PR 2:** `session_leases` migration, Postgres `Session Lease` + cross-replica `Stop`, `MCP Run` unification, graceful shutdown lease release.
-3. **PR 3:** Global `QUESTION_RUN_MAX_CONCURRENCY` cap in `claim_next_job`.
+1. **PR 1 (shipped):** `EventTransport` compatibility layer (`MemoryEventTransport` / `RedisEventTransport`), multi-worker startup guard, compose `REDIS_URL` + `--profile redis`, `CONTEXT.md` glossary.
+2. **PR 2 (shipped):** `session_leases` migration, `internal/session/leases.py` (`SessionLeaseManager` + `PostgresLeaseStore`; `MemoryLeaseStore` is a keyless unit-test seam) replacing `turn_registry.py`, cross-replica `Stop` (cancel stamp + `cancel:{session_id}` wakeup + heartbeat fallback + anchor takeover), `lease_id` Tx3 fencing, `MCP Run` unification (`_pending_turns` removed; per-grant advisory lock + lease count), graceful shutdown lease release.
+3. **PR 3 (queued):** Global `QUESTION_RUN_MAX_CONCURRENCY` cap in `claim_next_job`.
 
 Non-goals (deferred to separate PRs per ADR 0066 §6): splitting `execute_publish` (`PUBLISH_INFLIGHT`) and splitting worker `question_graph` transactions.
 
@@ -72,5 +76,5 @@ Non-goals (deferred to separate PRs per ADR 0066 §6): splitting `execute_publis
 
 - Single-replica on-prem installs continue to run with zero Redis dependency (`REDIS_URL` unset).
 - Multi-replica deployments (cloud or high-concurrency on-prem with `--profile redis` / external Redis) run one unified code path with `O(replicas)` Redis pub/sub connections.
-- Until PR 2 lands, `REDIS_URL` shares rate limits, TTL caches, and SSE fan-out across replicas; full multi-replica turn ownership / Stop / MCP concurrency completes with PR 2.
+- With slices 1–2 landed, `REDIS_URL` shares rate limits, TTL caches, SSE fan-out, and cancel wakeups across replicas while Postgres `session_leases` carries authoritative turn ownership / Stop / MCP concurrency; only the global question-run cap (slice 3) remains process-local.
 - Domain terms (`Deployment Mode`, `Scale Topology`, `Session Lease`, `Turn`, `Image Operation`, `MCP Run`) are recorded in `CONTEXT.md`.

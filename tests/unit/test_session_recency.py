@@ -11,15 +11,20 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from internal.memory.repos import touch_session
+from internal.session.leases import (
+    MemoryLeaseStore,
+    PostgresLeaseStore,
+    session_leases,
+)
 from internal.session.service import _persist_after_invoke, run_session_turn
-from internal.session.turn_registry import session_turn_registry
 
 
 @pytest.fixture(autouse=True)
-async def _clear_registry():
-    session_turn_registry._entries.clear()
+async def _memory_leases():
+    session_leases.set_store(MemoryLeaseStore())
     yield
-    session_turn_registry._entries.clear()
+    session_leases.reset_for_tests()
+    session_leases.set_store(PostgresLeaseStore())
 
 
 def _session(*, updated_at: datetime) -> SimpleNamespace:
