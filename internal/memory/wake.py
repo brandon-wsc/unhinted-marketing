@@ -23,6 +23,8 @@ environment). Neither is required for delivery — the sweep always runs.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import socket
 from collections.abc import Callable
@@ -45,6 +47,15 @@ _KICKS_KEY = "wake_kick_services"
 _REDIS_ENQUEUE_KEY = "wake_redis_enqueue"
 
 _KICK_URLS = {"worker": "worker_kick_url", "scheduler": "scheduler_kick_url"}
+
+KICK_TOKEN_HEADER = "x-kick-token"
+
+
+def kick_token() -> str:
+    """Shared-secret proof for ``POST /kick`` (ADR 0069)."""
+    return hmac.new(
+        settings.jwt_secret.encode(), b"unhinted-kick-v1", hashlib.sha256
+    ).hexdigest()
 
 
 def _sync_session(db) -> Session:
@@ -157,7 +168,15 @@ async def _post_kick(client: httpx.AsyncClient, url: str) -> None:
         if delay:
             await asyncio.sleep(delay)
         try:
-            await client.post(url, timeout=10.0)
+            resp = await client.post(
+                url, timeout=10.0, headers={KICK_TOKEN_HEADER: kick_token()}
+            )
+            if resp.status_code != 202:
+                logger.warning(
+                    "kick to %s got status %s — the listener refused it; the sweep backstop covers delivery",
+                    url,
+                    resp.status_code,
+                )
             return
         except httpx.HTTPError as exc:
             if attempt == len(_KICK_BACKOFF_SECONDS):
@@ -206,7 +225,7 @@ async def wait_for_trigger(
 
 
 def make_kick_app(wake_cb: Callable[[], None]):
-    """ASGI app: `POST /kick` only — no body, no params, ever (ADR 0058 §6)."""
+    """ASGI app: `POST /kick` only — no body, no params, ever (ADR 0058 §5)."""
 
     async def app(scope, receive, send):
         ok = (
@@ -214,6 +233,10 @@ def make_kick_app(wake_cb: Callable[[], None]):
             and scope["method"] == "POST"
             and scope["path"] == "/kick"
         )
+        if ok:
+            headers = dict(scope.get("headers") or [])
+            provided = headers.get(KICK_TOKEN_HEADER.encode(), b"")
+            ok = hmac.compare_digest(provided, kick_token().encode())
         if ok:
             wake_cb()
         # Drain the request body — kicks carry none, but ASGI requires
@@ -240,7 +263,7 @@ def make_kick_app(wake_cb: Callable[[], None]):
 async def serve_kick(
     port: int, wake_cb: Callable[[], None]
 ) -> tuple[uvicorn.Server, asyncio.Task]:
-    """Kick listener — holds no DB session; internal ingress is the boundary.
+    """Kick listener — holds no DB session; internal ingress plus the ADR 0069 token is the boundary.
 
     Returns ``(server, serve_task)``; callers set ``server.should_exit`` and
     await the task to shut down.

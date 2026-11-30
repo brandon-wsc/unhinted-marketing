@@ -60,7 +60,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0055](./0055-self-service-change-password.md) | Self-service change password (verify current first, two-step UI) | Accepted |
 | [0056](./0056-mcp-personal-access-tokens.md) | Personal access tokens for headless MCP clients | Accepted |
 | [0057](./0057-thread-recap-summary.md) | Rolling thread recap for long sessions | Accepted |
-| [0058](./0058-service-wake-hints.md) | Service wake hints: LISTEN/NOTIFY + HTTP kick; polls → backstop sweeps | Proposed |
+| [0058](./0058-service-wake-hints.md) | Service wake hints: LISTEN/NOTIFY + HTTP kick; polls → backstop sweeps | Proposed (§5 token decision taken by 0069) |
 | [0059](./0059-release-branches-demo-track-split.md) | Release branches off `main` on demand; hosted demo on releases, NAS/local on `main` | Accepted |
 | [0060](./0060-langchain-inner-harness.md) | LangChain inner harness; supersedes the Pydantic AI loop | Accepted (§1 no-nested-graph clause superseded by 0061) |
 | [0061](./0061-create-agent-inner-loop.md) | `create_agent` inner loop — leaf graph, ToolStrategy, closure deps | Accepted |
@@ -71,6 +71,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0066](./0066-short-lived-db-transactions.md) | Short-lived DB transactions — no conn/lock held across external I/O | Proposed |
 | [0067](./0067-multi-replica-coordination.md) | Multi-replica coordination — Postgres session leases and Redis pub/sub event bus | Proposed |
 | [0068](./0068-job-queue-abstraction.md) | Job queue abstraction — Postgres default + portable high-concurrency seam | Proposed |
+| [0069](./0069-kick-shared-secret.md) | Kick listener shared-secret token — amends 0058's deferred optional token | Accepted |
 | [0070](./0070-invite-preview-masks-email.md) | Invite preview masks the bound email | Accepted |
 
 ## Format
