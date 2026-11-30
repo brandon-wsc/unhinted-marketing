@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "@/components/auth-layout";
@@ -27,18 +27,14 @@ export function LoginPage() {
   const inviteToken = inviteTokenFromPath(nextPath);
   const { preview, status: previewStatus } = useInvitePreview(inviteToken);
   const invitePending = Boolean(inviteToken) && previewStatus === "loading";
-  const emailLocked = previewStatus === "ok" && Boolean(preview);
+  const inviteActive = previewStatus === "ok" && Boolean(preview);
   const registerHref =
     nextPath === "/" ? "/register" : `/register?next=${encodeURIComponent(nextPath)}`;
-  const [email, setEmail] = useState(() => (inviteToken ? "" : (getRememberedUser()?.email ?? "")));
+  const [email, setEmail] = useState(() => getRememberedUser()?.email ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const { fieldErrors, clearFieldError, applyFieldErrors } = useFieldErrors();
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (preview?.email) setEmail(preview.email);
-  }, [preview]);
 
   // On-prem first run: no accounts exist yet — send visitors to the wizard.
   if (!setupLoading && setupStatus?.setup_required) {
@@ -63,7 +59,7 @@ export function LoginPage() {
     if (!applyFieldErrors(errors)) return;
     setSubmitting(true);
     try {
-      await login(emailLocked && preview ? preview.email : email, password);
+      await login(email, password);
       navigate(nextPath, { replace: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : t("errors.loginFailed");
@@ -74,7 +70,7 @@ export function LoginPage() {
   }
 
   const subtitle =
-    emailLocked && preview
+    inviteActive && preview
       ? t("auth.login.subtitleInvite", { email: preview.email, company: preview.company_name })
       : t("auth.login.subtitle");
 
@@ -113,7 +109,7 @@ export function LoginPage() {
               clearFieldError("email");
             }}
             autoComplete="email"
-            readOnly={emailLocked || invitePending}
+            readOnly={invitePending}
             required
             aria-invalid={Boolean(fieldErrors.email)}
             aria-describedby={fieldErrors.email ? "email-error" : undefined}

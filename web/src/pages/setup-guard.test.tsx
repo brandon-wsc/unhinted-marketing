@@ -62,7 +62,7 @@ describe("on-prem auth gating (ADR 0026)", () => {
   beforeEach(() => {
     apiGetInvitePreview.mockReset();
     apiGetInvitePreview.mockResolvedValue({
-      email: "ada@example.com",
+      email: "a***@example.com",
       company_name: "Test Co",
     });
     registerMock.mockReset();
@@ -89,7 +89,7 @@ describe("on-prem auth gating (ADR 0026)", () => {
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByDisplayValue("ada@example.com");
+    await screen.findByLabelText("common.email");
     expect(screen.getByText("auth.login.registerLink")).toBeInTheDocument();
   });
 
@@ -132,7 +132,8 @@ describe("on-prem auth gating (ADR 0026)", () => {
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByDisplayValue("ada@example.com");
+    const emailInput = await screen.findByLabelText("common.email");
+    await user.type(emailInput, "ada@example.com");
     await user.type(screen.getByLabelText("auth.register.displayName"), "Ada");
     await user.type(screen.getByLabelText("auth.register.passwordHint"), "password123");
     await user.type(screen.getByLabelText("auth.register.confirmPassword"), "password123");

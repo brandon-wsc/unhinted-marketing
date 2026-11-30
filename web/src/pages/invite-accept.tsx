@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/auth-context";
 import { ApiStatusError, apiAcceptInvite } from "@/features/company-settings/api";
 import { useInvitePreview } from "@/features/company-settings/use-invite-preview";
-import { emailsMatch } from "@/lib/simple-email";
 
 type InviteView = "ready" | "mismatch" | "conflict" | "invalid";
 
@@ -41,7 +40,6 @@ export function InviteAcceptPage() {
     email: preview?.email ?? "",
     company: preview?.company_name ?? "",
   };
-  const emailMismatch = Boolean(user && preview && !emailsMatch(user.email, preview.email));
 
   async function onJoin() {
     if (!token) return;
@@ -102,7 +100,7 @@ export function InviteAcceptPage() {
     );
   }
 
-  if (view === "mismatch" || emailMismatch) {
+  if (view === "mismatch") {
     return (
       <AuthLayout title={t("invite.mismatchTitle")}>
         <div className="space-y-4">
