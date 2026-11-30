@@ -16,7 +16,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0010](./0010-org-membership-invites-and-shared-assets.md) | Org membership, invite links, shared-asset scope | Accepted (§4 amended by 0013; §2 by 0014) |
 | [0011](./0011-knowledge-commit-without-llm.md) | Knowledge commit without LLM (K6 Approvals) | Accepted |
 | [0013](./0013-invite-accept-replaces-bootstrap-org.md) | Invite accept replaces bootstrap solo org | Accepted (amended by 0015) |
-| [0014](./0014-invite-public-preview.md) | Public invite preview (email + company name) | Accepted |
+| [0014](./0014-invite-public-preview.md) | Public invite preview (email + company name) | Accepted (email masked by 0070) |
 | [0015](./0015-invite-rehome-solo-products.md) | Solo-org invite accept rehomes products to Mine | Accepted |
 | [0016](./0016-queue-send-while-turn-in-flight.md) | Queue send while a turn is in flight | Accepted (§6 superseded by 0031) |
 | [0017](./0017-session-fork.md) | Session fork (branch a chat at an assistant message) | Accepted (shared media keys: 0024 GC) |
@@ -71,6 +71,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0066](./0066-short-lived-db-transactions.md) | Short-lived DB transactions — no conn/lock held across external I/O | Proposed |
 | [0067](./0067-multi-replica-coordination.md) | Multi-replica coordination — Postgres session leases and Redis pub/sub event bus | Proposed |
 | [0068](./0068-job-queue-abstraction.md) | Job queue abstraction — Postgres default + portable high-concurrency seam | Proposed |
+| [0070](./0070-invite-preview-masks-email.md) | Invite preview masks the bound email | Accepted |
 
 ## Format
 

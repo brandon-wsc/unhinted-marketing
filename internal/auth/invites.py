@@ -14,6 +14,17 @@ def normalize_invite_email(email: str) -> str:
     return email.strip().lower()
 
 
+def mask_invite_email(email: str) -> str:
+    """Public-preview form of the bound address (ADR 0070): first character of
+    the local part, then ``***``, then the full domain. The invitee recognises
+    their own address from the hint; a leaked link no longer hands out the
+    email an accept would be bound to."""
+    local, sep, domain = email.partition("@")
+    if not sep or not local:
+        return "***"
+    return f"{local[0]}***@{domain}"
+
+
 def generate_invite_token() -> str:
     return secrets.token_urlsafe(48)
 

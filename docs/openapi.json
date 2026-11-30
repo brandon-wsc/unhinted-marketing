@@ -9882,7 +9882,8 @@
           "email",
           "company_name"
         ],
-        "title": "OrgInvitePreviewResponse"
+        "title": "OrgInvitePreviewResponse",
+        "description": "ADR 0070: email is the masked hint (j***@acme.com), never the bound address."
       },
       "OrganizationSummary": {
         "properties": {
