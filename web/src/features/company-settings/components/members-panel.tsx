@@ -366,12 +366,15 @@ export function MembersPanel({
           </TableHeader>
           <TableBody>
             {members.map((member) => (
-              <TableRow key={member.user_id}>
+              <TableRow
+                key={member.user_id}
+                className="cursor-pointer"
+                onClick={() => openMemberDetail(member)}
+              >
                 <TableCell className="max-w-72">
                   <button
                     type="button"
-                    onClick={() => openMemberDetail(member)}
-                    className="w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span className="block truncate font-medium">{member.display_name}</span>
                     <span className="block truncate text-sm text-muted-foreground">
