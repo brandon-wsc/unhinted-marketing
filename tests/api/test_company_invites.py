@@ -82,7 +82,8 @@ async def test_preview_invite_is_public(client: AsyncClient) -> None:
     res = await client.get(f"/api/invites/{token}")
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body == {"email": invite_email, "company_name": "Harbour Co"}
+    assert body == {"email": f"{invite_email[0]}***@example.com", "company_name": "Harbour Co"}
+    assert invite_email not in res.text
 
 
 @pytest.mark.asyncio
