@@ -39,9 +39,14 @@ class Settings(BaseSettings):
 
     # ADR 0065 — shared-state backend. Unset → in-process memory backends
     # (on-prem single-container default). Set → Redis
-    # (e.g. redis://:pass@host:6379/0); only non-authoritative state lives
-    # there — caches and rate-limit windows, never Postgres's job.
+    # (e.g. redis://:pass@host:6379/0); non-authoritative state lives
+    # there — caches, rate-limit windows — and, when
+    # JOB_QUEUE_BACKEND=redis, the job queue itself (ADR 0068 amends 0065 §3).
     redis_url: str | None = None
+
+    # ADR 0068 — background job queue backend (postgres default; redis reserved
+    # for Redis Streams high-concurrency cloud path).
+    job_queue_backend: Literal["postgres", "redis"] = "postgres"
 
     # Auth rate limit (sliding window per client IP; shared via Redis when
     # REDIS_URL is set)
@@ -113,6 +118,9 @@ class Settings(BaseSettings):
     # Question worker graph (ADR 0018)
     question_dedupe_days: int = 7
     question_run_max_concurrency: int = 2
+    # ADR 0068 — parallel drain loops per worker process; safe for every
+    # backend (Postgres claims serialize on SKIP LOCKED + the advisory cap).
+    worker_concurrency: int = 1
     question_run_stale_minutes: int = 8
     news_promote_trends_rank_max: int = 10
     news_promote_window_hours: int = 24

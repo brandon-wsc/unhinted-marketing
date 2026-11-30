@@ -25,6 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from internal.config import settings
+from internal.jobs.queue import (
+    JOB_LEASE_MINUTES,
+    JOB_RETRY_BASE_SECONDS,
+    JOB_RETRY_MAX_SECONDS,
+    KIND_QUESTIONS,
+)
 from internal.memory.embeddings import embed_texts
 from internal.memory.models import (
     Attachment,
@@ -2218,9 +2224,6 @@ async def list_all_media_refs(db: AsyncSession) -> list[str]:
 
 # --- Job queue (ADR 0039) ---------------------------------------------------
 
-_JOB_RETRY_BASE_SECONDS = 30
-_JOB_RETRY_MAX_SECONDS = 1800
-_JOB_LEASE_MINUTES = 15
 _QUESTIONS_CLAIM_LOCK_KEY = "job_claim:questions"
 
 
@@ -2229,7 +2232,7 @@ async def _due_questions_exists(db: AsyncSession) -> bool:
         await db.scalar(
             select(Job.id)
             .where(
-                Job.kind == "questions",
+                Job.kind == KIND_QUESTIONS,
                 Job.status == "pending",
                 Job.run_after <= func.now(),
             )
@@ -2241,13 +2244,13 @@ async def _due_questions_exists(db: AsyncSession) -> bool:
 
 async def _live_question_job_count(db: AsyncSession) -> int:
     """Running ``questions`` jobs whose lease has not expired (DB clock)."""
-    cutoff = func.now() - timedelta(minutes=_JOB_LEASE_MINUTES)
+    cutoff = func.now() - timedelta(minutes=JOB_LEASE_MINUTES)
     return int(
         await db.scalar(
             select(func.count())
             .select_from(Job)
             .where(
-                Job.kind == "questions",
+                Job.kind == KIND_QUESTIONS,
                 Job.status == "running",
                 Job.locked_at >= cutoff,
             )
@@ -2295,7 +2298,7 @@ async def enqueue_job(
             kind=kind,
             payload=payload or {},
             dedupe_key=dedupe_key,
-            run_after=run_after or datetime.now(UTC),
+            run_after=run_after or func.now(),
             max_attempts=max_attempts,
         )
         .on_conflict_do_nothing(index_elements=["dedupe_key"])
@@ -2381,8 +2384,8 @@ async def finish_job(
     elif job.attempts < job.max_attempts:
         job.status = "pending"
         delay = min(
-            _JOB_RETRY_BASE_SECONDS * 2 ** (job.attempts - 1),
-            _JOB_RETRY_MAX_SECONDS,
+            JOB_RETRY_BASE_SECONDS * 2 ** (job.attempts - 1),
+            JOB_RETRY_MAX_SECONDS,
         )
         job.run_after = datetime.now(UTC) + timedelta(seconds=delay)
         job.error = (error or "")[:500] or None
@@ -2392,7 +2395,7 @@ async def finish_job(
         job.status = "failed"
         job.error = (error or "")[:500] or None
     await db.flush()
-    if job.kind == "questions" and await _due_questions_exists(db):
+    if job.kind == KIND_QUESTIONS and await _due_questions_exists(db):
         # ADR 0067 §4
         from internal.memory import wake
 
@@ -2401,7 +2404,7 @@ async def finish_job(
 
 
 async def reclaim_stale_jobs(
-    db: AsyncSession, *, older_than_minutes: int = _JOB_LEASE_MINUTES
+    db: AsyncSession, *, older_than_minutes: int = JOB_LEASE_MINUTES
 ) -> int:
     """Return ``running`` jobs whose lease expired to ``pending``.
 
@@ -2428,7 +2431,7 @@ async def has_live_questions_job(
     *,
     company_id: uuid.UUID,
     exclude_job_id: uuid.UUID | None = None,
-    lease_minutes: int = _JOB_LEASE_MINUTES,
+    lease_minutes: int = JOB_LEASE_MINUTES,
 ) -> bool:
     """True when a ``questions`` job for the company is queued or executing.
 

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.deps import bearer_scheme, get_current_user, resolve_current_user
 from internal.auth.org import member_publish_requires_approval
+from internal.jobs import JobSpec, get_job_queue
 from internal.media.gc import collect_session_store_keys, reclaim_unreferenced_keys
 from internal.media.storage import (
     MediaStorageError,
@@ -35,6 +36,7 @@ from internal.media.storage import (
 )
 from internal.memory import repos
 from internal.memory.database import get_db, open_session
+from internal.memory.document_ingest import ATTACHMENT_INGEST_KIND
 from internal.memory.models import (
     Attachment,
     AttachmentSession,
@@ -1161,7 +1163,7 @@ _ATTACHMENT_CONTENT_TYPES = {
 }
 # ADR 0047 §12 — spreadsheets stay product-path only; steer, never ingest.
 _ATTACHMENT_SPREADSHEET_EXTS = {".csv", ".xlsx"}
-_ATTACHMENT_INGEST_KIND = "attachment_ingest"
+_ATTACHMENT_INGEST_KIND = ATTACHMENT_INGEST_KIND
 
 
 def _attachment_out(row: Attachment) -> AttachmentOut:
@@ -1276,11 +1278,13 @@ async def post_session_attachment(
     )
     db.add(attachment)
     db.add(AttachmentSession(attachment_id=attachment_id, session_id=session.id))
-    await repos.enqueue_job(
+    await get_job_queue().enqueue(
         db,
-        kind=_ATTACHMENT_INGEST_KIND,
-        payload={"attachment_id": str(attachment_id)},
-        dedupe_key=f"{_ATTACHMENT_INGEST_KIND}:{attachment_id}",
+        JobSpec(
+            kind=_ATTACHMENT_INGEST_KIND,
+            payload={"attachment_id": str(attachment_id)},
+            dedupe_key=f"{_ATTACHMENT_INGEST_KIND}:{attachment_id}",
+        ),
     )
     await db.commit()
     await db.refresh(attachment)

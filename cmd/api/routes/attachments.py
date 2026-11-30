@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.deps import get_current_user
+from internal.jobs import JobSpec, get_job_queue
 from internal.media.storage import (
     MediaStorageError,
     attachment_transcript_key,
@@ -26,6 +27,7 @@ from internal.media.storage import (
 )
 from internal.memory import repos
 from internal.memory.database import get_db
+from internal.memory.document_ingest import ATTACHMENT_INGEST_KIND
 from internal.memory.models import Attachment, User
 from schemas.session import AttachmentOut, AttachmentTranscriptRequest
 
@@ -158,11 +160,13 @@ async def post_attachment_transcript(
     # would stop the client's ingest poll and admit duplicate transcripts.
     attachment.status = "pending"
     attachment.error = None
-    await repos.enqueue_job(
+    await get_job_queue().enqueue(
         db,
-        kind="attachment_ingest",
-        payload={"attachment_id": str(attachment_id)},
-        dedupe_key=f"attachment_ingest:{attachment_id}:transcript",
+        JobSpec(
+            kind=ATTACHMENT_INGEST_KIND,
+            payload={"attachment_id": str(attachment_id)},
+            dedupe_key=f"{ATTACHMENT_INGEST_KIND}:{attachment_id}:transcript",
+        ),
     )
     await db.commit()
     return AttachmentOut.model_validate(attachment)

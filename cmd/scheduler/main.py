@@ -16,8 +16,9 @@ from datetime import UTC, datetime, timedelta
 
 from internal.config import settings
 from internal.instance.config import InstanceSnapshot, load_snapshot
+from internal.jobs import JobSpec, get_job_queue
 from internal.memory.database import open_session
-from internal.memory.repos import enqueue_job, list_companies
+from internal.memory.repos import list_companies
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -41,9 +42,12 @@ def _tick_bucket(interval_seconds: int) -> str:
 async def _enqueue_hot_search_cycle(snap: InstanceSnapshot) -> None:
     """Hot tick: one ingest job + one promote job per interval bucket."""
     bucket = _tick_bucket(snap.scheduler_hot_search_interval_minutes * 60)
+    queue = get_job_queue()
     async with open_session() as db:
         for kind in ("hot_search", "promote_signals"):
-            job = await enqueue_job(db, kind=kind, dedupe_key=f"{kind}:{bucket}")
+            job = await queue.enqueue(
+                db, JobSpec(kind=kind, dedupe_key=f"{kind}:{bucket}")
+            )
             if job is not None:
                 logger.info("enqueued %s job %s (bucket %s)", kind, job.id, bucket)
         await db.commit()
@@ -59,17 +63,20 @@ async def _enqueue_questions_cycle(snap: InstanceSnapshot, force: bool = False) 
     """Questions tick: one job per company; the jitter becomes ``run_after``."""
     bucket = _tick_bucket(snap.scheduler_questions_interval_hours * 3600)
     now = datetime.now(UTC)
+    queue = get_job_queue()
     async with open_session() as db:
         companies = await list_companies(db)
         queued = 0
         for company in companies:
             jitter = 0 if force else _company_jitter_seconds(company.id)
-            job = await enqueue_job(
+            job = await queue.enqueue(
                 db,
-                kind="questions",
-                payload={"company_id": str(company.id)},
-                dedupe_key=f"questions:{company.id}:{bucket}",
-                run_after=now + timedelta(seconds=jitter),
+                JobSpec(
+                    kind="questions",
+                    payload={"company_id": str(company.id)},
+                    dedupe_key=f"questions:{company.id}:{bucket}",
+                    run_after=now + timedelta(seconds=jitter),
+                ),
             )
             if job is not None:
                 queued += 1

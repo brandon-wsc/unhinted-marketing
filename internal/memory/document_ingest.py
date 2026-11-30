@@ -27,12 +27,13 @@ from botocore.exceptions import ClientError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from internal.jobs import JobSpec, get_job_queue
 from internal.media.storage import (
     MediaStorageError,
     attachment_transcript_key,
     get_bytes,
 )
-from internal.memory import embeddings, repos
+from internal.memory import embeddings
 from internal.memory.document_chunk import (
     ChunkConfig,
     chunk_blocks,
@@ -189,12 +190,14 @@ async def _embed_missing_chunks(db: AsyncSession, chunks: list[DocumentChunk]) -
 async def _enqueue_embed_job(
     db: AsyncSession, attachment_id: uuid.UUID, *, embed_round: int, delay: timedelta | None = None
 ) -> None:
-    await repos.enqueue_job(
+    await get_job_queue().enqueue(
         db,
-        kind=ATTACHMENT_EMBED_KIND,
-        payload={"attachment_id": str(attachment_id), "embed_round": embed_round},
-        dedupe_key=_attachment_embed_dedupe_key(attachment_id, embed_round),
-        run_after=datetime.now(UTC) + delay if delay is not None else None,
+        JobSpec(
+            kind=ATTACHMENT_EMBED_KIND,
+            payload={"attachment_id": str(attachment_id), "embed_round": embed_round},
+            dedupe_key=_attachment_embed_dedupe_key(attachment_id, embed_round),
+            run_after=datetime.now(UTC) + delay if delay is not None else None,
+        ),
     )
 
 

@@ -74,6 +74,9 @@ API replica.
    a cache miss or a fail-open allow, logged, never an exception into the
    request path. Authoritative state — turn ownership, parked-gate flags,
    approval tokens, pending-turn tracking — is out of scope by design.
+   *(Amended by [ADR 0068](./0068-job-queue-abstraction.md): under
+   `JOB_QUEUE_BACKEND=redis`, Redis additionally holds authoritative
+   queue dispatch state; domain records stay Postgres-authoritative.)*
 
 4. **Consumers wired now.** `enforce_auth_rate_limit` /
    `enforce_invite_rate_limit` / `enforce_byok_probe_rate_limit` become
