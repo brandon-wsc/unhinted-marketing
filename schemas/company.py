@@ -166,6 +166,8 @@ class OrgInviteListResponse(BaseModel):
 
 
 class OrgInvitePreviewResponse(BaseModel):
+    """ADR 0070: email is the masked hint (j***@acme.com), never the bound address."""
+
     email: EmailStr
     company_name: str
 

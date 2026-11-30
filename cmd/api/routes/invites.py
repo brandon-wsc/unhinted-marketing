@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.deps import get_current_user
-from internal.auth.invites import hash_invite_token, normalize_invite_email
+from internal.auth.invites import hash_invite_token, mask_invite_email, normalize_invite_email
 from internal.config import settings
 from internal.memory.database import get_db
 from internal.memory.models import OrgInvite, User
@@ -41,7 +41,7 @@ async def preview_company_invite(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> OrgInvitePreviewResponse:
     invite = await _pending_invite(db, token)
-    return OrgInvitePreviewResponse(email=invite.email, company_name=invite.organization.name)
+    return OrgInvitePreviewResponse(email=mask_invite_email(invite.email), company_name=invite.organization.name)
 
 
 @router.post("/{token}/accept", response_model=OrgInviteAcceptResponse)

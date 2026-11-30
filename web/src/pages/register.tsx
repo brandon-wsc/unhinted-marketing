@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "@/components/auth-layout";
@@ -27,7 +27,7 @@ export function RegisterPage() {
   const inviteToken = inviteTokenFromPath(nextPath);
   const { preview, status: previewStatus } = useInvitePreview(inviteToken);
   const invitePending = Boolean(inviteToken) && previewStatus === "loading";
-  const emailLocked = previewStatus === "ok" && Boolean(preview);
+  const inviteActive = previewStatus === "ok" && Boolean(preview);
   const loginHref = nextPath === "/" ? "/login" : `/login?next=${encodeURIComponent(nextPath)}`;
   const [displayName, setDisplayName] = useState("");
   const [organizationName, setOrganizationName] = useState("");
@@ -36,10 +36,6 @@ export function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const { fieldErrors, clearFieldError, applyFieldErrors } = useFieldErrors();
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (preview?.email) setEmail(preview.email);
-  }, [preview]);
 
   if (!loading && user) return <Navigate to={nextPath} replace />;
 
@@ -68,10 +64,10 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       await register({
-        email: emailLocked && preview ? preview.email : email,
+        email,
         password,
         display_name: displayName,
-        organization_name: emailLocked ? undefined : organizationName || undefined,
+        organization_name: inviteActive ? undefined : organizationName || undefined,
         invite_token: inviteToken ?? undefined,
       });
       navigate(nextPath, { replace: true });
@@ -84,7 +80,7 @@ export function RegisterPage() {
   }
 
   const subtitle =
-    emailLocked && preview
+    inviteActive && preview
       ? t("auth.register.subtitleInvite", {
           email: preview.email,
           company: preview.company_name,
@@ -125,7 +121,7 @@ export function RegisterPage() {
             aria-describedby={fieldErrors.displayName ? "displayName-error" : undefined}
           />
         </FormField>
-        {!(emailLocked || invitePending) && (
+        {!(inviteActive || invitePending) && (
           <FormField id="organizationName" label={t("auth.register.organizationName")}>
             <Input
               id="organizationName"
@@ -145,7 +141,7 @@ export function RegisterPage() {
               clearFieldError("email");
             }}
             autoComplete="email"
-            readOnly={emailLocked || invitePending}
+            readOnly={invitePending}
             required
             aria-invalid={Boolean(fieldErrors.email)}
             aria-describedby={fieldErrors.email ? "email-error" : undefined}

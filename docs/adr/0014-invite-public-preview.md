@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-08-15
 - **Amends:** [ADR 0010](./0010-org-membership-invites-and-shared-assets.md) §2 (unregistered invitees / accept still email-bound)
+- **Amended by:** [ADR 0070](./0070-invite-preview-masks-email.md) (preview returns the email masked; login/register prefill and lock removed)
 
 ## Context
 

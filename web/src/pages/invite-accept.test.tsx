@@ -81,7 +81,7 @@ describe("InviteAcceptPage", () => {
     apiAcceptInvite.mockReset();
     apiGetInvitePreview.mockReset();
     apiGetInvitePreview.mockResolvedValue({
-      email: "ada@example.com",
+      email: "a***@example.com",
       company_name: "Test Co",
     });
   });
@@ -120,13 +120,6 @@ describe("InviteAcceptPage", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("logged in with matching email ignoring case: Join, not mismatch", async () => {
-    auth.user = { email: "Ada@Example.com" };
-    renderInvite();
-    expect(await screen.findByRole("button", { name: "invite.join" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "invite.mismatchTitle" })).not.toBeInTheDocument();
-  });
-
   it("join 409: already in a company", async () => {
     auth.user = { email: "ada@example.com", organizations: [{ id: "team", role: "member" }] };
     apiAcceptInvite.mockRejectedValue(new ApiStatusError(409, "conflict"));
@@ -146,9 +139,13 @@ describe("InviteAcceptPage", () => {
     expect(await screen.findByRole("heading", { name: "invite.invalidTitle" })).toBeInTheDocument();
   });
 
-  it("logged in with a different email: mismatch without Join", async () => {
+  it("join 403: mismatch view with sign-out path", async () => {
     auth.user = { email: "other@example.com" };
+    apiAcceptInvite.mockRejectedValue(new ApiStatusError(403, "mismatch"));
     const { unmount } = renderInvite();
+    const joinBefore = await screen.findByRole("button", { name: "invite.join" });
+    expect(screen.queryByRole("heading", { name: "invite.mismatchTitle" })).not.toBeInTheDocument();
+    await userEvent.click(joinBefore);
     expect(
       await screen.findByRole("heading", { name: "invite.mismatchTitle" }),
     ).toBeInTheDocument();

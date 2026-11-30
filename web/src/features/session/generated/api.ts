@@ -3269,7 +3269,10 @@ export type components = {
             /** Items */
             items: components["schemas"]["OrgInviteItem"][];
         };
-        /** OrgInvitePreviewResponse */
+        /**
+         * OrgInvitePreviewResponse
+         * @description ADR 0070: email is the masked hint (j***@acme.com), never the bound address.
+         */
         OrgInvitePreviewResponse: {
             /**
              * Email

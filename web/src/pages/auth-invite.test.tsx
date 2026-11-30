@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,16 +46,16 @@ vi.mock("@/features/company-settings/api", async (importOriginal) => {
   return { ...actual, apiGetInvitePreview };
 });
 
-describe("login/register invite prefill", () => {
+describe("login/register invite flow", () => {
   beforeEach(() => {
     apiGetInvitePreview.mockReset();
     apiGetInvitePreview.mockResolvedValue({
-      email: "ada@example.com",
+      email: "a***@example.com",
       company_name: "Test Co",
     });
   });
 
-  it("locks login email from invite preview", async () => {
+  it("login email stays editable and is never prefilled from the preview", async () => {
     render(
       <MemoryRouter initialEntries={["/login?next=%2Finvite%2Ftok-1"]}>
         <Routes>
@@ -63,11 +63,13 @@ describe("login/register invite prefill", () => {
         </Routes>
       </MemoryRouter>,
     );
-    const email = await screen.findByDisplayValue("ada@example.com");
-    expect(email).toHaveAttribute("readOnly");
+    const email = await screen.findByLabelText("common.email");
+    await waitFor(() => expect(email).not.toHaveAttribute("readOnly"));
+    expect(email).toHaveValue("");
+    expect(screen.queryByDisplayValue("ada@example.com")).not.toBeInTheDocument();
   });
 
-  it("locks register email and hides company name", async () => {
+  it("register email stays editable while company name stays hidden", async () => {
     render(
       <MemoryRouter initialEntries={["/register?next=%2Finvite%2Ftok-1"]}>
         <Routes>
@@ -75,8 +77,10 @@ describe("login/register invite prefill", () => {
         </Routes>
       </MemoryRouter>,
     );
-    const email = await screen.findByDisplayValue("ada@example.com");
-    expect(email).toHaveAttribute("readOnly");
+    const email = await screen.findByLabelText("common.email");
+    await waitFor(() => expect(email).not.toHaveAttribute("readOnly"));
+    expect(email).toHaveValue("");
+    expect(screen.queryByDisplayValue("ada@example.com")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("auth.register.organizationName")).not.toBeInTheDocument();
   });
 
