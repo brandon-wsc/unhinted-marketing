@@ -31,7 +31,11 @@ async def test_wait_for_trigger_stop_wins() -> None:
 
 
 async def _asgi_call(
-    app, method: str, path: str, body: bytes = b""
+    app,
+    method: str,
+    path: str,
+    body: bytes = b"",
+    headers: list[tuple[bytes, bytes]] | None = None,
 ) -> tuple[int, bytes]:
     sent = []
     inbound = [{"type": "http.request", "body": body, "more_body": False}]
@@ -42,33 +46,85 @@ async def _asgi_call(
     async def send(msg) -> None:
         sent.append(msg)
 
-    await app({"type": "http", "method": method, "path": path}, receive, send)
+    scope = {"type": "http", "method": method, "path": path, "headers": headers or []}
+    await app(scope, receive, send)
     status = next(m["status"] for m in sent if m["type"] == "http.response.start")
     body = b"".join(m["body"] for m in sent if m["type"] == "http.response.body")
     return status, body
+
+
+def _independent_kick_headers() -> list[tuple[bytes, bytes]]:
+    import hashlib
+    import hmac as hmac_mod
+
+    from internal.config import settings
+
+    token = hmac_mod.new(
+        settings.jwt_secret.encode(), b"unhinted-kick-v1", hashlib.sha256
+    ).hexdigest()
+    return [(b"x-kick-token", token.encode())]
 
 
 @pytest.mark.asyncio
 async def test_kick_app_accepts_post_kick_only() -> None:
     fired = []
     app = wake.make_kick_app(lambda: fired.append(1))
+    authed = _independent_kick_headers()
 
-    status, _ = await _asgi_call(app, "POST", "/kick")
+    status, _ = await _asgi_call(app, "POST", "/kick", headers=authed)
     assert status == 202
     assert fired == [1]
 
-    # A stray body is drained and ignored — never parsed (ADR 0058 §6).
-    status, _ = await _asgi_call(app, "POST", "/kick", body=b'{"job_id": 1}')
+    # A stray body is drained and ignored — never parsed (ADR 0058 §5).
+    status, _ = await _asgi_call(app, "POST", "/kick", body=b'{"job_id": 1}', headers=authed)
     assert status == 202
     assert len(fired) == 2
 
-    status, _ = await _asgi_call(app, "GET", "/kick")
+    status, _ = await _asgi_call(app, "GET", "/kick", headers=authed)
     assert status == 404
-    status, _ = await _asgi_call(app, "POST", "/kick/123")
+    status, _ = await _asgi_call(app, "POST", "/kick/123", headers=authed)
     assert status == 404
-    status, _ = await _asgi_call(app, "POST", "/other")
+    status, _ = await _asgi_call(app, "POST", "/other", headers=authed)
     assert status == 404
     assert len(fired) == 2
+
+
+@pytest.mark.asyncio
+async def test_post_kick_sends_derived_token() -> None:
+    import httpx
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("x-kick-token"))
+        return httpx.Response(202)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    await wake._post_kick(client, "http://worker.internal/kick")
+    await client.aclose()
+
+    assert seen == [wake.kick_token()]
+
+
+@pytest.mark.asyncio
+async def test_kick_app_rejects_missing_or_wrong_token() -> None:
+    fired = []
+    app = wake.make_kick_app(lambda: fired.append(1))
+
+    status, _ = await _asgi_call(app, "POST", "/kick")
+    assert status == 404
+
+    status, _ = await _asgi_call(app, "POST", "/kick", headers=[(b"x-kick-token", b"wrong")])
+    assert status == 404
+
+    status, _ = await _asgi_call(app, "POST", "/kick", headers=[(b"x-kick-token", b"")])
+    assert status == 404
+
+    decoy = b"0" * 64
+    status, _ = await _asgi_call(app, "POST", "/kick", headers=[(b"x-kick-token", decoy)])
+    assert status == 404
+
+    assert fired == []
 
 
 def test_database_url_to_dsn_strips_dialect() -> None:
