@@ -374,6 +374,7 @@ export function MembersPanel({
                 <TableCell className="max-w-72">
                   <button
                     type="button"
+                    aria-haspopup="dialog"
                     className="w-full rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span className="block truncate font-medium">{member.display_name}</span>
