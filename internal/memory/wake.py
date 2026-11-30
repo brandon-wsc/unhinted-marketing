@@ -5,11 +5,14 @@ remains the source of truth and the slow sweep stays the backstop.
 
 Producers mark the DB session inside ``enqueue_job`` /
 ``upsert_instance_settings``; ``finish_job`` and ``reclaim_stale_jobs``
-mark too when a slot frees. Session-level hooks (registered in
-``database.py``) emit the hints bound to commit:
+mark too when a slot frees. ``mark_redis_enqueue`` (ADR 0068) queues a
+``JobSpec`` for the Redis backend to dispatch once the txn commits.
+Session-level hooks (registered in ``database.py``) emit the hints bound
+to commit:
 
 - ``before_commit``: one ``pg_notify('jobs', '')`` per transaction
-- ``after_commit``: fire-and-forget ``POST {url}/kick`` per marked service
+- ``after_commit``: fire-and-forget ``POST {url}/kick`` per marked
+  service, plus one ``enqueue(None, spec)`` dispatch per marked spec
 - rollback paths clear all marks — a rolled-back txn leaks no hint
 
 Consumers (``cmd.worker serve``, ``cmd.scheduler`` quiet mode) hold a
@@ -23,6 +26,7 @@ import asyncio
 import logging
 import socket
 from collections.abc import Callable
+from typing import Protocol
 
 import asyncpg
 import httpx
@@ -38,6 +42,7 @@ JOBS_CHANNEL = "jobs"
 
 _NOTIFY_KEY = "wake_notify_jobs"
 _KICKS_KEY = "wake_kick_services"
+_REDIS_ENQUEUE_KEY = "wake_redis_enqueue"
 
 _KICK_URLS = {"worker": "worker_kick_url", "scheduler": "scheduler_kick_url"}
 
@@ -58,6 +63,61 @@ def mark_settings_changed(db) -> None:
     _sync_session(db).info.setdefault(_KICKS_KEY, set()).add("scheduler")
 
 
+def mark_redis_enqueue(db, spec) -> None:
+    """Queue a Redis job dispatch to run after the DB transaction commits."""
+    info = _sync_session(db).info
+    info.setdefault(_REDIS_ENQUEUE_KEY, []).append(spec)
+
+
+async def _dispatch_enqueue(spec) -> None:
+    """Dispatch one marked spec to the configured queue with kick-style retry.
+
+    Committed-but-undelivered is the accepted gap (no outbox yet, ADR 0068);
+    the retry covers a briefly-unavailable broker, and a final failure is
+    logged loud rather than swallowed.
+    """
+    from internal.jobs import get_job_queue
+
+    queue = get_job_queue()
+    for attempt, delay in enumerate((0.0, *_KICK_BACKOFF_SECONDS)):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            await queue.enqueue(None, spec)
+            return
+        except Exception as exc:  # noqa: BLE001 — retry any broker-side failure
+            if attempt == len(_KICK_BACKOFF_SECONDS):
+                logger.warning(
+                    "after-commit dispatch dropped %s job after retries: %s",
+                    spec.kind,
+                    exc,
+                )
+
+
+def _fire_redis_enqueue(specs) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger.warning(
+            "committed txn marked %d job specs but no event loop is running — dispatch dropped",
+            len(specs),
+        )
+        return
+    for spec in specs:
+        task = loop.create_task(_dispatch_enqueue(spec))
+        _kick_tasks.add(task)
+        task.add_done_callback(_log_enqueue_result)
+
+
+def _log_enqueue_result(task) -> None:
+    _kick_tasks.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("after-commit job dispatch failed: %s", exc)
+
+
 def before_commit(session: Session) -> None:
     """One notification per committing transaction — never one per row."""
     if session.info.pop(_NOTIFY_KEY, None):
@@ -67,6 +127,9 @@ def before_commit(session: Session) -> None:
 def after_commit(session: Session) -> None:
     session.info.pop(_NOTIFY_KEY, None)
     services = session.info.pop(_KICKS_KEY, None)
+    specs = session.info.pop(_REDIS_ENQUEUE_KEY, None)
+    if specs:
+        _fire_redis_enqueue(specs)
     if services:
         _fire_kicks(services)
 
@@ -74,6 +137,7 @@ def after_commit(session: Session) -> None:
 def after_rollback(session: Session, *_args) -> None:
     session.info.pop(_NOTIFY_KEY, None)
     session.info.pop(_KICKS_KEY, None)
+    session.info.pop(_REDIS_ENQUEUE_KEY, None)
 
 
 _kick_tasks: set[asyncio.Task] = set()
@@ -199,6 +263,12 @@ def database_url_to_dsn(url: str) -> str:
     return url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
 
+class WakeTarget(Protocol):
+    """Anything a NOTIFY can nudge — an ``asyncio.Event`` or a fan-out shim."""
+
+    def set(self) -> None: ...
+
+
 class ListenLane:
     """Raw asyncpg LISTEN connection — never borrowed from the SQLAlchemy
     pool (``pool_recycle`` would retire it). Capability-tested at start and
@@ -208,7 +278,7 @@ class ListenLane:
     def __init__(
         self,
         dsn: str,
-        wake: asyncio.Event,
+        wake: WakeTarget,
         *,
         channel: str = JOBS_CHANNEL,
         probe_timeout: float = 20.0,

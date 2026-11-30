@@ -55,7 +55,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from internal.memory import repos
+from internal.jobs import QueuedJob
 from internal.memory.database import open_session
 from internal.memory.embeddings import EMBEDDING_DIM
 from internal.memory.models import Attachment, AttachmentSession, DocumentChunk, Job, Session
@@ -248,11 +248,15 @@ async def seed_pending_attachment(
     )
     if session_id is not None:
         db.add(AttachmentSession(attachment_id=attachment_id, session_id=session_id))
-    await repos.enqueue_job(
+    from internal.jobs import JobSpec, get_job_queue
+
+    await get_job_queue().enqueue(
         db,
-        kind=ATTACHMENT_INGEST_KIND,
-        payload={"attachment_id": str(attachment_id)},
-        dedupe_key=attachment_ingest_dedupe_key(attachment_id),
+        JobSpec(
+            kind=ATTACHMENT_INGEST_KIND,
+            payload={"attachment_id": str(attachment_id)},
+            dedupe_key=attachment_ingest_dedupe_key(attachment_id),
+        ),
     )
     await db.commit()
     return attachment_id
@@ -263,11 +267,13 @@ async def seed_pending_attachment(
 
 async def run_next_job(
     db: AsyncSession, *, worker_id: str = "attachment-test-worker"
-) -> Job | None:
+) -> QueuedJob | None:
     """Claim one pending job and dispatch it the way ``cmd.worker._claim_and_run`` does."""
     from cmd.worker.main import _JOB_HANDLERS
+    from internal.jobs import get_job_queue
 
-    job = await repos.claim_next_job(db, worker_id=worker_id)
+    queue = get_job_queue()
+    job, _due_in = await queue.claim_next(db, worker_id=worker_id)
     await db.commit()
     if job is None:
         return None
@@ -276,14 +282,16 @@ async def run_next_job(
         await handler(db, job)
     except Exception as exc:
         await db.rollback()
-        await repos.finish_job(db, job, ok=False, error=str(exc))
+        await queue.nack(db, job, error=str(exc))
     else:
-        await repos.finish_job(db, job, ok=True)
+        await queue.ack(db, job)
     await db.commit()
     return job
 
 
-async def run_next_pending_job(*, worker_id: str = "attachment-test-worker") -> Job | None:
+async def run_next_pending_job(
+    *, worker_id: str = "attachment-test-worker"
+) -> QueuedJob | None:
     """Open-session variant of ``run_next_job`` for sync BDD steps."""
     async with open_session() as db:
         return await run_next_job(db, worker_id=worker_id)

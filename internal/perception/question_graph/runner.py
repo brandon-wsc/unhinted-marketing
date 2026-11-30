@@ -18,17 +18,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.config import settings
 from internal.instance.config import load_snapshot
+from internal.jobs import JobSpec, get_job_queue
 from internal.llm.resolve import company_llm_scope
 from internal.memory.database import SessionLocal
 from internal.memory.knowledge_seed import ensure_default_personas
 from internal.memory.models import Entity, QuestionRun
 from internal.memory.repos import (
     create_question_run,
-    enqueue_job,
     finish_question_run,
     get_active_question_run,
     get_company,
-    has_live_questions_job,
     list_personas,
     list_products,
     list_recent_question_history,
@@ -78,8 +77,8 @@ def _should_abandon(active: QuestionRun, trigger: str) -> bool:
 
     ``_live_run_ids`` only sees this process's own executions — runs owned by a
     ``cmd.worker serve`` process are invisible to it. Callers must gate this
-    check on ``has_live_questions_job`` so a live cross-process fill is joined,
-    not abandoned.
+    check on ``has_live_questions_job`` so a live cross-process fill is
+    joined, not abandoned.
     """
     if active.id in _live_run_ids:
         return False
@@ -103,7 +102,9 @@ async def enqueue_or_join_run(
     if (
         active is not None
         and _should_abandon(active, trigger)
-        and not await has_live_questions_job(db, company_id=company_id)
+        and not await get_job_queue().has_live_questions_job(
+            db, company_id=company_id
+        )
     ):
         # Not in this process and no covering job — a real zombie (crashed
         # executor), not a live fill running in a worker we cannot see.
@@ -123,11 +124,13 @@ async def enqueue_or_join_run(
     # Minute bucket scopes dedupe to the pending window; a second enqueue an
     # hour later must land, and run-level dedupe absorbs any double-claim.
     bucket = datetime.now(UTC).strftime("%Y%m%d%H%M")
-    await enqueue_job(
+    await get_job_queue().enqueue(
         db,
-        kind="questions",
-        payload={"company_id": str(company_id), "trigger": trigger},
-        dedupe_key=f"questions:{company_id}:{trigger}:{bucket}",
+        JobSpec(
+            kind="questions",
+            payload={"company_id": str(company_id), "trigger": trigger},
+            dedupe_key=f"questions:{company_id}:{trigger}:{bucket}",
+        ),
     )
     return None
 
@@ -152,8 +155,10 @@ async def run_company_now(
         if (
             active is not None
             and _should_abandon(active, trigger)
-            and not await has_live_questions_job(
-                db, company_id=company.id, exclude_job_id=serving_job_id
+            and not await get_job_queue().has_live_questions_job(
+                db,
+                company_id=company.id,
+                exclude_job_id=serving_job_id,
             )
         ):
             await finish_question_run(

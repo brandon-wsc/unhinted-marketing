@@ -20,17 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.roles import parse_platform_level
 from internal.config import settings
+from internal.jobs import QueuedJob, get_job_queue
 from internal.llm.keys import ByokEncryptionError, encrypt_key, mask_key
 from internal.llm.recorder import drain as drain_llm_records
 from internal.memory.database import SessionLocal, open_session
-from internal.memory.models import Job, User
+from internal.memory.models import User
 from internal.memory.repos import (
-    claim_next_job,
-    finish_job,
     get_company,
     list_top_signals,
-    next_pending_due_in,
-    reclaim_stale_jobs,
     reset_market_signals,
     upsert_social_account,
 )
@@ -46,24 +43,35 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
 
-# --- serve: Postgres job queue service mode (ADR 0039) ----------------------
+# --- serve: job queue service mode (ADR 0039 + 0068) ------------------------
 
 _RECLAIM_INTERVAL_SECONDS = 60
 _IDLE_BACKOFF_MAX_SECONDS = 30
 
 
-async def _job_hot_search(db: AsyncSession, job: Job) -> None:
+class _WakeFanout:
+    """``wake.WakeTarget`` shim — ``.set()`` nudges every drain loop's event."""
+
+    def __init__(self, events: list[asyncio.Event]) -> None:
+        self._events = events
+
+    def set(self) -> None:
+        for ev in self._events:
+            ev.set()
+
+
+async def _job_hot_search(db: AsyncSession, job: QueuedJob) -> None:
     counts = await ingest_hot_search(db)
     rss = await ingest_rss_news(db)
     logger.info("job %s hot_search: trends=%s rss=%s", job.id, counts, rss)
 
 
-async def _job_promote(db: AsyncSession, job: Job) -> None:
+async def _job_promote(db: AsyncSession, job: QueuedJob) -> None:
     counts = await promote_signals(db)
     logger.info("job %s promote_signals: %s", job.id, counts)
 
 
-async def _job_attachment_ingest(db: AsyncSession, job: Job) -> None:
+async def _job_attachment_ingest(db: AsyncSession, job: QueuedJob) -> None:
     raw = job.payload.get("attachment_id")
     if not raw:
         raise RuntimeError("attachment_ingest job missing payload.attachment_id")
@@ -73,7 +81,7 @@ async def _job_attachment_ingest(db: AsyncSession, job: Job) -> None:
     logger.info("job %s attachment_ingest: attachment=%s", job.id, raw)
 
 
-async def _job_attachment_embed(db: AsyncSession, job: Job) -> None:
+async def _job_attachment_embed(db: AsyncSession, job: QueuedJob) -> None:
     raw = job.payload.get("attachment_id")
     if not raw:
         raise RuntimeError("attachment_embed job missing payload.attachment_id")
@@ -84,7 +92,14 @@ async def _job_attachment_embed(db: AsyncSession, job: Job) -> None:
     logger.info("job %s attachment_embed: attachment=%s", job.id, raw)
 
 
-async def _job_questions(db: AsyncSession, job: Job) -> None:
+def _parse_job_uuid(raw_id: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(raw_id)
+    except ValueError:
+        return None
+
+
+async def _job_questions(db: AsyncSession, job: QueuedJob) -> None:
     company_id = job.payload.get("company_id")
     if not company_id:
         raise RuntimeError("questions job missing payload.company_id")
@@ -92,13 +107,16 @@ async def _job_questions(db: AsyncSession, job: Job) -> None:
     if company is None:
         raise RuntimeError(f"company {company_id} not found")
     result = await generate_questions_for_company(
-        db, company, trigger=job.payload.get("trigger"), serving_job_id=job.id
+        db,
+        company,
+        trigger=job.payload.get("trigger"),
+        serving_job_id=_parse_job_uuid(job.id),
     )
     logger.info("job %s questions: company=%s status=%s", job.id, company_id, result["status"])
 
 
 # kind → handler. A new job type is one dict entry.
-_JOB_HANDLERS: dict[str, Callable[[AsyncSession, Job], Awaitable[None]]] = {
+_JOB_HANDLERS: dict[str, Callable[[AsyncSession, QueuedJob], Awaitable[None]]] = {
     "hot_search": _job_hot_search,
     "promote_signals": _job_promote,
     "questions": _job_questions,
@@ -107,63 +125,90 @@ _JOB_HANDLERS: dict[str, Callable[[AsyncSession, Job], Awaitable[None]]] = {
 }
 
 
+async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
+    """Run the handler for a claimed job, then ack/nack (caller commits)."""
+    queue = get_job_queue()
+    handler = _JOB_HANDLERS.get(job.kind)
+    try:
+        if handler is None:
+            raise RuntimeError(f"unknown job kind {job.kind!r}")
+        await handler(db, job)
+    except BaseException as exc:
+        logger.exception("job %s (%s) raised", job.id, job.kind)
+        await db.rollback()
+        await queue.nack(db, job, error=str(exc))
+        await db.commit()
+        if isinstance(exc, asyncio.CancelledError):
+            # Shutdown/cancel mid-job — back to pending, no lease left behind.
+            raise
+        if job.status == "failed":
+            logger.error("job %s (%s) failed: %s", job.id, job.kind, job.error)
+        else:
+            logger.warning(
+                "job %s (%s) retry %d/%d",
+                job.id,
+                job.kind,
+                job.attempts,
+                job.max_attempts,
+            )
+    else:
+        await queue.ack(db, job)
+        await db.commit()
+        logger.info("job %s (%s) succeeded", job.id, job.kind)
+
+
 async def _claim_and_run(worker_id: str) -> tuple[bool, float | None]:
-    """One drain tick: claim → dispatch → finish (ADR 0039 semantics).
+    """One drain tick: claim → dispatch → ack/nack (ADR 0039 + 0068 semantics).
 
     Returns ``(ran, seconds_until_next_due)``. The due-time hint is computed
     on the DB clock reusing the claim's session, so arming the timer costs
     no extra query. It covers deferred jobs that carry no wake hint
     (``finish_job`` retries are UPDATEs — ADR 0058 §8).
     """
+    queue = get_job_queue()
+    if queue.claims_via_db:
+        # Postgres claim owns the session — claim, dispatch and ack share it.
+        async with open_session() as db:
+            job, due_in = await queue.claim_next(db, worker_id=worker_id)
+            if job is None:
+                await db.commit()
+                return False, due_in
+            await db.commit()
+            logger.info(
+                "claimed job %s kind=%s attempt %d/%d",
+                job.id,
+                job.kind,
+                job.attempts,
+                job.max_attempts,
+            )
+            await _dispatch_claimed(db, job)
+            return True, None
+    # Broker backends claim without a session — an idle worker never touches
+    # the DB; a session opens only around handler dispatch + ack/nack.
+    job, due_in = await queue.claim_next(None, worker_id=worker_id)
+    if job is None:
+        return False, due_in
+    logger.info(
+        "claimed job %s kind=%s attempt %d/%d",
+        job.id,
+        job.kind,
+        job.attempts,
+        job.max_attempts,
+    )
     async with open_session() as db:
-        job = await claim_next_job(db, worker_id=worker_id)
-        if job is None:
-            due_in = await next_pending_due_in(db)
-            await db.commit()
-            return False, due_in
-        await db.commit()
-        logger.info(
-            "claimed job %s kind=%s attempt %d/%d",
-            job.id,
-            job.kind,
-            job.attempts,
-            job.max_attempts,
-        )
-        handler = _JOB_HANDLERS.get(job.kind)
-        try:
-            if handler is None:
-                raise RuntimeError(f"unknown job kind {job.kind!r}")
-            await handler(db, job)
-        except BaseException as exc:
-            logger.exception("job %s (%s) raised", job.id, job.kind)
-            await db.rollback()
-            await finish_job(db, job, ok=False, error=str(exc))
-            await db.commit()
-            if isinstance(exc, asyncio.CancelledError):
-                # Shutdown/cancel mid-job — back to pending, no lease left behind.
-                raise
-            if job.status == "failed":
-                logger.error("job %s (%s) failed: %s", job.id, job.kind, job.error)
-            else:
-                logger.warning(
-                    "job %s (%s) retry %d/%d",
-                    job.id,
-                    job.kind,
-                    job.attempts,
-                    job.max_attempts,
-                )
-        else:
-            await finish_job(db, job, ok=True)
-            await db.commit()
-            logger.info("job %s (%s) succeeded", job.id, job.kind)
-        return True, None
+        await _dispatch_claimed(db, job)
+    return True, None
 
 
 async def _reclaim_sweep() -> None:
     try:
-        async with open_session() as db:
-            reclaimed = await reclaim_stale_jobs(db)
-            await db.commit()
+        queue = get_job_queue()
+        if queue.claims_via_db:
+            async with open_session() as db:
+                reclaimed = await queue.reclaim_stale(db)
+                await db.commit()
+        else:
+            reclaimed = await queue.reclaim_stale(None)
         if reclaimed:
             logger.info("reclaimed %d stale job(s)", reclaimed)
     except Exception:
@@ -186,11 +231,13 @@ async def _drain_loop(
     maintain_lane: Callable[[], Awaitable[None]] | None = None,
     claim: Callable[[str], Awaitable[tuple[bool, float | None]]] | None = None,
     hint_gap_seconds: float = 1.0,
+    allow_reclaim: bool = True,
 ) -> None:
     """Wake-driven drain (ADR 0058): wake = NOTIFY | kick | due timer | sweep.
 
     With no lane wired this is exactly the old cadence — ``worker_poll_seconds``
-    backoff to 30s with a 60s reclaim.
+    backoff to 30s with a 60s reclaim. Under ``WORKER_CONCURRENCY`` only the
+    first loop owns the reclaim sweep (``allow_reclaim``); the rest drain.
     """
     from internal.memory import wake as wake_lib
 
@@ -202,7 +249,7 @@ async def _drain_loop(
     while not stop.is_set():
         # Fallback mode keeps the old 60s reclaim cadence — including during
         # busy drains (loop-top check, same as before).
-        if not lane_active() and (
+        if allow_reclaim and not lane_active() and (
             time.monotonic() - last_reclaim >= _RECLAIM_INTERVAL_SECONDS
         ):
             last_reclaim = time.monotonic()
@@ -238,8 +285,9 @@ async def _drain_loop(
         if reason == "sweep":
             if maintain_lane is not None:
                 await maintain_lane()
-            if lane_active() or (
-                time.monotonic() - last_reclaim >= _RECLAIM_INTERVAL_SECONDS
+            if allow_reclaim and (
+                lane_active()
+                or time.monotonic() - last_reclaim >= _RECLAIM_INTERVAL_SECONDS
             ):
                 last_reclaim = time.monotonic()
                 await _reclaim_sweep()
@@ -268,11 +316,19 @@ async def _cmd_serve() -> int:
         loop.add_signal_handler(sig, stop.set)
 
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
+    concurrency = max(1, settings.worker_concurrency)
+    # Each drain loop gets its own wake event; lanes fan out to all of them.
+    wake_evs = [wake_ev] + [asyncio.Event() for _ in range(concurrency - 1)]
+
+    def wake_all() -> None:
+        for ev in wake_evs:
+            ev.set()
 
     lane = None
     if settings.worker_listen_enabled:
         lane = wake_lib.ListenLane(
-            wake_lib.database_url_to_dsn(settings.database_url), wake_ev
+            wake_lib.database_url_to_dsn(settings.database_url),
+            _WakeFanout(wake_evs),
         )
         await lane.start()
 
@@ -280,14 +336,15 @@ async def _cmd_serve() -> int:
     kick_task = None
     if settings.kick_port:
         kick_server, kick_task = await wake_lib.serve_kick(
-            settings.kick_port, wake_ev.set
+            settings.kick_port, wake_all
         )
 
     logger.info(
-        "Worker %s started (poll %ss, reclaim every %ss; listen=%s kick=%s sweep=%ss)",
+        "Worker %s started (poll %ss, reclaim every %ss; concurrency=%s listen=%s kick=%s sweep=%ss)",
         worker_id,
         settings.worker_poll_seconds,
         _RECLAIM_INTERVAL_SECONDS,
+        concurrency,
         lane.alive if lane else "disabled",
         settings.kick_port or "disabled",
         settings.worker_sweep_seconds,
@@ -303,23 +360,33 @@ async def _cmd_serve() -> int:
         return kick_server is not None or (lane is not None and lane.alive)
 
     last_maintain = 0.0
+    maintain_lock = asyncio.Lock()
 
     async def maintain_lane() -> None:
         nonlocal last_maintain
         if lane is None:
             return
         if lane.alive or time.monotonic() - last_maintain >= _RECLAIM_INTERVAL_SECONDS:
-            last_maintain = time.monotonic()
-            await lane.maintain()
+            async with maintain_lock:
+                if lane.alive or time.monotonic() - last_maintain >= _RECLAIM_INTERVAL_SECONDS:
+                    last_maintain = time.monotonic()
+                    await lane.maintain()
 
     try:
-        await _drain_loop(
-            worker_id,
-            stop,
-            wake_ev,
-            lane_active=lane_active,
-            maintain_lane=maintain_lane,
-        )
+        loops = [
+            asyncio.create_task(
+                _drain_loop(
+                    worker_id if i == 0 else f"{worker_id}#{i}",
+                    stop,
+                    ev,
+                    lane_active=lane_active,
+                    maintain_lane=maintain_lane,
+                    allow_reclaim=(i == 0),
+                )
+            )
+            for i, ev in enumerate(wake_evs)
+        ]
+        await asyncio.gather(*loops)
     finally:
         if lane is not None:
             await lane.stop()
