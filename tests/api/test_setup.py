@@ -166,7 +166,9 @@ async def test_cloud_register_stays_open(client: AsyncClient, cloud_mode) -> Non
             "display_name": "Open",
         },
     )
-    assert res.status_code == 201, res.text
+    assert res.status_code == 202, res.text
+    assert res.json()["status"] == "pending_verification"
+    assert "refresh_token" not in res.cookies
 
 
 @pytest.mark.asyncio

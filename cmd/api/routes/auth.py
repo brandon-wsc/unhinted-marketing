@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.deps import get_current_user
@@ -12,26 +12,34 @@ from internal.auth.service import (
     AuthError,
     change_password,
     get_user_with_memberships,
+    issue_user_session,
     login_user,
     logout_user,
     refresh_session,
+    register_cloud_user,
     register_user,
     update_display_name,
     verify_user_password,
 )
+from internal.auth.verification import consume_verification_token, resend_verification
 from internal.config import settings
 from internal.memory import repos
 from internal.memory.database import get_db
 from internal.memory.models import User
+from internal.notify.verification import deliver_verification_email
 from schemas.auth import (
+    AlreadyVerifiedResponse,
     ChangePasswordRequest,
     LoginRequest,
     MessageResponse,
     OrganizationSummary,
+    RegisterPendingResponse,
     RegisterRequest,
+    ResendVerificationRequest,
     TokenResponse,
     UserResponse,
     UserUpdate,
+    VerifyEmailRequest,
     VerifyPasswordRequest,
 )
 from schemas.mcp import ConnectedApp, MintedPersonalToken, MintPersonalTokenRequest
@@ -103,13 +111,22 @@ async def _invite_allows_registration(db: AsyncSession, token: str | None, email
     return normalize_invite_email(email) == invite.email
 
 
-@router.post("/register", response_model=TokenResponse, status_code=201)
+@router.post(
+    "/register",
+    status_code=201,
+    response_model=None,
+    responses={
+        201: {"model": TokenResponse},
+        202: {"model": RegisterPendingResponse},
+    },
+)
 async def register(
     body: RegisterRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> TokenResponse:
+) -> TokenResponse | RegisterPendingResponse:
     await enforce_auth_rate_limit(request, bucket="register")
     if settings.deployment_mode == "onprem":
         instance = await repos.get_instance_settings(db)
@@ -117,6 +134,29 @@ async def register(
             raise HTTPException(status_code=403, detail="setup_required")
         if not await _invite_allows_registration(db, body.invite_token, body.email):
             raise HTTPException(status_code=403, detail="invite_required")
+
+    if settings.deployment_mode == "cloud":
+        try:
+            user, raw_token = await register_cloud_user(
+                db,
+                email=body.email,
+                password=body.password,
+                display_name=body.display_name,
+                organization_name=body.organization_name,
+            )
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        if raw_token is not None:
+            next_path = f"/invite/{body.invite_token}" if body.invite_token else None
+            background_tasks.add_task(
+                deliver_verification_email,
+                to_email=user.email,
+                raw_token=raw_token,
+                next_path=next_path,
+            )
+        response.status_code = 202
+        return RegisterPendingResponse(status="pending_verification", email=user.email)
+
     try:
         user, access, refresh = await register_user(
             db,
@@ -131,6 +171,52 @@ async def register(
     if user is None:
         raise HTTPException(status_code=500, detail="user_load_failed")
     return _token_response(user, access, refresh, response)
+
+
+@router.post("/verify-email", response_model=TokenResponse | AlreadyVerifiedResponse)
+async def verify_email(
+    body: VerifyEmailRequest,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse | AlreadyVerifiedResponse:
+    result = await consume_verification_token(db, raw_token=body.token)
+    if result == "expired":
+        raise HTTPException(status_code=400, detail="verification_token_expired")
+    if result == "invalid":
+        raise HTTPException(status_code=400, detail="verification_token_invalid")
+    if result == "already_verified":
+        return AlreadyVerifiedResponse(status="already_verified")
+
+    _, user = result
+    access, refresh = await issue_user_session(db, user)
+    await db.commit()
+    loaded = await get_user_with_memberships(db, user.id)
+    if loaded is None:
+        raise HTTPException(status_code=500, detail="user_load_failed")
+    return _token_response(loaded, access, refresh, response)
+
+
+@router.post("/verify-email/resend", response_model=MessageResponse)
+async def resend_verify_email(
+    body: ResendVerificationRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> MessageResponse:
+    await enforce_auth_rate_limit(request, bucket="resend_verification")
+    result = await resend_verification(
+        db,
+        email=str(body.email) if body.email is not None else None,
+        raw_token=body.token,
+    )
+    if result is not None:
+        user, raw_token = result
+        background_tasks.add_task(
+            deliver_verification_email,
+            to_email=user.email,
+            raw_token=raw_token,
+        )
+    return MessageResponse(message="ok")
 
 
 @router.post("/login", response_model=TokenResponse)

@@ -55,6 +55,7 @@ TRUNCATE_TABLES = (
     "mcp_personal_tokens",
     "oauth_grants",
     "refresh_tokens",
+    "email_verification_tokens",
     "organization_members",
     "entities",
     "users",

@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from internal.config import settings
-from tests.api.helpers import auth_header, register_user
+from tests.api.helpers import auth_header, invite_token_from_url, register_user
 
 
 @pytest.fixture
@@ -13,9 +13,28 @@ def cloud_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_register_login_me_refresh_logout(client, cloud_mode) -> None:
+async def test_register_login_me_refresh_logout(client) -> None:
     email = f"auth-{uuid.uuid4().hex[:8]}@example.com"
     password = "password123"
+
+    setup = await client.post(
+        "/api/setup",
+        json={
+            "email": f"owner-{uuid.uuid4().hex[:8]}@example.com",
+            "password": "password123",
+            "display_name": "Owner",
+            "organization_name": "Owner Co",
+        },
+    )
+    assert setup.status_code == 201, setup.text
+    owner = setup.json()
+    company_id = owner["user"]["organizations"][0]["id"]
+    invite = await client.post(
+        f"/api/companies/{company_id}/invites",
+        headers=auth_header(owner["access_token"]),
+        json={"email": email, "role": "member"},
+    )
+    assert invite.status_code == 201, invite.text
 
     reg = await client.post(
         "/api/auth/register",
@@ -24,6 +43,7 @@ async def test_register_login_me_refresh_logout(client, cloud_mode) -> None:
             "password": password,
             "display_name": "Auth User",
             "organization_name": "Auth Co",
+            "invite_token": invite_token_from_url(invite.json()["invite_url"]),
         },
     )
     assert reg.status_code == 201, reg.text
@@ -31,7 +51,7 @@ async def test_register_login_me_refresh_logout(client, cloud_mode) -> None:
     assert body["token_type"] == "bearer"
     assert body["user"]["email"] == email
     assert len(body["user"]["organizations"]) == 1
-    assert "refresh_token" in reg.cookies
+    assert "refresh_token" in client.cookies
 
     access = body["access_token"]
     me = await client.get("/api/auth/me", headers=auth_header(access))

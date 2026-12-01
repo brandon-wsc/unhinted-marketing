@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Literal, Self
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -56,6 +57,31 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserResponse
+
+
+class RegisterPendingResponse(BaseModel):
+    status: Literal["pending_verification"]
+    email: EmailStr
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=32, max_length=200)
+
+
+class AlreadyVerifiedResponse(BaseModel):
+    status: Literal["already_verified"]
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr | None = None
+    token: str | None = Field(default=None, min_length=32, max_length=200)
+
+    @model_validator(mode="after")
+    def exactly_one_identifier(self) -> Self:
+        if (self.email is None) == (self.token is None):
+            msg = "exactly one of email or token is required"
+            raise ValueError(msg)
+        return self
 
 
 class MessageResponse(BaseModel):
