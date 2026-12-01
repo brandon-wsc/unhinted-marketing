@@ -12,14 +12,25 @@ from internal.jobs import QueuedJob
 
 
 class _FakeDb:
-    def __init__(self, events: list[str], *, fail_commit: bool = False) -> None:
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        fail_commit: bool = False,
+        fail_second_commit: bool = False,
+    ) -> None:
         self._events = events
         self._fail_commit = fail_commit
+        self._fail_second_commit = fail_second_commit
+        self._commit_count = 0
 
     async def commit(self) -> None:
         self._events.append("commit")
-        if self._fail_commit:
+        self._commit_count += 1
+        if self._fail_commit and self._commit_count == 1:
             raise RuntimeError("commit failed")
+        if self._fail_second_commit and self._commit_count == 2:
+            raise RuntimeError("wake commit failed")
 
     async def rollback(self) -> None:
         self._events.append("rollback")
@@ -94,3 +105,18 @@ async def test_broker_commit_failure_is_not_acknowledged(monkeypatch: pytest.Mon
         await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
 
     assert "ack" not in events
+
+
+@pytest.mark.asyncio
+async def test_broker_wake_commit_failure_does_not_fail_completed_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    queue = _BrokerQueue(events)
+    _install_handler(monkeypatch, events, queue)
+    db = _FakeDb(events, fail_second_commit=True)
+
+    await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events == ["handler", "commit", "ack", "commit"]
+    assert "nack" not in events

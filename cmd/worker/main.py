@@ -125,6 +125,18 @@ _JOB_HANDLERS: dict[str, Callable[[AsyncSession, QueuedJob], Awaitable[None]]] =
 }
 
 
+async def _commit_wake_hints_best_effort(db: AsyncSession, job: QueuedJob) -> None:
+    try:
+        await db.commit()
+    except Exception:
+        logger.warning(
+            "job %s (%s) wake-hint commit failed; sweep backstop covers it",
+            job.id,
+            job.kind,
+            exc_info=True,
+        )
+
+
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
     """Run the handler and settle the job with backend-specific commit ordering."""
     queue = get_job_queue()
@@ -158,7 +170,7 @@ async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
         else:
             await db.commit()
             await queue.ack(db, job)
-            await db.commit()
+            await _commit_wake_hints_best_effort(db, job)
         logger.info("job %s (%s) succeeded", job.id, job.kind)
 
 
