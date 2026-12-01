@@ -2,14 +2,7 @@ import uuid
 
 import pytest
 
-from internal.config import settings
 from tests.api.helpers import auth_header, invite_token_from_url, register_user
-
-
-@pytest.fixture
-def cloud_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open registration stays available on cloud (ADR 0026)."""
-    monkeypatch.setattr(settings, "deployment_mode", "cloud")
 
 
 @pytest.mark.asyncio

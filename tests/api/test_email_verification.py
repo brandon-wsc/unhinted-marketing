@@ -13,13 +13,7 @@ import cmd.api.routes.auth as auth_routes
 import internal.auth.verification as verification_domain
 from internal.auth.service import issue_user_session
 from internal.auth.verification import hash_verification_token
-from internal.config import settings
 from internal.memory.models import EmailVerificationToken, User
-
-
-@pytest.fixture
-def cloud_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "deployment_mode", "cloud")
 
 
 @pytest.fixture
@@ -120,6 +114,26 @@ async def test_simultaneous_verify_clicks_issue_only_one_session(
     bodies = [first.json(), second.json()]
     assert sum("access_token" in body for body in bodies) == 1
     assert sum(body.get("status") == "already_verified" for body in bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_verify_and_resend_race_does_not_deadlock(
+    client, cloud_mode, verification_deliveries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(verification_domain, "RESEND_COOLDOWN_SECONDS", 0)
+    for _ in range(3):
+        email = f"lock-race-{uuid.uuid4().hex[:8]}@example.com"
+        res = await client.post("/api/auth/register", json=_register_body(email))
+        assert res.status_code == 202
+        raw_token = verification_deliveries[-1]["raw_token"]
+
+        verify, resend = await asyncio.gather(
+            client.post("/api/auth/verify-email", json={"token": raw_token}),
+            client.post("/api/auth/verify-email/resend", json={"email": email}),
+        )
+        assert resend.status_code == 200
+        assert verify.status_code in (200, 400)
+        assert verify.status_code != 500
 
 
 @pytest.mark.asyncio
