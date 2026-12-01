@@ -1,28 +1,32 @@
-# pyright: reportArgumentType=false, reportCallIssue=false
 """Unit tests for shared SMTP delivery (STARTTLS vs implicit TLS)."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from internal.instance.config import InstanceSnapshot
 from internal.notify import smtp
 
 
-def _snap(**kwargs: object) -> SimpleNamespace:
-    base = {
-        "email_backend": "smtp",
-        "email_from": "admin@unhinted.hk",
-        "smtp_host": "smtp.mx.cloudflare.net",
-        "smtp_port": 465,
-        "smtp_user": "api_token",
-        "smtp_password": "cf-token",
-        "smtp_tls": True,
-    }
-    base.update(kwargs)
-    return SimpleNamespace(**base)
+def _snap(
+    *,
+    smtp_host: str = "smtp.mx.cloudflare.net",
+    smtp_port: int = 465,
+    smtp_user: str = "api_token",
+    smtp_password: str = "cf-token",
+    smtp_tls: bool = True,
+) -> InstanceSnapshot:
+    return InstanceSnapshot(
+        email_backend="smtp",
+        email_from="admin@unhinted.hk",
+        smtp_host=smtp_host,
+        smtp_port=smtp_port,
+        smtp_user=smtp_user,
+        smtp_password=smtp_password,
+        smtp_tls=smtp_tls,
+    )
 
 
 @pytest.mark.asyncio
