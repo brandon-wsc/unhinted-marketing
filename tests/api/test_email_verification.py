@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -10,9 +11,10 @@ from sqlalchemy import select
 
 import cmd.api.routes.auth as auth_routes
 import internal.auth.verification as verification_domain
+from internal.auth.service import issue_user_session
 from internal.auth.verification import hash_verification_token
 from internal.config import settings
-from internal.memory.models import EmailVerificationToken
+from internal.memory.models import EmailVerificationToken, User
 
 
 @pytest.fixture
@@ -80,6 +82,44 @@ async def test_cloud_register_verify_login_and_replay(client, cloud_mode, verifi
 
     login = await client.post("/api/auth/login", json={"email": email, "password": "password123"})
     assert login.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_refresh_rejects_unverified_user_even_with_token_row(
+    client, db_session, cloud_mode, verification_deliveries
+) -> None:
+    email = f"refresh-{uuid.uuid4().hex[:8]}@example.com"
+    res = await client.post("/api/auth/register", json=_register_body(email))
+    assert res.status_code == 202
+    user = await db_session.scalar(select(User).where(User.email == email))
+    assert user is not None
+    _access, refresh = await issue_user_session(db_session, user)
+    await db_session.commit()
+
+    client.cookies.set("refresh_token", refresh, path="/api/auth")
+    refused = await client.post("/api/auth/refresh")
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "email_verification_required"
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_verify_clicks_issue_only_one_session(
+    client, cloud_mode, verification_deliveries
+) -> None:
+    email = f"race-{uuid.uuid4().hex[:8]}@example.com"
+    res = await client.post("/api/auth/register", json=_register_body(email))
+    assert res.status_code == 202
+    raw_token = verification_deliveries[-1]["raw_token"]
+
+    first, second = await asyncio.gather(
+        client.post("/api/auth/verify-email", json={"token": raw_token}),
+        client.post("/api/auth/verify-email", json={"token": raw_token}),
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+    bodies = [first.json(), second.json()]
+    assert sum("access_token" in body for body in bodies) == 1
+    assert sum(body.get("status") == "already_verified" for body in bodies) == 1
 
 
 @pytest.mark.asyncio
