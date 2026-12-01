@@ -161,6 +161,7 @@ class RedisJobQueue:
     """High-concurrency ``JobQueue`` on Redis Streams + ZSET."""
 
     claims_via_db = False
+    completion_in_db = False
 
     async def enqueue(
         self,

@@ -70,10 +70,11 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0065](./0065-shared-state-backends.md) | Shared-state backends — optional Redis behind an in-process default | Proposed |
 | [0066](./0066-short-lived-db-transactions.md) | Short-lived DB transactions — no conn/lock held across external I/O | Proposed |
 | [0067](./0067-multi-replica-coordination.md) | Multi-replica coordination — Postgres session leases and Redis pub/sub event bus | Proposed |
-| [0068](./0068-job-queue-abstraction.md) | Job queue abstraction — Postgres default + portable high-concurrency seam | Proposed |
+| [0068](./0068-job-queue-abstraction.md) | Job queue abstraction — Postgres default + portable high-concurrency seam | Proposed (§1 amended by 0072) |
 | [0069](./0069-kick-shared-secret.md) | Kick listener shared-secret token — amends 0058's deferred optional token | Accepted |
 | [0070](./0070-invite-preview-masks-email.md) | Invite preview masks the bound email | Accepted |
 | [0071](./0071-cloud-email-verification.md) | Cloud email verification before session issuance | Accepted |
+| [0072](./0072-job-completion-commit-ordering.md) | Job completion commit ordering | Accepted |
 
 ## Format
 

@@ -65,6 +65,12 @@ class JobQueue(Protocol):
     #: then never open a DB session.
     claims_via_db: bool
 
+    #: True when authoritative completion state is written through ``db`` and
+    #: must commit atomically with handler writes. False when completion lives
+    #: in an external broker, so domain writes must commit before a destructive
+    #: broker ack.
+    completion_in_db: bool
+
     async def enqueue(
         self,
         db: AsyncSession | None,

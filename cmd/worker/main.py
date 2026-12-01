@@ -125,8 +125,19 @@ _JOB_HANDLERS: dict[str, Callable[[AsyncSession, QueuedJob], Awaitable[None]]] =
 }
 
 
+async def _commit_wake_hints_best_effort(db: AsyncSession, job: QueuedJob) -> None:
+    try:
+        await db.commit()
+    except Exception:
+        logger.warning(
+            "job %s (%s) wake-hint commit failed; sweep backstop covers it",
+            job.id,
+            job.kind,
+            exc_info=True,
+        )
+
+
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
-    """Run the handler for a claimed job, then ack/nack (caller commits)."""
     queue = get_job_queue()
     handler = _JOB_HANDLERS.get(job.kind)
     try:
@@ -137,7 +148,10 @@ async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
         logger.exception("job %s (%s) raised", job.id, job.kind)
         await db.rollback()
         await queue.nack(db, job, error=str(exc))
-        await db.commit()
+        if queue.completion_in_db:
+            await db.commit()
+        else:
+            await _commit_wake_hints_best_effort(db, job)
         if isinstance(exc, asyncio.CancelledError):
             # Shutdown/cancel mid-job — back to pending, no lease left behind.
             raise
@@ -152,8 +166,13 @@ async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
                 job.max_attempts,
             )
     else:
-        await queue.ack(db, job)
-        await db.commit()
+        if queue.completion_in_db:
+            await queue.ack(db, job)
+            await db.commit()
+        else:
+            await db.commit()
+            await queue.ack(db, job)
+            await _commit_wake_hints_best_effort(db, job)
         logger.info("job %s (%s) succeeded", job.id, job.kind)
 
 
