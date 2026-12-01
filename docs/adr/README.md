@@ -73,6 +73,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0068](./0068-job-queue-abstraction.md) | Job queue abstraction — Postgres default + portable high-concurrency seam | Proposed |
 | [0069](./0069-kick-shared-secret.md) | Kick listener shared-secret token — amends 0058's deferred optional token | Accepted |
 | [0070](./0070-invite-preview-masks-email.md) | Invite preview masks the bound email | Accepted |
+| [0071](./0071-cloud-email-verification.md) | Cloud email verification before session issuance | Accepted |
 
 ## Format
 

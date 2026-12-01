@@ -39,6 +39,7 @@ from internal.memory.models import (
     ByokProvider,
     ByokRouting,
     Edge,
+    EmailVerificationToken,
     Entity,
     InstanceSettings,
     InviteRole,
@@ -527,6 +528,30 @@ async def accept_org_invite(db: AsyncSession, invite: OrgInvite) -> OrgInvite:
     invite.accepted_at = datetime.now(UTC)
     await db.flush()
     return invite
+
+
+async def get_email_verification_token_by_hash(
+    db: AsyncSession, token_hash: str, *, for_update: bool = False
+) -> EmailVerificationToken | None:
+    stmt = (
+        select(EmailVerificationToken)
+        .where(EmailVerificationToken.token_hash == token_hash)
+        .options(selectinload(EmailVerificationToken.user))
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return await db.scalar(stmt)
+
+
+async def get_latest_email_verification_token(
+    db: AsyncSession, user_id: uuid.UUID
+) -> EmailVerificationToken | None:
+    return await db.scalar(
+        select(EmailVerificationToken)
+        .where(EmailVerificationToken.user_id == user_id)
+        .order_by(EmailVerificationToken.created_at.desc())
+        .limit(1)
+    )
 
 
 async def update_company_profile(db: AsyncSession, company: Entity, *, patch: dict) -> Entity:
