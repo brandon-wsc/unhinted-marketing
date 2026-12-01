@@ -1,5 +1,3 @@
-"""Email verification token lifecycle for cloud self-serve registration."""
-
 from __future__ import annotations
 
 import secrets
@@ -10,6 +8,8 @@ from urllib.parse import urlencode
 from sqlalchemy import select, update
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.jwt import hash_refresh_token
@@ -65,17 +65,21 @@ def classify_token(
     return "consumable"
 
 
+async def _lock_user_for_verification(db: AsyncSession, user_id: uuid.UUID) -> User | None:
+    return await db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 async def issue_verification_token(
     db: AsyncSession,
     user: User,
 ) -> str | None:
     now = datetime.now(UTC)
-    locked_user = await db.scalar(
-        select(User)
-        .where(User.id == user.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    locked_user = await _lock_user_for_verification(db, user.id)
     if locked_user is None or locked_user.email_verified_at is not None or not locked_user.is_active:
         return None
 
@@ -108,21 +112,13 @@ async def issue_verification_token(
 async def consume_verification_token(
     db: AsyncSession, *, raw_token: str
 ) -> VerificationResult:
-    # Lock ordering is always user row -> token row so a concurrent verify and
-    # resend/reissue (which locks the user first in issue_verification_token)
-    # serialize instead of deadlocking.
     token_hash = hash_verification_token(raw_token)
     now = datetime.now(UTC)
     unlocked = await repos.get_email_verification_token_by_hash(db, token_hash)
     if unlocked is None:
         return "invalid"
 
-    user = await db.scalar(
-        select(User)
-        .where(User.id == unlocked.user_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    user = await _lock_user_for_verification(db, unlocked.user_id)
     row = await db.scalar(
         select(EmailVerificationToken)
         .where(EmailVerificationToken.id == unlocked.id)

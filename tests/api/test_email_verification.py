@@ -1,5 +1,3 @@
-"""Cloud self-serve email verification API flow (ADR 0071)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +9,7 @@ from sqlalchemy import select
 
 import cmd.api.routes.auth as auth_routes
 import internal.auth.verification as verification_domain
-from internal.auth.service import issue_user_session
+from internal.auth.service import AuthError, issue_user_session, register_cloud_user
 from internal.auth.verification import hash_verification_token
 from internal.memory.models import EmailVerificationToken, User
 
@@ -163,6 +161,43 @@ async def test_unverified_reregister_is_idempotent_and_cooldown_suppresses_email
         "/api/auth/login", json={"email": email, "password": "newpassword456"}
     )
     assert new_login.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_unverified_reregister_cannot_overtake_a_verification_commit(
+    client, session_factory, cloud_mode, verification_deliveries
+) -> None:
+    email = f"register-race-{uuid.uuid4().hex[:8]}@example.com"
+    res = await client.post("/api/auth/register", json=_register_body(email))
+    assert res.status_code == 202
+
+    async with session_factory() as locking_session, session_factory() as retry_session:
+        locked_user = await locking_session.scalar(
+            select(User).where(User.email == email).with_for_update()
+        )
+        assert locked_user is not None
+
+        async def retry_register() -> None:
+            await register_cloud_user(
+                retry_session,
+                email=email,
+                password="replacement-password",
+                display_name="Race Replacement",
+            )
+
+        retry = asyncio.create_task(retry_register())
+        await asyncio.sleep(0.1)
+        assert not retry.done()
+
+        locked_user.email_verified_at = datetime.now(UTC)
+        await locking_session.commit()
+
+        with pytest.raises(AuthError) as exc_info:
+            await retry
+        assert exc_info.value.status_code == 409
+
+    login = await client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    assert login.status_code == 200
 
 
 @pytest.mark.asyncio

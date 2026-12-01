@@ -531,16 +531,13 @@ async def accept_org_invite(db: AsyncSession, invite: OrgInvite) -> OrgInvite:
 
 
 async def get_email_verification_token_by_hash(
-    db: AsyncSession, token_hash: str, *, for_update: bool = False
+    db: AsyncSession, token_hash: str
 ) -> EmailVerificationToken | None:
-    stmt = (
+    return await db.scalar(
         select(EmailVerificationToken)
         .where(EmailVerificationToken.token_hash == token_hash)
         .options(selectinload(EmailVerificationToken.user))
     )
-    if for_update:
-        stmt = stmt.with_for_update()
-    return await db.scalar(stmt)
 
 
 async def get_latest_email_verification_token(

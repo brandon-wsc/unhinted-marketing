@@ -49,7 +49,12 @@ async def create_user_with_org(
     if len(password) < 8:
         raise AuthError("Password must be at least 8 characters")
 
-    existing = await db.scalar(select(User).where(User.email == email))
+    existing = await db.scalar(
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if existing:
         if existing.email_verified_at is not None or not allow_unverified_retry:
             raise AuthError("Email already registered", status_code=409)
