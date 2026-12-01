@@ -85,6 +85,28 @@ describe("email verification frontend", () => {
     );
   });
 
+  it("does not store post-verification next when register returns a session", async () => {
+    registerMock.mockResolvedValue({ access_token: "access", user: { id: "u" } });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/register?next=%2Fsessions%2Fabc"]}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/sessions/:id" element={<div>session-target</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.type(screen.getByLabelText("auth.register.displayName"), "Ada");
+    await user.type(screen.getByLabelText("common.email"), "ada@example.com");
+    await user.type(screen.getByLabelText("auth.register.passwordHint"), "password123");
+    await user.type(screen.getByLabelText("auth.register.confirmPassword"), "password123");
+    await user.click(screen.getByRole("button", { name: "auth.register.submit" }));
+
+    expect(await screen.findByText("session-target")).toBeInTheDocument();
+    expect(sessionStorage.getItem("unhinted.postVerificationNext")).toBeNull();
+  });
+
   it("verifies once and follows the safe query next path", async () => {
     verifyEmailMock.mockResolvedValue({ access_token: "access", user: { id: "u" } });
     render(

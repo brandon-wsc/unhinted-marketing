@@ -69,7 +69,6 @@ export function RegisterPage() {
 
     setSubmitting(true);
     try {
-      savePostVerificationNext(nextPath);
       const result = await register({
         email,
         password,
@@ -80,6 +79,7 @@ export function RegisterPage() {
       if ("access_token" in result) {
         navigate(nextPath, { replace: true });
       } else {
+        savePostVerificationNext(nextPath);
         setPendingEmail(result.email);
       }
     } catch (err) {
