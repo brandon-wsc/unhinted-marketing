@@ -135,7 +135,7 @@ async def register_cloud_user(
         email_verified=False,
         allow_unverified_retry=True,
     )
-    raw_token = await issue_verification_token(db, user, respect_cooldown=True)
+    raw_token = await issue_verification_token(db, user)
     await db.commit()
     return user, raw_token
 
