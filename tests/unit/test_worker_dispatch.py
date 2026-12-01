@@ -1,4 +1,4 @@
-"""Worker dispatch commit/ack ordering tests (ADR 0068)."""
+"""Worker dispatch commit/ack ordering tests (ADRs 0068 and 0072)."""
 
 from __future__ import annotations
 
@@ -138,5 +138,20 @@ async def test_broker_nack_rolls_back_first_and_wake_commit_is_best_effort(
     db = _FakeDb(events, fail_commit=True)
 
     await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events == ["handler", "rollback", "nack", "commit"]
+
+
+@pytest.mark.asyncio
+async def test_db_completion_nack_commit_failure_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    queue = _FakeQueue(events, completion_in_db=True)
+    _install_handler(monkeypatch, events, queue, handler_error=RuntimeError("handler failed"))
+    db = _FakeDb(events, fail_commit=True)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
 
     assert events == ["handler", "rollback", "nack", "commit"]
