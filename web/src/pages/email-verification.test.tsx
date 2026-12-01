@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RegisterPage } from "@/pages/register";
 import { VerifyEmailPage } from "@/pages/verify-email";
@@ -48,6 +48,15 @@ vi.mock("@/context/toast-context", () => ({
 vi.mock("@/lib/api", () => ({
   apiResendVerification,
 }));
+
+function ReplacementTokenLink() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate("/verify-email/replacement-token")}>
+      open replacement link
+    </button>
+  );
+}
 
 describe("email verification frontend", () => {
   beforeEach(() => {
@@ -140,6 +149,28 @@ describe("email verification frontend", () => {
       expect(apiResendVerification).toHaveBeenCalledWith({ token: "expired-token" }),
     );
     expect(await screen.findByText("auth.verifyEmail.resentTitle")).toBeInTheDocument();
+  });
+
+  it("verifies a replacement token when the route param changes", async () => {
+    verifyEmailMock
+      .mockRejectedValueOnce(new Error("verification_token_expired"))
+      .mockResolvedValueOnce({ status: "already_verified" });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/verify-email/expired-token"]}>
+        <ReplacementTokenLink />
+        <Routes>
+          <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("auth.verifyEmail.expiredTitle")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "open replacement link" }));
+
+    expect(await screen.findByText("auth.verifyEmail.alreadyTitle")).toBeInTheDocument();
+    expect(verifyEmailMock).toHaveBeenNthCalledWith(1, "expired-token");
+    expect(verifyEmailMock).toHaveBeenNthCalledWith(2, "replacement-token");
   });
 
   it("shows invalid and already-verified states", async () => {

@@ -24,19 +24,24 @@ export function VerifyEmailPage() {
   const [state, setState] = useState<VerifyState>("verifying");
   const [resending, setResending] = useState(false);
   const [resent, setResent] = useState(false);
-  const startedRef = useRef(false);
+  const startedTokenRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
   const nextParam = params.get("next");
 
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
     if (!token) {
       setState("invalid");
       return;
     }
+    if (startedTokenRef.current === token) return;
+    startedTokenRef.current = token;
+    const requestSeq = ++requestSeqRef.current;
+    setState("verifying");
+    setResent(false);
 
     void verifyEmail(token)
       .then((result) => {
+        if (requestSeqRef.current !== requestSeq) return;
         if ("access_token" in result) {
           const queryNext = safeInternalPath(nextParam);
           const storedNext = consumePostVerificationNext();
@@ -46,6 +51,7 @@ export function VerifyEmailPage() {
         }
       })
       .catch((err: unknown) => {
+        if (requestSeqRef.current !== requestSeq) return;
         const message = err instanceof Error ? err.message : "";
         setState(message === "verification_token_expired" ? "expired" : "invalid");
       });
