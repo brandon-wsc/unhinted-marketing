@@ -38,7 +38,10 @@
       "submit": "登录",
       "submitting": "登录中…",
       "noAccount": "还没有账户？",
-      "registerLink": "立即注册"
+      "registerLink": "立即注册",
+      "verificationResent": "如果账户仍未完成验证，新的验证邮件已经发出。",
+      "resendVerification": "重新发送验证邮件",
+      "resendingVerification": "发送中…"
     },
     "register": {
       "title": "创建账户",
@@ -51,9 +54,33 @@
       "submit": "创建账户",
       "submitting": "创建中…",
       "hasAccount": "已有账户？",
-      "loginLink": "返回登录"
+      "loginLink": "返回登录",
+      "pendingTitle": "查看你的收件箱",
+      "pendingSubtitle": "我们已将验证链接发送到 {{email}}",
+      "pendingBody": "请在 24 小时内打开链接，激活账户后继续。",
+      "resend": "重新发送验证邮件",
+      "resending": "发送中…",
+      "resentTitle": "验证邮件已发送",
+      "resentBody": "如果 {{email}} 仍未完成验证，新的链接已经发出。"
     },
-    "logout": "退出登录"
+    "logout": "退出登录",
+    "verifyEmail": {
+      "title": "验证邮箱",
+      "subtitle": "确认你的邮箱地址以激活账户",
+      "verifying": "正在验证你的邮箱…",
+      "invalidTitle": "此验证链接无效",
+      "invalidBody": "链接可能已被新的链接取代。你可以要求重新发送，或返回登录。",
+      "expiredTitle": "此验证链接已过期",
+      "expiredBody": "验证链接会在 24 小时后过期。请发送新的链接以继续。",
+      "resend": "发送新的验证链接",
+      "resending": "发送中…",
+      "resentTitle": "验证邮件已发送",
+      "resentBody": "如果账户仍未完成验证，新的链接已经发出。",
+      "alreadyTitle": "邮箱已完成验证",
+      "alreadyBody": "这个邮箱地址已经完成验证。你可以登录，或继续前往仪表盘。",
+      "signIn": "登录",
+      "goDashboard": "前往仪表盘"
+    }
   },
   "account": {
     "menuEntry": "账户",
@@ -1140,6 +1167,8 @@
     "requestFailed": "请求失败（{{status}}）",
     "currentPasswordRequired": "请填写当前密码。",
     "currentPasswordIncorrect": "当前密码不正确",
-    "passwordUnchanged": "新密码不能与当前密码相同"
+    "passwordUnchanged": "新密码不能与当前密码相同",
+    "emailVerificationRequired": "登录前请先验证邮箱。",
+    "resendVerificationFailed": "无法重新发送验证邮件，请再试一次。"
   }
 }

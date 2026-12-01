@@ -11,6 +11,7 @@ import { useAuth } from "@/context/auth-context";
 import { useSetup } from "@/context/setup-context";
 import { useInvitePreview } from "@/features/company-settings/use-invite-preview";
 import { useFieldErrors } from "@/hooks/use-field-errors";
+import { apiResendVerification } from "@/lib/api";
 import { inviteTokenFromPath } from "@/lib/invite-path";
 import { mapApiError } from "@/lib/map-api-error";
 import { getRememberedUser, patchRememberedUser } from "@/lib/remembered-user";
@@ -33,6 +34,9 @@ export function LoginPage() {
   const [email, setEmail] = useState(() => getRememberedUser()?.email ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [verificationRequired, setVerificationRequired] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
   const { fieldErrors, clearFieldError, applyFieldErrors } = useFieldErrors();
   const [submitting, setSubmitting] = useState(false);
 
@@ -52,6 +56,8 @@ export function LoginPage() {
     e.preventDefault();
     if (invitePending) return;
     setError("");
+    setVerificationRequired(false);
+    setResent(false);
     const errors: Record<string, string> = {};
     if (!email.trim()) errors.email = t("errors.emailRequired");
     else if (!isValidEmail(email)) errors.email = t("errors.invalidEmail");
@@ -63,9 +69,24 @@ export function LoginPage() {
       navigate(nextPath, { replace: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : t("errors.loginFailed");
+      setVerificationRequired(message === "email_verification_required");
       setError(mapApiError(message, t));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function onResendVerification() {
+    setResending(true);
+    setResent(false);
+    try {
+      await apiResendVerification({ email });
+      setResent(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t("errors.resendVerificationFailed");
+      setError(mapApiError(message, t));
+    } finally {
+      setResending(false);
     }
   }
 
@@ -99,6 +120,26 @@ export function LoginPage() {
             <AlertDescription className="text-destructive-foreground">{error}</AlertDescription>
           </Alert>
         )}
+        {verificationRequired ? (
+          <div className="space-y-3">
+            {resent ? (
+              <Alert variant="success">
+                <AlertDescription>{t("auth.login.verificationResent")}</AlertDescription>
+              </Alert>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onResendVerification}
+              disabled={resending}
+              className="w-full"
+            >
+              {resending
+                ? t("auth.login.resendingVerification")
+                : t("auth.login.resendVerification")}
+            </Button>
+          </div>
+        ) : null}
         <FormField id="email" label={t("common.email")} error={fieldErrors.email} required>
           <Input
             id="email"

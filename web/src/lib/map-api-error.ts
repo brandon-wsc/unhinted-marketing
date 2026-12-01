@@ -9,6 +9,7 @@ const API_ERROR_KEYS: Record<string, string> = {
   "Current password is incorrect": "errors.currentPasswordIncorrect",
   "New password must be different from the current password": "errors.passwordUnchanged",
   "Account is disabled": "errors.accountDisabled",
+  email_verification_required: "errors.emailVerificationRequired",
   "Invalid refresh token": "errors.invalidRefreshToken",
   invite_required: "errors.inviteRequired",
   setup_required: "errors.setupFailed",
