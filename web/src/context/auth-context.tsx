@@ -6,6 +6,7 @@ import {
   apiRefresh,
   apiRegister,
   apiVerifyEmail,
+  isTokenResponse,
   type RegisterResponse,
   type TokenResponse,
   type User,
@@ -75,7 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       invite_token?: string;
     }) => {
       const data = await apiRegister(input);
-      if ("access_token" in data) {
+      if (isTokenResponse(data)) {
         applySession(setAccessToken, setUser, data);
       }
       return data;
@@ -85,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const verifyEmail = useCallback(async (token: string) => {
     const data = await apiVerifyEmail(token);
-    if ("access_token" in data) {
+    if (isTokenResponse(data)) {
       applySession(setAccessToken, setUser, data);
     }
     return data;

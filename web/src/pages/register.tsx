@@ -12,7 +12,7 @@ import { useSetup } from "@/context/setup-context";
 import { useToast } from "@/context/toast-context";
 import { useInvitePreview } from "@/features/company-settings/use-invite-preview";
 import { useFieldErrors } from "@/hooks/use-field-errors";
-import { apiResendVerification } from "@/lib/api";
+import { apiResendVerification, isTokenResponse } from "@/lib/api";
 import { inviteTokenFromPath } from "@/lib/invite-path";
 import { mapApiError } from "@/lib/map-api-error";
 import { savePostVerificationNext } from "@/lib/pending-verification";
@@ -76,7 +76,7 @@ export function RegisterPage() {
         organization_name: inviteActive ? undefined : organizationName || undefined,
         invite_token: inviteToken ?? undefined,
       });
-      if ("access_token" in result) {
+      if (isTokenResponse(result)) {
         navigate(nextPath, { replace: true });
       } else {
         savePostVerificationNext(nextPath);

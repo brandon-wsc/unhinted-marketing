@@ -39,6 +39,12 @@ export type AlreadyVerifiedResponse = {
 
 export type VerifyEmailResponse = TokenResponse | AlreadyVerifiedResponse;
 
+export function isTokenResponse(
+  data: RegisterResponse | VerifyEmailResponse,
+): data is TokenResponse {
+  return "access_token" in data;
+}
+
 export async function apiRegister(input: {
   email: string;
   password: string;

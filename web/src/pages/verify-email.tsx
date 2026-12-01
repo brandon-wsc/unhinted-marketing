@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/context/toast-context";
-import { apiResendVerification } from "@/lib/api";
+import { apiResendVerification, isTokenResponse } from "@/lib/api";
 import { mapApiError } from "@/lib/map-api-error";
 import { consumePostVerificationNext } from "@/lib/pending-verification";
 import { safeInternalPath } from "@/lib/safe-internal-path";
@@ -42,7 +42,7 @@ export function VerifyEmailPage() {
     void verifyEmail(token)
       .then((result) => {
         if (requestSeqRef.current !== requestSeq) return;
-        if ("access_token" in result) {
+        if (isTokenResponse(result)) {
           const queryNext = safeInternalPath(nextParam);
           const storedNext = consumePostVerificationNext();
           navigate(queryNext ?? storedNext ?? "/", { replace: true });

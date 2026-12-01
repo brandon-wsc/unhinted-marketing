@@ -45,9 +45,10 @@ vi.mock("@/context/toast-context", () => ({
   useToast: () => ({ showError: vi.fn() }),
 }));
 
-vi.mock("@/lib/api", () => ({
-  apiResendVerification,
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, apiResendVerification };
+});
 
 function ReplacementTokenLink() {
   const navigate = useNavigate();
