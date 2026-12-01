@@ -21,6 +21,40 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Email */
+        post: operations["verify_email_api_auth_verify_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/verify-email/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resend Verify Email */
+        post: operations["resend_verify_email_api_auth_verify_email_resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -1980,6 +2014,14 @@ export type components = {
                 [key: string]: unknown;
             } | null;
         };
+        /** AlreadyVerifiedResponse */
+        AlreadyVerifiedResponse: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "already_verified";
+        };
         /**
          * AttachmentDigest
          * @description ADR 0047 §5 digest chip on a message that references attachments.
@@ -3788,6 +3830,19 @@ export type components = {
              */
             run_status: "idle" | "running" | "failed";
         };
+        /** RegisterPendingResponse */
+        RegisterPendingResponse: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "pending_verification";
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+        };
         /** RegisterRequest */
         RegisterRequest: {
             /**
@@ -3860,6 +3915,13 @@ export type components = {
             query_source?: string | null;
             /** Signals Trusted */
             signals_trusted?: boolean | null;
+        };
+        /** ResendVerificationRequest */
+        ResendVerificationRequest: {
+            /** Email */
+            email?: string | null;
+            /** Token */
+            token?: string | null;
         };
         /**
          * ResumeImageRequest
@@ -4635,6 +4697,11 @@ export type components = {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** VerifyEmailRequest */
+        VerifyEmailRequest: {
+            /** Token */
+            token: string;
+        };
         /** VerifyPasswordRequest */
         VerifyPasswordRequest: {
             /** Password */
@@ -4704,6 +4771,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterPendingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_email_api_auth_verify_email_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"] | components["schemas"]["AlreadyVerifiedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_verify_email_api_auth_verify_email_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["schemas__auth__MessageResponse"];
                 };
             };
             /** @description Validation Error */
