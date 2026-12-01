@@ -42,6 +42,8 @@ SMTP delivery moves into a shared notification module used by invite and verific
 - There is no password-reset flow in this slice. The unverified re-register credential upsert prevents a typoed password from permanently blocking the pending account.
 - There is no stale unverified-account sweep and no verification-token garbage collection.
 - There is no HTML mail, production sender provisioning, cloud deployment work, or GUEST enforcement middleware.
+- Replacement resend links do not reconstruct `next=/invite/...`. The frontend's same-browser sessionStorage fallback is the mitigation in this slice; a cross-device resend verification lands on `/`.
+- The resend response is uniform across account states. The deployment-wide auth rate limiter can still reject abuse with 429 before the handler.
 - `UserResponse` does not expose `email_verified`. A caller who can hold a session has already satisfied the requirement.
 
 ## Consequences
