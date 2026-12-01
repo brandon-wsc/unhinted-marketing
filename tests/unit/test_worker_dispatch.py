@@ -1,0 +1,83 @@
+"""Worker dispatch commit/ack ordering tests (ADR 0068)."""
+
+from __future__ import annotations
+
+from typing import cast
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from cmd.worker import main as worker_main
+from internal.jobs import QueuedJob
+
+
+class _FakeDb:
+    def __init__(self, events: list[str], *, fail_commit: bool = False) -> None:
+        self._events = events
+        self._fail_commit = fail_commit
+
+    async def commit(self) -> None:
+        self._events.append("commit")
+        if self._fail_commit:
+            raise RuntimeError("commit failed")
+
+    async def rollback(self) -> None:
+        self._events.append("rollback")
+
+
+class _BrokerQueue:
+    claims_via_db = False
+
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    async def ack(self, db, job: QueuedJob) -> None:
+        self._events.append("ack")
+
+    async def nack(self, db, job: QueuedJob, *, error: str) -> None:
+        self._events.append("nack")
+
+
+def _job() -> QueuedJob:
+    return QueuedJob(
+        id="job-1",
+        kind="test_kind",
+        payload={},
+        attempts=1,
+        max_attempts=3,
+    )
+
+
+def _install_handler(
+    monkeypatch: pytest.MonkeyPatch, events: list[str], queue: _BrokerQueue
+) -> None:
+    async def handler(db: AsyncSession, job: QueuedJob) -> None:
+        events.append("handler")
+
+    monkeypatch.setattr(worker_main, "get_job_queue", lambda: queue)
+    monkeypatch.setitem(worker_main._JOB_HANDLERS, "test_kind", handler)
+
+
+@pytest.mark.asyncio
+async def test_broker_ack_follows_domain_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    queue = _BrokerQueue(events)
+    _install_handler(monkeypatch, events, queue)
+    db = _FakeDb(events)
+
+    await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events.index("commit") < events.index("ack")
+
+
+@pytest.mark.asyncio
+async def test_broker_commit_failure_is_not_acknowledged(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    queue = _BrokerQueue(events)
+    _install_handler(monkeypatch, events, queue)
+    db = _FakeDb(events, fail_commit=True)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert "ack" not in events
