@@ -1,23 +1,32 @@
+import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 from internal.auth.verification import classify_token
+from internal.memory.models import EmailVerificationToken, User
 
 
 def _row(**overrides):
     values = {
+        "user_id": uuid.uuid4(),
+        "token_hash": "x" * 64,
         "consumed_at": None,
         "revoked_at": None,
         "expires_at": datetime.now(UTC) + timedelta(hours=1),
     }
     values.update(overrides)
-    return SimpleNamespace(**values)
+    return EmailVerificationToken(**values)
 
 
 def _user(**overrides):
-    values = {"email_verified_at": None, "is_active": True}
+    values = {
+        "email": "user@example.com",
+        "password_hash": "hash",
+        "display_name": "User",
+        "email_verified_at": None,
+        "is_active": True,
+    }
     values.update(overrides)
-    return SimpleNamespace(**values)
+    return User(**values)
 
 
 def test_classify_token_replay_is_already_verified() -> None:
