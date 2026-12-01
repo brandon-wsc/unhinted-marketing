@@ -46,22 +46,25 @@ The additive schema migration extends `jobs` with publication and execution-fenc
 - `published_at` records the latest successful relay publication. `NULL` means unpublished.
 - `publish_token`, `publish_claimed_at`, and `publish_claimed_by` form a short fenced relay lease.
 - `execution_token` fences one execution claim.
+- `delivery_version` is an integer scheduling epoch. Every transition that returns the row to `pending` increments it.
+
+`delivery_version` invalidates work in flight from an older epoch. Relay leases, publication markers, and transport references all carry it. A relay or worker holding an older version cannot overwrite the state of a newer epoch.
 
 The migration adds indexes for due pending relay scans and expired publication leases. The existing status, due-time, and execution-lease indexes remain the execution scan foundation.
 
 A Redis transport entry contains only a small versioned reference to the ledger row.
 
 ```json
-{"v":1,"job_id":"<jobs.id>"}
+{"v":1,"job_id":"<jobs.id>","delivery_version":3}
 ```
 
-Workers reload `kind`, `payload`, scheduling, retry state, and status from Postgres. Unversioned full-payload Redis entries are legacy compatibility input only.
+Workers reload `kind`, `payload`, scheduling, retry state, and status from Postgres. The copy's `delivery_version` is a fast staleness hint only; the conditional execution claim remains the authority. Unversioned full-payload Redis entries are legacy compatibility input only.
 
 ### 4. Relay publication is non-authoritative
 
 A relay publishes due ledger rows to Redis. Relaying may happen through a post-commit fast path, a worker continuous lane, or a scheduler periodic backstop. Every relay instance uses the same leased-claim protocol.
 
-The relay first uses a short database transaction to select due rows with `FOR UPDATE SKIP LOCKED` and stamp the publication lease. That transaction commits before any Redis I/O. The relay then writes the Redis reference outside a database transaction. A second database transaction marks `published_at` and clears the publication lease. The marker update matches the lease token, so a relay whose lease expired cannot erase a newer claim.
+The relay first uses a short database transaction to select due rows with `FOR UPDATE SKIP LOCKED` and stamp the publication lease. That transaction commits before any Redis I/O. The relay then writes the Redis reference outside a database transaction. A second database transaction marks `published_at` and clears the publication lease. The marker update matches both the lease token and the `delivery_version` the lease was stamped with. A relay whose lease expired, or whose epoch ended because the row was claimed, retried, or reaped in between, matches zero rows and cannot overwrite newer state.
 
 No process may hold a database transaction open across Redis I/O.
 
@@ -71,13 +74,17 @@ A crash after the Redis write and before the publication marker can create a sec
 
 Before running a handler, the worker atomically claims execution in Postgres. The claim changes `pending` to `running`, checks that the row is due, increments `attempts`, stamps the execution lease, and writes a fresh `execution_token`. The questions concurrency cap participates in the same Postgres claim path.
 
-If the conditional claim does not match a row, the transport copy is stale, duplicate, terminal, or not yet due. The worker destructively acks that copy without executing the handler.
+While the handler runs, the worker heartbeats the execution lease by renewing `locked_at`. The heartbeat never changes `execution_token`. Without renewal, a healthy handler whose runtime exceeds the lease would be reclaimed before finishing, and its fenced outcome could never commit. A job kind whose maximum runtime is provably below the lease may skip heartbeating; any kind that cannot prove that must heartbeat.
 
-On handler success, the worker writes the success outcome to the ledger. When the handler transaction shape permits, this outcome write joins the same database transaction as the handler domain writes. The outcome update is fenced by `execution_token`, and the worker verifies that the update matched before commit. If the fencing update does not match, the worker rolls back the handler transaction and acks the transport copy as a duplicate. Only after a fenced commit does the worker destructively ack the Redis transport entry.
+A failed conditional claim has two distinct causes. If the row is stale, duplicate, terminal, or not yet due, the worker destructively acks that copy without executing the handler. If the row is a live, due `questions` job refused only because the concurrency cap is saturated, the worker must not destructively ack the copy. It leaves the copy unacked so transport redelivery retries it, and it must not execute. Destroying a cap-blocked copy strands a live job until the reconciliation timeout even when capacity frees seconds later.
+
+Every outcome write is fenced by `execution_token`: success, retryable failure, and terminal failure alike. If the fencing update matches zero rows, the worker's claim is already lost to lease expiry and a replacement may be running. The worker then rolls back whatever it can and drops the outcome. An unfenced failure write from a zombie would erase the replacement claim and make the healthy worker's fenced success impossible.
+
+On handler success, the worker writes the success outcome to the ledger. When the handler transaction shape permits, this outcome write joins the same database transaction as the handler domain writes. The worker verifies that the fenced update matched before commit. If the fencing update does not match, the worker rolls back the handler transaction and acks the transport copy as a duplicate. Only after a fenced commit does the worker destructively ack the Redis transport entry.
 
 A handler that cannot join that transaction commits its domain writes first. The worker then writes the ledger outcome in an immediate second transaction before the broker ack. A crash in that gap leaves the row leased as `running`, so reconciliation retries the idempotent handler instead of losing the job.
 
-On handler failure, the worker rolls back the handler transaction. It then writes the failure outcome in a fresh ledger transaction before the broker ack. If the outcome commit fails, the worker does not destructively ack the transport entry.
+On handler failure, the worker rolls back the handler transaction. It then writes the fenced failure outcome in a fresh ledger transaction before the broker ack. If the outcome commit fails or the fence matches zero rows, the worker does not destructively ack the transport entry.
 
 This refines ADR 0072 rather than reversing it. The authoritative database commit still happens before the destructive broker ack. The change is that Redis no longer owns the outcome. ADR 0072's `completion_in_db` boolean is transitional because it cannot express this two-step contract. The target worker contract separates the ledger outcome write from the transport ack. The broker ack may remain a sequence of transport commands. That non-atomic sequence no longer decides correctness because the ledger outcome commits first.
 
@@ -85,7 +92,7 @@ This refines ADR 0072 rather than reversing it. The authoritative database commi
 
 Retry backoff, terminal failure, dedupe, questions-cap enforcement, and crash recovery are Postgres ledger semantics.
 
-A retryable failure returns the row to `pending` and sets the backoff `run_after`. It also clears the execution lease and the publication marker, so the relay can publish the retry when due. Normal retry exhaustion writes `jobs.status='failed'`. Terminal rows are never republished.
+A retryable failure returns the row to `pending` and sets the backoff `run_after`. It increments `delivery_version` and clears the execution lease, the execution token, the publication marker, and the publication lease, so the relay can publish the retry when due and no in-flight relay from the old epoch can republish consumed state. Normal retry exhaustion writes `jobs.status='failed'`. Terminal rows are never republished.
 
 Redis delayed retry, the Redis retry counter, Redis dedupe, and the Redis questions gate remain only as transitional compatibility machinery. They are removed after cutover. Because relays publish only due rows, the target design has no Redis delayed set. `run_after` remains in Postgres until the row is due. The Redis pending entries list remains transport-local crash recovery for claimed entries. The Redis DLQ is only for malformed or unroutable transport entries.
 
@@ -93,11 +100,13 @@ Redis delayed retry, the Redis retry counter, Redis dedupe, and the Redis questi
 
 Reconciliation scans the Postgres ledger. It republishes due `pending` rows that are unpublished or whose `published_at` is older than a conservative transport timeout. The initial timeout is 15 minutes, matching the existing job execution lease.
 
-Reconciliation also returns expired `running` leases to `pending`. It clears their execution fencing state and publication marker, so a fresh transport copy can be relayed. Terminal rows are never republished.
+Reconciliation also returns expired `running` leases to `pending`. It increments `delivery_version` and clears the execution fencing state and publication marker, so a fresh transport copy can be relayed and zombie workers holding the old token cannot write outcomes. Terminal rows are never republished.
 
 Redis restart or data loss therefore becomes a reconciliation delay, not job loss. Duplicate transport copies are expected. Handlers must remain idempotent, and ledger execution fencing suppresses duplicate execution and duplicate outcome commits.
 
 Scale-to-zero means progress waits for some producer, worker, or scheduler process. Committed rows are never lost while all processes are down. A relay that publishes due work also sends the existing worker kick when one is configured. The kick remains a non-authoritative wake hint. The API fast path plus kick covers common user-triggered jobs. Scheduler periodic reconciliation is the backstop in worker-at-zero deployments.
+
+The backstop must actually deliver the wake. The existing kick is fire-and-forget, and a short-lived `scheduler --once` process cancels its pending post tasks when `asyncio.run` exits (ADR 0058 documents this). A periodic reconciliation that publishes rows and then exits without confirming the wake leaves a quiet deployment with rows in Redis and no process that will ever claim them. The scheduler backstop must therefore await the kick delivery before exiting, or the deployment must provide an equivalent scale-from-zero trigger such as a Redis-stream-length scaling rule.
 
 ### 8. Redis persistence is defense in depth
 
@@ -114,6 +123,7 @@ The implementation emits metrics or structured logs for:
 - Publish failures.
 - Republish count.
 - Duplicate transport copies discarded.
+- Cap-blocked deferrals.
 - Execution lease reclaims.
 - Terminal job counts by kind and status.
 - Malformed Redis DLQ size.
@@ -122,9 +132,9 @@ The implementation emits metrics or structured logs for:
 ### 10. Rollout is phased and additive
 
 1. Add the ledger columns and indexes without changing behavior.
-2. Dual-write ledger rows for Redis-backed jobs while retaining legacy full-payload dispatch. Deploy the relay and reconciliation path in metric-only mode while legacy entries remain the only executable transport.
-3. Add worker support for reference entries, execution fencing, and ledger outcome writes. Enable reference publication for new rows after those workers are deployed.
-4. Adopt or drain legacy Redis entries. Scan the stream, pending entries list, and delayed set. Adopt valid live entries into the ledger with their id, kind, payload, dedupe key, attempts, and due time. Resolve dedupe conflicts in favor of the existing ledger row. Drain entries that cannot be adopted through the legacy compatibility path. Do not automatically requeue legacy DLQ entries because that stream mixes exhausted jobs with poison entries.
+2. Dual-write ledger rows for Redis-backed jobs while retaining legacy full-payload dispatch. Legacy workers mirror every completion and failure outcome into the shadow ledger row. A shadow that never learns the legacy terminal outcome stays `pending` forever and would re-run an exhausted job at cutover with a reset retry budget. Deploy the relay and reconciliation path in metric-only mode while legacy entries remain the only executable transport.
+3. Add worker support for reference entries, execution fencing, and ledger outcome writes. Enable reference publication for new rows after those workers are deployed, except `questions` rows. During mixed mode the legacy Redis questions gate and the Postgres questions cap cannot see each other, so both would admit executions past the cap. Questions reference publication stays disabled until no legacy questions entries remain.
+4. Adopt or drain legacy Redis entries. Scan the stream, pending entries list, and delayed set. Adopt valid live entries into the ledger with their id, kind, payload, dedupe key, `max_attempts`, and due time. Redis serializes an unclaimed first delivery with `attempts=1`, while Postgres stores `attempts=0` before the first claim. Adoption must translate the baseline, so the ledger stores the Redis wire value minus one. Resolve dedupe conflicts in favor of the existing ledger row. Drain entries that cannot be adopted through the legacy compatibility path. Do not automatically requeue legacy DLQ entries because that stream mixes exhausted jobs with poison entries.
 5. Remove Redis-owned retry, dedupe, delayed delivery, and questions-gate behavior after legacy entries drain.
 6. Finish Redis persistence hardening, alert wiring, restart drills, and chaos tests.
 
