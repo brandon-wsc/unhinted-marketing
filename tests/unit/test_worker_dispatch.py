@@ -36,7 +36,7 @@ class _FakeDb:
         self._events.append("rollback")
 
 
-class _BrokerQueue:
+class _FakeQueue:
     claims_via_db = False
 
     def __init__(self, events: list[str], *, completion_in_db: bool = False) -> None:
@@ -61,10 +61,16 @@ def _job() -> QueuedJob:
 
 
 def _install_handler(
-    monkeypatch: pytest.MonkeyPatch, events: list[str], queue: _BrokerQueue
+    monkeypatch: pytest.MonkeyPatch,
+    events: list[str],
+    queue: _FakeQueue,
+    *,
+    handler_error: Exception | None = None,
 ) -> None:
     async def handler(db: AsyncSession, job: QueuedJob) -> None:
         events.append("handler")
+        if handler_error is not None:
+            raise handler_error
 
     monkeypatch.setattr(worker_main, "get_job_queue", lambda: queue)
     monkeypatch.setitem(worker_main._JOB_HANDLERS, "test_kind", handler)
@@ -73,7 +79,7 @@ def _install_handler(
 @pytest.mark.asyncio
 async def test_broker_ack_follows_domain_commit(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    queue = _BrokerQueue(events)
+    queue = _FakeQueue(events)
     _install_handler(monkeypatch, events, queue)
     db = _FakeDb(events)
 
@@ -85,7 +91,7 @@ async def test_broker_ack_follows_domain_commit(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.asyncio
 async def test_db_completion_ack_joins_domain_commit(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    queue = _BrokerQueue(events, completion_in_db=True)
+    queue = _FakeQueue(events, completion_in_db=True)
     _install_handler(monkeypatch, events, queue)
     db = _FakeDb(events)
 
@@ -97,7 +103,7 @@ async def test_db_completion_ack_joins_domain_commit(monkeypatch: pytest.MonkeyP
 @pytest.mark.asyncio
 async def test_broker_commit_failure_is_not_acknowledged(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    queue = _BrokerQueue(events)
+    queue = _FakeQueue(events)
     _install_handler(monkeypatch, events, queue)
     db = _FakeDb(events, fail_commit=True)
 
@@ -112,7 +118,7 @@ async def test_broker_wake_commit_failure_does_not_fail_completed_job(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-    queue = _BrokerQueue(events)
+    queue = _FakeQueue(events)
     _install_handler(monkeypatch, events, queue)
     db = _FakeDb(events, fail_second_commit=True)
 
@@ -120,3 +126,17 @@ async def test_broker_wake_commit_failure_does_not_fail_completed_job(
 
     assert events == ["handler", "commit", "ack", "commit"]
     assert "nack" not in events
+
+
+@pytest.mark.asyncio
+async def test_broker_nack_rolls_back_first_and_wake_commit_is_best_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    queue = _FakeQueue(events)
+    _install_handler(monkeypatch, events, queue, handler_error=RuntimeError("handler failed"))
+    db = _FakeDb(events, fail_commit=True)
+
+    await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events == ["handler", "rollback", "nack", "commit"]

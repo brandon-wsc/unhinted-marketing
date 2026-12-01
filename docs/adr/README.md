@@ -74,6 +74,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0069](./0069-kick-shared-secret.md) | Kick listener shared-secret token — amends 0058's deferred optional token | Accepted |
 | [0070](./0070-invite-preview-masks-email.md) | Invite preview masks the bound email | Accepted |
 | [0071](./0071-cloud-email-verification.md) | Cloud email verification before session issuance | Accepted |
+| [0072](./0072-job-completion-commit-ordering.md) | Job completion commit ordering | Accepted |
 
 ## Format
 

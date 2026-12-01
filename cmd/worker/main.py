@@ -138,7 +138,6 @@ async def _commit_wake_hints_best_effort(db: AsyncSession, job: QueuedJob) -> No
 
 
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
-    """Run the handler and settle the job with backend-specific commit ordering."""
     queue = get_job_queue()
     handler = _JOB_HANDLERS.get(job.kind)
     try:
@@ -149,7 +148,10 @@ async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
         logger.exception("job %s (%s) raised", job.id, job.kind)
         await db.rollback()
         await queue.nack(db, job, error=str(exc))
-        await db.commit()
+        if queue.completion_in_db:
+            await db.commit()
+        else:
+            await _commit_wake_hints_best_effort(db, job)
         if isinstance(exc, asyncio.CancelledError):
             # Shutdown/cancel mid-job — back to pending, no lease left behind.
             raise
