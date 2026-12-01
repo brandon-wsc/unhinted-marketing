@@ -176,9 +176,11 @@ async def register(
 @router.post("/verify-email", response_model=TokenResponse | AlreadyVerifiedResponse)
 async def verify_email(
     body: VerifyEmailRequest,
+    request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenResponse | AlreadyVerifiedResponse:
+    await enforce_auth_rate_limit(request, bucket="verify_email")
     result = await consume_verification_token(db, raw_token=body.token)
     if result == "expired":
         raise HTTPException(status_code=400, detail="verification_token_expired")
