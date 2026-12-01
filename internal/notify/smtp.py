@@ -12,7 +12,7 @@ from internal.instance.config import get_snapshot
 logger = logging.getLogger(__name__)
 
 # Implicit TLS (SMTPS). Cloudflare Email Sending only supports this on :465,
-# not STARTTLS on :587.
+# not STARTTLS on :587. See https://developers.cloudflare.com/email-service/api/send-emails/smtp/
 _IMPLICIT_TLS_PORTS = frozenset({465})
 
 
