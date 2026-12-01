@@ -1,28 +1,30 @@
-# pyright: reportArgumentType=false, reportCallIssue=false
-"""Unit tests for invite SMTP delivery (STARTTLS vs implicit TLS)."""
-
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from internal.notify import invites
+from internal.instance.config import InstanceSnapshot
+from internal.notify import smtp
 
 
-def _snap(**kwargs: object) -> SimpleNamespace:
-    base = {
-        "email_backend": "smtp",
-        "email_from": "admin@unhinted.hk",
-        "smtp_host": "smtp.mx.cloudflare.net",
-        "smtp_port": 465,
-        "smtp_user": "api_token",
-        "smtp_password": "cf-token",
-        "smtp_tls": True,
-    }
-    base.update(kwargs)
-    return SimpleNamespace(**base)
+def _snap(
+    *,
+    smtp_host: str = "smtp.mx.cloudflare.net",
+    smtp_port: int = 465,
+    smtp_user: str = "api_token",
+    smtp_password: str = "cf-token",
+    smtp_tls: bool = True,
+) -> InstanceSnapshot:
+    return InstanceSnapshot(
+        email_backend="smtp",
+        email_from="admin@unhinted.hk",
+        smtp_host=smtp_host,
+        smtp_port=smtp_port,
+        smtp_user=smtp_user,
+        smtp_password=smtp_password,
+        smtp_tls=smtp_tls,
+    )
 
 
 @pytest.mark.asyncio
@@ -33,11 +35,11 @@ async def test_send_smtp_port_465_uses_smtp_ssl() -> None:
     ssl_cm.__exit__.return_value = False
 
     with (
-        patch.object(invites, "get_snapshot", return_value=_snap(smtp_port=465)),
-        patch.object(invites.smtplib, "SMTP_SSL", return_value=ssl_cm) as smtp_ssl,
-        patch.object(invites.smtplib, "SMTP") as smtp_plain,
+        patch.object(smtp, "get_snapshot", return_value=_snap(smtp_port=465)),
+        patch.object(smtp.smtplib, "SMTP_SSL", return_value=ssl_cm) as smtp_ssl,
+        patch.object(smtp.smtplib, "SMTP") as smtp_plain,
     ):
-        await invites._send_smtp(
+        await smtp.send_smtp(
             to_email="member@example.com",
             subject="Join Org on Unhinted",
             body="body",
@@ -59,14 +61,14 @@ async def test_send_smtp_port_465_ignores_smtp_tls_flag() -> None:
 
     with (
         patch.object(
-            invites,
+            smtp,
             "get_snapshot",
             return_value=_snap(smtp_port=465, smtp_tls=False),
         ),
-        patch.object(invites.smtplib, "SMTP_SSL", return_value=ssl_cm) as smtp_ssl,
-        patch.object(invites.smtplib, "SMTP") as smtp_plain,
+        patch.object(smtp.smtplib, "SMTP_SSL", return_value=ssl_cm) as smtp_ssl,
+        patch.object(smtp.smtplib, "SMTP") as smtp_plain,
     ):
-        await invites._send_smtp(
+        await smtp.send_smtp(
             to_email="member@example.com",
             subject="x",
             body="y",
@@ -87,7 +89,7 @@ async def test_send_smtp_port_587_uses_starttls() -> None:
 
     with (
         patch.object(
-            invites,
+            smtp,
             "get_snapshot",
             return_value=_snap(
                 smtp_host="smtp.resend.com",
@@ -96,10 +98,10 @@ async def test_send_smtp_port_587_uses_starttls() -> None:
                 smtp_password="re_xxx",
             ),
         ),
-        patch.object(invites.smtplib, "SMTP", return_value=plain_cm) as smtp_plain,
-        patch.object(invites.smtplib, "SMTP_SSL") as smtp_ssl,
+        patch.object(smtp.smtplib, "SMTP", return_value=plain_cm) as smtp_plain,
+        patch.object(smtp.smtplib, "SMTP_SSL") as smtp_ssl,
     ):
-        await invites._send_smtp(
+        await smtp.send_smtp(
             to_email="member@example.com",
             subject="Join Org on Unhinted",
             body="body",
@@ -115,11 +117,11 @@ async def test_send_smtp_port_587_uses_starttls() -> None:
 @pytest.mark.asyncio
 async def test_send_smtp_skips_when_host_unset() -> None:
     with (
-        patch.object(invites, "get_snapshot", return_value=_snap(smtp_host="")),
-        patch.object(invites.smtplib, "SMTP_SSL") as smtp_ssl,
-        patch.object(invites.smtplib, "SMTP") as smtp_plain,
+        patch.object(smtp, "get_snapshot", return_value=_snap(smtp_host="")),
+        patch.object(smtp.smtplib, "SMTP_SSL") as smtp_ssl,
+        patch.object(smtp.smtplib, "SMTP") as smtp_plain,
     ):
-        await invites._send_smtp(
+        await smtp.send_smtp(
             to_email="member@example.com",
             subject="x",
             body="y",
@@ -129,6 +131,6 @@ async def test_send_smtp_skips_when_host_unset() -> None:
 
 
 def test_use_implicit_tls_ports() -> None:
-    assert invites._use_implicit_tls(465) is True
-    assert invites._use_implicit_tls(587) is False
-    assert invites._use_implicit_tls(25) is False
+    assert smtp._use_implicit_tls(465) is True
+    assert smtp._use_implicit_tls(587) is False
+    assert smtp._use_implicit_tls(25) is False

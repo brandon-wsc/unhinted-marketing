@@ -14,6 +14,7 @@ from internal.auth.jwt import (
     hash_refresh_token,
     verify_password,
 )
+from internal.auth.verification import issue_verification_token
 from internal.memory.models import Entity, OrganizationMember, RefreshToken, User
 
 EMAIL_RE = re.compile(r"^[^@\s]+@([^@\s]+\.)+[^@\s]+$")
@@ -31,7 +32,7 @@ def _slugify(value: str) -> str:
     return slug[:80] or "org"
 
 
-async def register_user(
+async def create_user_with_org(
     db: AsyncSession,
     *,
     email: str,
@@ -39,21 +40,34 @@ async def register_user(
     display_name: str,
     organization_name: str | None = None,
     platform_level: int | None = None,
-) -> tuple[User, str, str]:
+    email_verified: bool,
+    allow_unverified_retry: bool = False,
+) -> User:
     email = email.strip().lower()
     if not EMAIL_RE.match(email):
         raise AuthError("Invalid email address")
     if len(password) < 8:
         raise AuthError("Password must be at least 8 characters")
 
-    existing = await db.scalar(select(User).where(User.email == email))
+    existing = await db.scalar(
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if existing:
-        raise AuthError("Email already registered", status_code=409)
+        if existing.email_verified_at is not None or not allow_unverified_retry:
+            raise AuthError("Email already registered", status_code=409)
+        existing.password_hash = hash_password(password)
+        existing.display_name = display_name.strip() or email.split("@")[0]
+        await db.flush()
+        return existing
 
     user = User(
         email=email,
         password_hash=hash_password(password),
         display_name=display_name.strip() or email.split("@")[0],
+        email_verified_at=datetime.now(UTC) if email_verified else None,
         **({"platform_level": platform_level} if platform_level is not None else {}),
     )
     db.add(user)
@@ -73,12 +87,62 @@ async def register_user(
 
     membership = OrganizationMember(user_id=user.id, organization_id=org.id, role="owner")
     db.add(membership)
+    await db.flush()
+    return user
 
+
+async def issue_user_session(
+    db: AsyncSession, user: User, *, family_id: uuid.UUID | None = None
+) -> tuple[str, str]:
     access_token, _ = create_access_token(user.id)
-    refresh_token, _family_id = await _issue_refresh_token(db, user.id)
+    refresh_token, _family_id = await _issue_refresh_token(db, user.id, family_id=family_id)
+    return access_token, refresh_token
+
+
+async def register_user(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    display_name: str,
+    organization_name: str | None = None,
+    platform_level: int | None = None,
+) -> tuple[User, str, str]:
+    user = await create_user_with_org(
+        db,
+        email=email,
+        password=password,
+        display_name=display_name,
+        organization_name=organization_name,
+        platform_level=platform_level,
+        email_verified=True,
+    )
+    access_token, refresh_token = await issue_user_session(db, user)
     await db.commit()
     await db.refresh(user)
     return user, access_token, refresh_token
+
+
+async def register_cloud_user(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    display_name: str,
+    organization_name: str | None = None,
+) -> tuple[User, str | None]:
+    user = await create_user_with_org(
+        db,
+        email=email,
+        password=password,
+        display_name=display_name,
+        organization_name=organization_name,
+        email_verified=False,
+        allow_unverified_retry=True,
+    )
+    raw_token = await issue_verification_token(db, user)
+    await db.commit()
+    return user, raw_token
 
 
 async def login_user(
@@ -90,9 +154,10 @@ async def login_user(
         raise AuthError("Invalid email or password", status_code=401)
     if not user.is_active:
         raise AuthError("Account is disabled", status_code=403)
+    if user.email_verified_at is None:
+        raise AuthError("email_verification_required", status_code=403)
 
-    access_token, _ = create_access_token(user.id)
-    refresh_token, _ = await _issue_refresh_token(db, user.id)
+    access_token, refresh_token = await issue_user_session(db, user)
     await db.commit()
     return user, access_token, refresh_token
 
@@ -112,10 +177,11 @@ async def refresh_session(
     user = row.user
     if not user.is_active:
         raise AuthError("Account is disabled", status_code=403)
+    if user.email_verified_at is None:
+        raise AuthError("email_verification_required", status_code=403)
 
     row.revoked_at = datetime.now(UTC)
-    access_token, _ = create_access_token(user.id)
-    new_refresh, _ = await _issue_refresh_token(db, user.id, family_id=row.family_id)
+    access_token, new_refresh = await issue_user_session(db, user, family_id=row.family_id)
     await db.commit()
     return user, access_token, new_refresh
 

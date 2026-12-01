@@ -38,7 +38,10 @@
       "submit": "Sign in",
       "submitting": "Signing in…",
       "noAccount": "Don't have an account?",
-      "registerLink": "Create one"
+      "registerLink": "Create one",
+      "verificationResent": "If the account is still pending, a new verification email is on its way.",
+      "resendVerification": "Resend verification email",
+      "resendingVerification": "Sending…"
     },
     "register": {
       "title": "Create account",
@@ -51,9 +54,33 @@
       "submit": "Create account",
       "submitting": "Creating…",
       "hasAccount": "Already have an account?",
-      "loginLink": "Sign in"
+      "loginLink": "Sign in",
+      "pendingTitle": "Check your inbox",
+      "pendingSubtitle": "We sent a verification link to {{email}}",
+      "pendingBody": "Open the link within 24 hours to activate your account and continue.",
+      "resend": "Resend verification email",
+      "resending": "Sending…",
+      "resentTitle": "Verification email sent",
+      "resentBody": "If {{email}} is still pending verification, a new link is on its way."
     },
-    "logout": "Sign out"
+    "logout": "Sign out",
+    "verifyEmail": {
+      "title": "Verify email",
+      "subtitle": "Confirm your address to activate your account",
+      "verifying": "Verifying your email…",
+      "invalidTitle": "This verification link is invalid",
+      "invalidBody": "The link may have already been replaced. Request a new verification email or sign in.",
+      "expiredTitle": "This verification link has expired",
+      "expiredBody": "Verification links expire after 24 hours. Send a new link to continue.",
+      "resend": "Send a new verification link",
+      "resending": "Sending…",
+      "resentTitle": "Verification email sent",
+      "resentBody": "If this account is still pending verification, a new link is on its way.",
+      "alreadyTitle": "Email already verified",
+      "alreadyBody": "This address is already verified. Sign in or continue to your dashboard.",
+      "signIn": "Sign in",
+      "goDashboard": "Go to dashboard"
+    }
   },
   "account": {
     "menuEntry": "Account",
@@ -1140,6 +1167,8 @@
     "requestFailed": "Request failed ({{status}})",
     "currentPasswordRequired": "Enter your current password.",
     "currentPasswordIncorrect": "Current password is incorrect",
-    "passwordUnchanged": "New password must be different from the current password"
+    "passwordUnchanged": "New password must be different from the current password",
+    "emailVerificationRequired": "Verify your email before signing in.",
+    "resendVerificationFailed": "Could not resend the verification email. Try again."
   }
 }

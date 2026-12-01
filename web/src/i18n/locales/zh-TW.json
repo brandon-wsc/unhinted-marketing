@@ -38,7 +38,10 @@
       "submit": "登入",
       "submitting": "登入中…",
       "noAccount": "還沒有帳號？",
-      "registerLink": "立即註冊"
+      "registerLink": "立即註冊",
+      "verificationResent": "如果帳號尚未完成驗證，新的驗證信已經寄出。",
+      "resendVerification": "重新寄出驗證信",
+      "resendingVerification": "寄送中…"
     },
     "register": {
       "title": "建立帳號",
@@ -51,9 +54,33 @@
       "submit": "建立帳號",
       "submitting": "建立中…",
       "hasAccount": "已有帳號？",
-      "loginLink": "返回登入"
+      "loginLink": "返回登入",
+      "pendingTitle": "查看你的收件匣",
+      "pendingSubtitle": "我們已將驗證連結寄到 {{email}}",
+      "pendingBody": "請在 24 小時內開啟連結，啟用帳號後繼續。",
+      "resend": "重新寄出驗證信",
+      "resending": "寄送中…",
+      "resentTitle": "驗證信已寄出",
+      "resentBody": "如果 {{email}} 尚未完成驗證，新的連結已經寄出。"
     },
-    "logout": "登出"
+    "logout": "登出",
+    "verifyEmail": {
+      "title": "驗證電子郵件",
+      "subtitle": "確認你的地址以啟用帳號",
+      "verifying": "正在驗證你的電子郵件…",
+      "invalidTitle": "這個驗證連結無效",
+      "invalidBody": "連結可能已被新的連結取代。你可以要求重新寄出，或返回登入。",
+      "expiredTitle": "這個驗證連結已過期",
+      "expiredBody": "驗證連結會在 24 小時後過期。請寄出新的連結以繼續。",
+      "resend": "寄出新的驗證連結",
+      "resending": "寄送中…",
+      "resentTitle": "驗證信已寄出",
+      "resentBody": "如果帳號尚未完成驗證，新的連結已經寄出。",
+      "alreadyTitle": "電子郵件已完成驗證",
+      "alreadyBody": "這個地址已經完成驗證。你可以登入，或繼續前往儀表板。",
+      "signIn": "登入",
+      "goDashboard": "前往儀表板"
+    }
   },
   "account": {
     "menuEntry": "帳號",
@@ -1140,6 +1167,8 @@
     "requestFailed": "請求失敗（{{status}}）",
     "currentPasswordRequired": "請填寫目前的密碼。",
     "currentPasswordIncorrect": "目前的密碼不正確",
-    "passwordUnchanged": "新密碼不可與目前的密碼相同"
+    "passwordUnchanged": "新密碼不可與目前的密碼相同",
+    "emailVerificationRequired": "登入前請先驗證電子郵件。",
+    "resendVerificationFailed": "無法重新寄出驗證信，請再試一次。"
   }
 }

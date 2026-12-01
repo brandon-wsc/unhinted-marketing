@@ -5,8 +5,12 @@ import {
   apiLogout,
   apiRefresh,
   apiRegister,
+  apiVerifyEmail,
+  isTokenResponse,
+  type RegisterResponse,
   type TokenResponse,
   type User,
+  type VerifyEmailResponse,
 } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
 import { parseApiErrorResponse } from "@/lib/parse-api-error";
@@ -23,7 +27,8 @@ type AuthContextValue = {
     display_name: string;
     organization_name?: string;
     invite_token?: string;
-  }) => Promise<void>;
+  }) => Promise<RegisterResponse>;
+  verifyEmail: (token: string) => Promise<VerifyEmailResponse>;
   logout: () => Promise<void>;
   refreshAccessToken: () => Promise<string | null>;
   updateDisplayName: (displayName: string) => Promise<void>;
@@ -71,10 +76,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       invite_token?: string;
     }) => {
       const data = await apiRegister(input);
-      applySession(setAccessToken, setUser, data);
+      if (isTokenResponse(data)) {
+        applySession(setAccessToken, setUser, data);
+      }
+      return data;
     },
     [],
   );
+
+  const verifyEmail = useCallback(async (token: string) => {
+    const data = await apiVerifyEmail(token);
+    if (isTokenResponse(data)) {
+      applySession(setAccessToken, setUser, data);
+    }
+    return data;
+  }, []);
 
   const logout = useCallback(async () => {
     await apiLogout();
@@ -114,11 +130,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login,
       register,
+      verifyEmail,
       logout,
       refreshAccessToken,
       updateDisplayName,
     }),
-    [user, accessToken, loading, login, register, logout, refreshAccessToken, updateDisplayName],
+    [
+      user,
+      accessToken,
+      loading,
+      login,
+      register,
+      verifyEmail,
+      logout,
+      refreshAccessToken,
+      updateDisplayName,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

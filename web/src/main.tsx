@@ -16,6 +16,7 @@ import { OAuthConsentPage } from "@/pages/oauth-consent";
 import { RegisterPage } from "@/pages/register";
 import { SetupPage } from "@/pages/setup";
 import { SystemPage } from "@/pages/system";
+import { VerifyEmailPage } from "@/pages/verify-email";
 import "@/i18n";
 import "streamdown/styles.css";
 import "./index.css";
@@ -31,6 +32,7 @@ createRoot(document.getElementById("root")!).render(
                 <Routes>
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
+                  <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
                   <Route path="/setup" element={<SetupPage />} />
                   <Route path="/invite/:token" element={<InviteAcceptPage />} />
                   <Route path="/" element={<DashboardPage />} />

@@ -55,6 +55,7 @@ TRUNCATE_TABLES = (
     "mcp_personal_tokens",
     "oauth_grants",
     "refresh_tokens",
+    "email_verification_tokens",
     "organization_members",
     "entities",
     "users",
@@ -180,3 +181,10 @@ async def db_session(session_factory) -> AsyncIterator[AsyncSession]:
     async with session_factory() as session:
         yield session
         await session.rollback()
+
+
+@pytest.fixture
+def cloud_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    from internal.config import settings
+
+    monkeypatch.setattr(settings, "deployment_mode", "cloud")

@@ -26,13 +26,32 @@ export type TokenResponse = {
   user: User;
 };
 
+export type RegisterPendingResponse = {
+  status: "pending_verification";
+  email: string;
+};
+
+export type RegisterResponse = TokenResponse | RegisterPendingResponse;
+
+export type AlreadyVerifiedResponse = {
+  status: "already_verified";
+};
+
+export type VerifyEmailResponse = TokenResponse | AlreadyVerifiedResponse;
+
+export function isTokenResponse(
+  data: RegisterResponse | VerifyEmailResponse,
+): data is TokenResponse {
+  return "access_token" in data;
+}
+
 export async function apiRegister(input: {
   email: string;
   password: string;
   display_name: string;
   organization_name?: string;
   invite_token?: string;
-}): Promise<TokenResponse> {
+}): Promise<RegisterResponse> {
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -52,6 +71,29 @@ export async function apiLogin(input: { email: string; password: string }): Prom
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
+}
+
+export async function apiVerifyEmail(token: string): Promise<VerifyEmailResponse> {
+  const res = await fetch(`${API_BASE}/auth/verify-email`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) throw new Error(await parseApiErrorResponse(res));
+  return res.json();
+}
+
+export async function apiResendVerification(
+  input: { email: string; token?: never } | { token: string; email?: never },
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/auth/verify-email/resend`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await parseApiErrorResponse(res));
 }
 
 let refreshInflight: Promise<TokenResponse> | null = null;
