@@ -1,5 +1,3 @@
-"""Unit tests for shared SMTP delivery (STARTTLS vs implicit TLS)."""
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch

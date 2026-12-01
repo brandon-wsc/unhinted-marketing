@@ -1,5 +1,3 @@
-"""Unit tests for verification email backend dispatch."""
-
 from __future__ import annotations
 
 import logging
