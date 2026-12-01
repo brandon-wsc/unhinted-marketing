@@ -126,7 +126,7 @@ _JOB_HANDLERS: dict[str, Callable[[AsyncSession, QueuedJob], Awaitable[None]]] =
 
 
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
-    """Run the handler for a claimed job, then ack/nack (caller commits)."""
+    """Run the handler and settle the job with backend-specific commit ordering."""
     queue = get_job_queue()
     handler = _JOB_HANDLERS.get(job.kind)
     try:
@@ -152,8 +152,13 @@ async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
                 job.max_attempts,
             )
     else:
-        await queue.ack(db, job)
-        await db.commit()
+        if queue.completion_in_db:
+            await queue.ack(db, job)
+            await db.commit()
+        else:
+            await db.commit()
+            await queue.ack(db, job)
+            await db.commit()
         logger.info("job %s (%s) succeeded", job.id, job.kind)
 
 

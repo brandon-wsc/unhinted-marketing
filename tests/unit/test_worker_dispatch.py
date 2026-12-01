@@ -28,8 +28,9 @@ class _FakeDb:
 class _BrokerQueue:
     claims_via_db = False
 
-    def __init__(self, events: list[str]) -> None:
+    def __init__(self, events: list[str], *, completion_in_db: bool = False) -> None:
         self._events = events
+        self.completion_in_db = completion_in_db
 
     async def ack(self, db, job: QueuedJob) -> None:
         self._events.append("ack")
@@ -68,6 +69,18 @@ async def test_broker_ack_follows_domain_commit(monkeypatch: pytest.MonkeyPatch)
     await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
 
     assert events.index("commit") < events.index("ack")
+
+
+@pytest.mark.asyncio
+async def test_db_completion_ack_joins_domain_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    queue = _BrokerQueue(events, completion_in_db=True)
+    _install_handler(monkeypatch, events, queue)
+    db = _FakeDb(events)
+
+    await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events.index("ack") < events.index("commit")
 
 
 @pytest.mark.asyncio

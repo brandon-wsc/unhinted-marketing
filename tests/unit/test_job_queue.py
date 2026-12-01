@@ -28,6 +28,7 @@ def test_get_job_queue_defaults_to_postgres() -> None:
     queue = get_job_queue()
     assert isinstance(queue, PostgresJobQueue)
     assert queue.claims_via_db is True
+    assert queue.completion_in_db is True
 
 
 def test_get_job_queue_redis_requires_redis_url() -> None:
@@ -49,6 +50,7 @@ def test_get_job_queue_redis_backend() -> None:
         queue = get_job_queue()
         assert isinstance(queue, RedisJobQueue)
         assert queue.claims_via_db is False
+        assert queue.completion_in_db is False
 
 
 @pytest.mark.asyncio

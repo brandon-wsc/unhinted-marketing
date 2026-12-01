@@ -269,7 +269,6 @@ async def run_next_job(
     db: AsyncSession, *, worker_id: str = "attachment-test-worker"
 ) -> QueuedJob | None:
     """Claim one pending job and dispatch it the way ``cmd.worker._claim_and_run`` does."""
-    from cmd.worker.main import _JOB_HANDLERS
     from internal.jobs import get_job_queue
 
     queue = get_job_queue()
@@ -277,15 +276,9 @@ async def run_next_job(
     await db.commit()
     if job is None:
         return None
-    handler = _JOB_HANDLERS[job.kind]
-    try:
-        await handler(db, job)
-    except Exception as exc:
-        await db.rollback()
-        await queue.nack(db, job, error=str(exc))
-    else:
-        await queue.ack(db, job)
-    await db.commit()
+    from cmd.worker.main import _dispatch_claimed
+
+    await _dispatch_claimed(db, job)
     return job
 
 

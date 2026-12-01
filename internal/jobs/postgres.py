@@ -52,6 +52,7 @@ class PostgresJobQueue:
     """Default ``JobQueue`` backed by the Postgres ``jobs`` table."""
 
     claims_via_db = True
+    completion_in_db = True
 
     async def enqueue(
         self,
