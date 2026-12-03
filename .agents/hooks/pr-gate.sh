@@ -1,12 +1,15 @@
 #!/bin/bash
-# Wired from .devin/hooks.v1.json (PreToolUse exec / PostToolUse run_subagent)
+# Wired from .agents/hooks.json (Antigravity PreToolUse run_command / PostToolUse invoke_subagent),
+# .devin/hooks.v1.json (PreToolUse exec / PostToolUse run_subagent),
 # and .cursor/hooks.json (beforeShellExecution / subagentStop). The payload
 # shapes differ, so this script dispatches on which fields are present:
 #
-#   Devin  PreToolUse   stdin has .hook_event_name + .tool_input.command
-#   Devin  PostToolUse  stdin has .hook_event_name + .tool_input.profile
-#   Cursor shell       stdin has .command (top level)
-#   Cursor subagent    matcher in hooks.json already limits to comment-sicko
+#   Antigravity PreToolUse   stdin has .hookEventName + .toolCall.args.CommandLine
+#   Antigravity PostToolUse  stdin has .hookEventName + .toolCall.args.TypeName
+#   Devin       PreToolUse   stdin has .hook_event_name + .tool_input.command
+#   Devin       PostToolUse  stdin has .hook_event_name + .tool_input.profile
+#   Cursor      shell        stdin has .command (top level)
+#   Cursor      subagent     matcher in hooks.json already limits to comment-sicko
 
 set -u
 
@@ -45,9 +48,25 @@ gate_reason() {
   done
 }
 
+agy_event=$(printf '%s' "$input" | jq -r '.hookEventName // empty' 2>/dev/null)
 event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
 
-if [ -n "$event" ]; then
+if [ -n "$agy_event" ]; then
+  case "$agy_event" in
+    PostToolUse)
+      subagent_type=$(printf '%s' "$input" | jq -r '.toolCall.args.TypeName // empty')
+      err=$(printf '%s' "$input" | jq -r '.error // empty')
+      [ "$subagent_type" = "comment-sicko" ] && [ -z "$err" ] && stamp_sicko
+      echo '{}'
+      ;;
+    PreToolUse)
+      cmd=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // empty')
+      printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
+      reason=$(gate_reason)
+      [ -n "$reason" ] && jq -n --arg r "$reason" '{decision: "deny", reason: $r}'
+      ;;
+  esac
+elif [ -n "$event" ]; then
   case "$event" in
     PostToolUse)
       profile=$(printf '%s' "$input" | jq -r '.tool_input.profile // empty')
