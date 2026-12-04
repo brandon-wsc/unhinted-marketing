@@ -209,51 +209,34 @@ async def get_instance_settings(
     return _settings_out(await repos.get_instance_settings(db))
 
 
-@router.put("/instance/settings", response_model=InstanceSettingsResponse)
-async def put_instance_settings(
-    body: InstanceSettingsUpdate,
-    _super: SuperAdmin,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> InstanceSettingsResponse:
-    row = await repos.get_instance_settings(db)
+def _meta_app_id_fields(body: InstanceSettingsUpdate, row: InstanceSettings | None) -> dict:
+    if body.meta_app_id is None:
+        return {}
+    new_app_id = body.meta_app_id.strip()
+    fields: dict = {"meta_app_id": new_app_id}
+    current_app_id = (row.meta_app_id or "") if row is not None else ""
+    if new_app_id != current_app_id:
+        fields["meta_app_secret_encrypted"] = None
+        fields["meta_app_secret_last4"] = None
+    return fields
+
+
+def _secret_fields(raw: str | None, encrypted_key: str, last4_key: str) -> dict:
+    if not raw:
+        return {}
+    try:
+        return {
+            encrypted_key: encrypt_key(raw),
+            last4_key: mask_key(raw),
+        }
+    except ByokEncryptionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+
+def _schedule_fields(body: InstanceSettingsUpdate) -> dict:
     fields: dict = {}
-    if body.web_base_url is not None:
-        fields["web_base_url"] = body.web_base_url
-    if body.email_config is not None:
-        fields.update(_email_fields(body.email_config))
-    if body.meta_app_id is not None:
-        # "" clears; the stored secret only survives an unchanged app id.
-        new_app_id = body.meta_app_id.strip()
-        fields["meta_app_id"] = new_app_id
-        current_app_id = (row.meta_app_id or "") if row is not None else ""
-        if new_app_id != current_app_id:
-            fields["meta_app_secret_encrypted"] = None
-            fields["meta_app_secret_last4"] = None
-    if body.meta_app_secret:
-        try:
-            fields["meta_app_secret_encrypted"] = encrypt_key(body.meta_app_secret)
-            fields["meta_app_secret_last4"] = mask_key(body.meta_app_secret)
-        except ByokEncryptionError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-            ) from exc
-    if body.meta_oauth_mode is not None:
-        fields["meta_oauth_mode"] = body.meta_oauth_mode
-    if body.meta_oauth_relay_secret:
-        # ADR 0034 — the secret the relay issued at registration; rotates only
-        # on a non-empty value (same rule as meta_app_secret).
-        try:
-            fields["meta_oauth_relay_secret_encrypted"] = encrypt_key(
-                body.meta_oauth_relay_secret
-            )
-            fields["meta_oauth_relay_secret_last4"] = mask_key(
-                body.meta_oauth_relay_secret
-            )
-        except ByokEncryptionError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-            ) from exc
-    # ADR 0050 — ingest schedule knobs.
     if body.scheduler_hot_search_interval_minutes is not None:
         fields["scheduler_hot_search_interval_minutes"] = (
             body.scheduler_hot_search_interval_minutes
@@ -268,6 +251,39 @@ async def put_instance_settings(
         fields["news_promote_trends_rank_max"] = body.news_promote_trends_rank_max
     if body.scheduler_hot_search_enabled is not None:
         fields["scheduler_hot_search_enabled"] = body.scheduler_hot_search_enabled
+    return fields
+
+
+@router.put("/instance/settings", response_model=InstanceSettingsResponse)
+async def put_instance_settings(
+    body: InstanceSettingsUpdate,
+    _super: SuperAdmin,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> InstanceSettingsResponse:
+    row = await repos.get_instance_settings(db)
+    fields: dict = {}
+    if body.web_base_url is not None:
+        fields["web_base_url"] = body.web_base_url
+    if body.email_config is not None:
+        fields.update(_email_fields(body.email_config))
+    fields.update(_meta_app_id_fields(body, row))
+    fields.update(
+        _secret_fields(
+            body.meta_app_secret,
+            "meta_app_secret_encrypted",
+            "meta_app_secret_last4",
+        )
+    )
+    if body.meta_oauth_mode is not None:
+        fields["meta_oauth_mode"] = body.meta_oauth_mode
+    fields.update(
+        _secret_fields(
+            body.meta_oauth_relay_secret,
+            "meta_oauth_relay_secret_encrypted",
+            "meta_oauth_relay_secret_last4",
+        )
+    )
+    fields.update(_schedule_fields(body))
     if fields:
         row = await repos.upsert_instance_settings(db, **fields)
     await db.commit()

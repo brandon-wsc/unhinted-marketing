@@ -467,36 +467,27 @@ async def _restore_parked_after_resume_cancel(
     )
 
 
-async def _persist_after_invoke(
+def _stamp_user_turn_meta(user_msg: Any | None, progress_events: list[dict[str, Any]], duration_ms: int | None) -> None:
+    if user_msg is None:
+        return
+    meta = user_turn_metadata(user_msg.metadata_ or {}, progress_events, duration_ms)
+    if meta is not None:
+        user_msg.metadata_ = meta
+        flag_modified(user_msg, "metadata_")
+
+
+async def _stage_image_park_preview(
     db: AsyncSession,
     session: Session,
-    *,
-    user_msg: Any | None,
-    message_dicts: list[dict[str, Any]],
     values: dict[str, Any],
+    *,
     still_interrupted: bool,
     parked_node: str | None,
-    progress_events: list[dict[str, Any]],
     provider_error: LlmProviderError | None,
-    user_content: str,
-    pre_state: dict[str, Any],
-    entry: LeaseOp | None,
-    duration_ms: int | None = None,
-    pre_mode: str | None = None,
-) -> dict[str, Any]:
-    if entry is not None and not await session_leases.verify_active(db, entry):
-        raise LeaseFencedError("session lease lost during invoke")
-    if user_msg is not None:
-        meta = user_turn_metadata(user_msg.metadata_ or {}, progress_events, duration_ms)
-        if meta is not None:
-            user_msg.metadata_ = meta
-            flag_modified(user_msg, "metadata_")
-
-    original_mode = session.mode
-    staged_preview: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     draft_values = values.get("draft") if isinstance(values.get("draft"), dict) else None
     plan_values = values.get("image_plan") if isinstance(values.get("image_plan"), dict) else None
-    if (
+    if not (
         still_interrupted
         and parked_node == IMAGE_PARK_NODE
         and provider_error is None
@@ -504,22 +495,32 @@ async def _persist_after_invoke(
         and str(draft_values.get("caption") or "").strip()
         and plan_values
     ):
-        staged_preview = await image_plan._stage_pending_image_draft(
-            db,
-            session,
-            copy=draft_values,
-            image_plan=plan_values,
-            source_signal_ids=list(values.get("source_signal_ids") or []),
-        )
-        if staged_preview:
-            values["draft"] = staged_preview["copy"]
-            values["image_plan"] = staged_preview["image_plan"]
-            values["image_format"] = staged_preview["image_format"]
-            values["image_url"] = staged_preview["image_url"]
-            values["revision"] = staged_preview["revision"]
-            values["approval_token"] = staged_preview["approval_token"]
-            values["mode"] = MODE_PREVIEW
+        return None
+    staged_preview = await image_plan._stage_pending_image_draft(
+        db,
+        session,
+        copy=draft_values,
+        image_plan=plan_values,
+        source_signal_ids=list(values.get("source_signal_ids") or []),
+    )
+    if staged_preview:
+        values["draft"] = staged_preview["copy"]
+        values["image_plan"] = staged_preview["image_plan"]
+        values["image_format"] = staged_preview["image_format"]
+        values["image_url"] = staged_preview["image_url"]
+        values["revision"] = staged_preview["revision"]
+        values["approval_token"] = staged_preview["approval_token"]
+        values["mode"] = MODE_PREVIEW
+    return staged_preview
 
+
+async def _save_new_assistant_messages(
+    db: AsyncSession,
+    session: Session,
+    values: dict[str, Any],
+    message_dicts: list[dict[str, Any]],
+    entry: LeaseOp | None,
+) -> list:
     prior_count = len(message_dicts)
     new_messages = (values.get("messages") or [])[prior_count:]
     saved_assistant: list = []
@@ -534,10 +535,13 @@ async def _persist_after_invoke(
             saved_assistant.append(saved)
             if entry is not None:
                 session_leases.track_message(session.id, saved.id)
+    return saved_assistant
 
-    mode = values.get("mode") or session.mode
-    session.mode = mode
-    next_state: dict[str, Any] = {
+
+def _session_state_from_values(
+    session: Session, values: dict[str, Any], parked_node: str | None
+) -> dict[str, Any]:
+    return {
         "brief": values.get("brief") or {},
         "draft": values.get("draft") or {},
         "image_plan": values.get("image_plan") or {},
@@ -571,32 +575,47 @@ async def _persist_after_invoke(
         # ADR 0057 — rolling recap pair; folds older turns for agent context.
         "thread_summary": values.get("thread_summary") or "",
         "summary_upto": values.get("summary_upto") or 0,
-        # UI hydrate: interrupt_before angle_gate / executor_image_gen
         "awaiting_image_ok": parked_node == IMAGE_PARK_NODE,
         "awaiting_angle_pick": parked_node == ANGLE_GATE_NODE,
     }
-    if still_interrupted:
-        if user_msg is not None:
-            next_state["turn_discard"] = {
-                "pre_state": graph_state.strip_discard_meta(pre_state),
-                "pre_mode": pre_mode if isinstance(pre_mode, str) and pre_mode else original_mode,
-                "accepted_revision": int((pre_state or {}).get("revision") or 0),
-                "user_message_id": str(user_msg.id),
-                "message_ids": [
-                    str(mid) for mid in (entry.message_ids if entry else [user_msg.id])
-                ],
-            }
-        elif isinstance((session.state or {}).get("turn_discard"), dict):
-            # resume-image / typed angle pick: keep the original park discard
-            # metadata (ADR 0004); a typed pick message joins the discard scope.
-            next_state["turn_discard"] = dict(session.state["turn_discard"])
-            if entry is not None and entry.message_ids:
-                merged = list(next_state["turn_discard"].get("message_ids") or [])
-                merged.extend(str(mid) for mid in entry.message_ids)
-                next_state["turn_discard"]["message_ids"] = merged
-    session.state = next_state
 
-    events: list[dict[str, Any]] = list(progress_events)
+
+def _merge_turn_discard(
+    next_state: dict[str, Any],
+    session: Session,
+    *,
+    still_interrupted: bool,
+    user_msg: Any | None,
+    pre_state: dict[str, Any],
+    pre_mode: str | None,
+    original_mode: str,
+    entry: LeaseOp | None,
+) -> None:
+    if not still_interrupted:
+        return
+    if user_msg is not None:
+        next_state["turn_discard"] = {
+            "pre_state": graph_state.strip_discard_meta(pre_state),
+            "pre_mode": pre_mode if isinstance(pre_mode, str) and pre_mode else original_mode,
+            "accepted_revision": int((pre_state or {}).get("revision") or 0),
+            "user_message_id": str(user_msg.id),
+            "message_ids": [
+                str(mid) for mid in (entry.message_ids if entry else [user_msg.id])
+            ],
+        }
+    elif isinstance((session.state or {}).get("turn_discard"), dict):
+        next_state["turn_discard"] = dict(session.state["turn_discard"])
+        if entry is not None and entry.message_ids:
+            merged = list(next_state["turn_discard"].get("message_ids") or [])
+            merged.extend(str(mid) for mid in entry.message_ids)
+            next_state["turn_discard"]["message_ids"] = merged
+
+
+def _append_failure_events(
+    events: list[dict[str, Any]],
+    values: dict[str, Any],
+    provider_error: LlmProviderError | None,
+) -> None:
     if provider_error:
         events.append({"type": "llm.failed", "data": provider_error.to_event_data()})
     elif values.get("error"):
@@ -604,124 +623,188 @@ async def _persist_after_invoke(
         if "Reviewer failed" in err:
             events.append({"type": "review.failed", "data": {"error": err}})
         else:
-            events.append(
-                {
-                    "type": "llm.failed",
-                    "data": {"error": err, "kind": "provider"},
-                }
-            )
+            events.append({"type": "llm.failed", "data": {"error": err, "kind": "provider"}})
 
+
+def _append_park_events(
+    events: list[dict[str, Any]], values: dict[str, Any], parked_node: str | None
+) -> None:
     if parked_node == IMAGE_PARK_NODE:
-        events.append(
-            {
-                "type": "draft.awaiting_image_ok",
-                "data": {"awaiting": True},
-            }
-        )
+        events.append({"type": "draft.awaiting_image_ok", "data": {"awaiting": True}})
     elif parked_node == ANGLE_GATE_NODE:
         events.append(
+            {"type": "draft.awaiting_angle_pick", "data": angle_pick_payload(values)}
+        )
+
+
+def _append_content_events(
+    events: list[dict[str, Any]],
+    values: dict[str, Any],
+    *,
+    still_interrupted: bool,
+    staged_preview: dict[str, Any] | None,
+) -> None:
+    if values.get("brief"):
+        events.append({"type": "brief.updated", "data": values["brief"]})
+    if values.get("source_signal_ids"):
+        events.append(
+            {"type": "signals.updated", "data": {"source_signal_ids": values["source_signal_ids"]}}
+        )
+    if values.get("draft"):
+        events.append({"type": "draft.copy_updated", "data": values["draft"]})
+    if staged_preview:
+        events.append({"type": "draft.image_plan_updated", "data": staged_preview["image_plan"]})
+        events.append(
             {
-                "type": "draft.awaiting_angle_pick",
-                "data": angle_pick_payload(values),
+                "type": "preview.updated",
+                "data": previews.preview_updated_payload(
+                    revision=int(staged_preview["revision"]),
+                    approval_token=str(staged_preview["approval_token"]),
+                    image_url=staged_preview.get("image_url"),
+                    copy=staged_preview["copy"],
+                    platform=staged_preview.get("platform"),
+                    media=staged_preview.get("media") or [],
+                    source_signals=staged_preview.get("source_signals"),
+                ),
+            }
+        )
+    if values.get("image_plan") and not still_interrupted:
+        events.append({"type": "draft.image_plan_updated", "data": values["image_plan"]})
+    if not still_interrupted and values.get("image_url"):
+        events.append(
+            {
+                "type": "draft.updated",
+                "data": {"image_url": resolve_stored_url(values["image_url"])},
             }
         )
 
-    if not provider_error:
-        if values.get("brief"):
-            events.append({"type": "brief.updated", "data": values["brief"]})
-        if values.get("source_signal_ids"):
-            events.append(
-                {
-                    "type": "signals.updated",
-                    "data": {"source_signal_ids": values["source_signal_ids"]},
-                }
-            )
-        if values.get("draft"):
-            events.append({"type": "draft.copy_updated", "data": values["draft"]})
-        if staged_preview:
-            events.append(
-                {
-                    "type": "draft.image_plan_updated",
-                    "data": staged_preview["image_plan"],
-                }
-            )
-            events.append(
-                {
-                    "type": "preview.updated",
-                    "data": previews.preview_updated_payload(
-                        revision=int(staged_preview["revision"]),
-                        approval_token=str(staged_preview["approval_token"]),
-                        image_url=staged_preview.get("image_url"),
-                        copy=staged_preview["copy"],
-                        platform=staged_preview.get("platform"),
-                        media=staged_preview.get("media") or [],
-                        source_signals=staged_preview.get("source_signals"),
-                    ),
-                }
-            )
-        if values.get("image_plan") and not still_interrupted:
-            events.append({"type": "draft.image_plan_updated", "data": values["image_plan"]})
-        if not still_interrupted and values.get("image_url"):
-            events.append(
-                {
-                    "type": "draft.updated",
-                    "data": {"image_url": resolve_stored_url(values["image_url"])},
-                }
-            )
 
-        if (
-            mode == MODE_PREVIEW
-            and values.get("approval_token")
-            and values.get("revision")
-            and not still_interrupted
-        ):
-            existing_draft = await repos.get_latest_preview_draft(db, session.id)
-            rev = int(values["revision"])
-            if not existing_draft or existing_draft.revision < rev:
-                platform = (existing_draft.platform if existing_draft else None) or previews.DEFAULT_PLATFORM
-                draft_copy = previews.normalize_draft_copy(values.get("draft"))
-                media_ids, media, primary_url, primary_plan = await previews._media_for_new_draft(
-                    db,
-                    session,
-                    image_url=values.get("image_url"),
-                    image_plan=values.get("image_plan")
-                    if isinstance(values.get("image_plan"), dict)
-                    else None,
-                    image_format=values.get("image_format")
-                    if isinstance(values.get("image_format"), str)
-                    else None,
-                    reuse_media_ids=None,
-                    create_image_row=True,
-                )
-                await repos.upsert_preview_draft(
-                    db,
-                    session_id=session.id,
+async def _maybe_upsert_ready_preview(
+    db: AsyncSession,
+    session: Session,
+    values: dict[str, Any],
+    events: list[dict[str, Any]],
+    *,
+    mode: str,
+    still_interrupted: bool,
+) -> None:
+    if not (
+        mode == MODE_PREVIEW
+        and values.get("approval_token")
+        and values.get("revision")
+        and not still_interrupted
+    ):
+        return
+    existing_draft = await repos.get_latest_preview_draft(db, session.id)
+    rev = int(values["revision"])
+    if not existing_draft or existing_draft.revision < rev:
+        platform = (existing_draft.platform if existing_draft else None) or previews.DEFAULT_PLATFORM
+        draft_copy = previews.normalize_draft_copy(values.get("draft"))
+        media_ids, media, primary_url, primary_plan = await previews._media_for_new_draft(
+            db,
+            session,
+            image_url=values.get("image_url"),
+            image_plan=values.get("image_plan") if isinstance(values.get("image_plan"), dict) else None,
+            image_format=values.get("image_format") if isinstance(values.get("image_format"), str) else None,
+            reuse_media_ids=None,
+            create_image_row=True,
+        )
+        await repos.upsert_preview_draft(
+            db,
+            session_id=session.id,
+            revision=rev,
+            copy=draft_copy,
+            image_url=primary_url,
+            image_plan=primary_plan,
+            media_ids=media_ids,
+            source_signal_ids=values.get("source_signal_ids") or [],
+            approval_token=str(values["approval_token"]),
+            platform=platform,
+        )
+        events.append(
+            {
+                "type": "preview.updated",
+                "data": previews.preview_updated_payload(
                     revision=rev,
-                    copy=draft_copy,
-                    image_url=primary_url,
-                    image_plan=primary_plan,
-                    media_ids=media_ids,
-                    source_signal_ids=values.get("source_signal_ids") or [],
                     approval_token=str(values["approval_token"]),
+                    image_url=primary_url,
+                    copy=draft_copy,
                     platform=platform,
-                )
-                events.append(
-                    {
-                        "type": "preview.updated",
-                        "data": previews.preview_updated_payload(
-                            revision=rev,
-                            approval_token=str(values["approval_token"]),
-                            image_url=primary_url,
-                            copy=draft_copy,
-                            platform=platform,
-                            media=media,
-                            source_signals=await previews.resolve_source_signals(
-                                db, list(values.get("source_signal_ids") or [])
-                            ),
-                        ),
-                    }
-                )
+                    media=media,
+                    source_signals=await previews.resolve_source_signals(
+                        db, list(values.get("source_signal_ids") or [])
+                    ),
+                ),
+            }
+        )
 
+
+async def _persist_after_invoke(
+    db: AsyncSession,
+    session: Session,
+    *,
+    user_msg: Any | None,
+    message_dicts: list[dict[str, Any]],
+    values: dict[str, Any],
+    still_interrupted: bool,
+    parked_node: str | None,
+    progress_events: list[dict[str, Any]],
+    provider_error: LlmProviderError | None,
+    user_content: str,
+    pre_state: dict[str, Any],
+    entry: LeaseOp | None,
+    duration_ms: int | None = None,
+    pre_mode: str | None = None,
+) -> dict[str, Any]:
+    if entry is not None and not await session_leases.verify_active(db, entry):
+        raise LeaseFencedError("session lease lost during invoke")
+    _stamp_user_turn_meta(user_msg, progress_events, duration_ms)
+
+    original_mode = session.mode
+    staged_preview = await _stage_image_park_preview(
+        db,
+        session,
+        values,
+        still_interrupted=still_interrupted,
+        parked_node=parked_node,
+        provider_error=provider_error,
+    )
+    saved_assistant = await _save_new_assistant_messages(
+        db, session, values, message_dicts, entry
+    )
+    mode = values.get("mode") or session.mode
+    session.mode = mode
+    next_state = _session_state_from_values(session, values, parked_node)
+    _merge_turn_discard(
+        next_state,
+        session,
+        still_interrupted=still_interrupted,
+        user_msg=user_msg,
+        pre_state=pre_state,
+        pre_mode=pre_mode,
+        original_mode=original_mode,
+        entry=entry,
+    )
+    session.state = next_state
+
+    events: list[dict[str, Any]] = list(progress_events)
+    _append_failure_events(events, values, provider_error)
+    _append_park_events(events, values, parked_node)
+    if not provider_error:
+        _append_content_events(
+            events,
+            values,
+            still_interrupted=still_interrupted,
+            staged_preview=staged_preview,
+        )
+        await _maybe_upsert_ready_preview(
+            db,
+            session,
+            values,
+            events,
+            mode=mode,
+            still_interrupted=still_interrupted,
+        )
         if values.get("pending_confirm"):
             events.append({"type": "confirm.pending", "data": {}})
 
@@ -743,6 +826,41 @@ async def _persist_after_invoke(
         "events": events,
         "values": values,
     }
+
+
+
+
+async def _state_after_provider_error(
+    graph: Any,
+    config: dict[str, Any],
+    session_id: uuid.UUID,
+    provider_error: LlmProviderError,
+    user_content: str,
+    message_dicts: list[dict[str, Any]],
+) -> tuple[dict[str, Any], bool, str | None]:
+    logger.warning(
+        "LLM provider error during session turn (session=%s model=%s kind=%s): %s",
+        session_id,
+        provider_error.model,
+        provider_error.kind,
+        provider_error.message,
+    )
+    try:
+        snapshot = await graph.aget_state(config)
+        values = dict(snapshot.values or {})
+        still_interrupted = bool(snapshot.next)
+        parked_node = str(snapshot.next[0]) if snapshot.next else None
+    except Exception:
+        logger.exception("aget_state after LLM error failed (session=%s)", session_id)
+        values = {}
+        still_interrupted = False
+        parked_node = None
+    values["error"] = provider_error.message
+    values["messages"] = [
+        *(values.get("messages") or message_dicts),
+        {"role": "assistant", "content": _llm_failure_reply(user_content, provider_error)},
+    ]
+    return values, still_interrupted, parked_node
 
 
 async def _invoke_graph(
@@ -807,34 +925,9 @@ async def _invoke_graph(
                 }
                 still_interrupted = False
             else:
-                logger.warning(
-                    "LLM provider error during session turn (session=%s model=%s kind=%s): %s",
-                    session_id,
-                    provider_error.model,
-                    provider_error.kind,
-                    provider_error.message,
+                values, still_interrupted, parked_node = await _state_after_provider_error(
+                    graph, config, session_id, provider_error, user_content, message_dicts
                 )
-                try:
-                    snapshot = await graph.aget_state(config)
-                    values = dict(snapshot.values or {})
-                    still_interrupted = bool(snapshot.next)
-                    parked_node = str(snapshot.next[0]) if snapshot.next else None
-                except Exception:
-                    logger.exception(
-                        "aget_state after LLM error failed (session=%s)",
-                        session_id,
-                    )
-                    values = {}
-                    still_interrupted = False
-                    parked_node = None
-                values["error"] = provider_error.message
-                values["messages"] = [
-                    *(values.get("messages") or message_dicts),
-                    {
-                        "role": "assistant",
-                        "content": _llm_failure_reply(user_content, provider_error),
-                    },
-                ]
         finally:
             if not progress_events:
                 progress_events = session_event_bus.end_turn_progress(session_id)
@@ -890,6 +983,73 @@ async def revise_while_image_parked(
     )
 
 
+async def _redirect_parked_message(
+    db: AsyncSession,
+    session: Session,
+    *,
+    user_content: str,
+    source_question_id: str | None,
+    attachment_ids: list[uuid.UUID] | None,
+    skip_park_check: bool,
+) -> dict[str, Any] | None:
+    if skip_park_check:
+        return None
+    park_kind = await session_park_kind(session)
+    if park_kind == "angle":
+        return await choose_angle_turn(
+            db, session, angle_text=user_content, attachment_ids=attachment_ids
+        )
+    if park_kind == "image":
+        return await revise_while_image_parked(
+            db,
+            session,
+            user_content=user_content,
+            source_question_id=source_question_id,
+            attachment_ids=attachment_ids,
+        )
+    if park_kind is not None:
+        raise SessionTurnConflict(
+            "parked",
+            "Session is awaiting a parked confirmation — resume or stop",
+        )
+    return None
+
+
+async def _seed_question_refs(
+    db: AsyncSession,
+    session: Session,
+    graph_input: dict[str, Any],
+    source_question_id: str | None,
+) -> None:
+    if not source_question_id:
+        return
+    item = await repos.get_question_item(db, session.company_id, source_question_id)
+    refs = [str(sid) for sid in (item or {}).get("source_signal_ids") or [] if sid]
+    if refs:
+        graph_input["source_signal_ids"] = refs
+        graph_input["handoff_signal_ids"] = refs
+
+
+async def _compensate_cancelled_message(
+    db: AsyncSession, session: Session, entry: LeaseOp, user_msg: Any
+) -> None:
+    if entry.forfeit or (entry.lease is not None and entry.lease.lost):
+        await db.rollback()
+        entry.discarded.set()
+        return
+    if entry.mode == "interrupt":
+        await _interrupt_turn_state(db, session, entry=entry, user_msg=user_msg)
+    else:
+        await _discard_turn_state(
+            db,
+            session,
+            pre_state=entry.pre_state,
+            message_ids=list(entry.message_ids),
+        )
+    await db.commit()
+    entry.discarded.set()
+
+
 async def run_session_turn(
     db: AsyncSession,
     session: Session,
@@ -912,28 +1072,16 @@ async def run_session_turn(
     session_id = session.id
     if await session_leases.is_busy(session_id):
         raise SessionTurnConflict("busy", "Session turn already in progress")
-    if not skip_park_check:
-        park_kind = await session_park_kind(session)
-        if park_kind == "angle":
-            # ADR 0028: a typed reply while parked at the angle gate IS the pick.
-            # ADR 0047 §8: attachment_ids ride the reply — never dropped.
-            return await choose_angle_turn(
-                db, session, angle_text=user_content, attachment_ids=attachment_ids
-            )
-        if park_kind == "image":
-            # ADR 0036: a typed reply while image-parked is a new script, not a queue.
-            return await revise_while_image_parked(
-                db,
-                session,
-                user_content=user_content,
-                source_question_id=source_question_id,
-                attachment_ids=attachment_ids,
-            )
-        if park_kind is not None:
-            raise SessionTurnConflict(
-                "parked",
-                "Session is awaiting a parked confirmation — resume or stop",
-            )
+    redirected = await _redirect_parked_message(
+        db,
+        session,
+        user_content=user_content,
+        source_question_id=source_question_id,
+        attachment_ids=attachment_ids,
+        skip_park_check=skip_park_check,
+    )
+    if redirected is not None:
+        return redirected
 
     turn_mode = session.mode
     pre_state = (
@@ -963,12 +1111,7 @@ async def run_session_turn(
     # Always overwrite. A previous parked turn can leave the flag on the
     # checkpoint; a normal revise must be allowed to accept the caption.
     graph_input["hold_image_park"] = hold_image_park
-    if source_question_id:
-        item = await repos.get_question_item(db, session.company_id, source_question_id)
-        refs = [str(sid) for sid in (item or {}).get("source_signal_ids") or [] if sid]
-        if refs:
-            graph_input["source_signal_ids"] = refs
-            graph_input["handoff_signal_ids"] = refs
+    await _seed_question_refs(db, session, graph_input, source_question_id)
 
     task = asyncio.current_task()
     if task is None:
@@ -1033,26 +1176,9 @@ async def run_session_turn(
         entry.discarded.set()
         raise SessionTurnConflict("busy", "Session turn was superseded")
     except asyncio.CancelledError:
-        if entry.forfeit or (entry.lease is not None and entry.lease.lost):
-            await db.rollback()
-            entry.discarded.set()
-            raise
-        if entry.mode == "interrupt":
-            await _interrupt_turn_state(db, session, entry=entry, user_msg=user_msg)
-        else:
-            await _discard_turn_state(
-                db,
-                session,
-                pre_state=entry.pre_state,
-                message_ids=list(entry.message_ids),
-            )
-        # Commit before signaling Stop waiters (separate request/session).
-        await db.commit()
-        entry.discarded.set()
+        await _compensate_cancelled_message(db, session, entry, user_msg)
         raise
     finally:
-        # The task that ran the op always releases its lease — a remote
-        # cancel relies on this since no local Stop waiter will clear it.
         await session_leases.clear(db, session_id, entry=entry)
 
 
@@ -1085,35 +1211,15 @@ def _log_detached_failure(task: asyncio.Task[dict[str, Any]]) -> None:
         logger.warning("Detached session turn failed", exc_info=exc)
 
 
-async def _resume_parked_turn(
+async def _resume_pick_messages(
     db: AsyncSession,
-    session: Session,
-    *,
-    kind: ParkKind,
-    user_pick_text: str | None = None,
-    attachment_ids: list[uuid.UUID] | None = None,
-    apply_pick: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
-    error_state_extra: dict[str, Any],
-) -> dict[str, Any]:
-    """Shared resume skeleton for interrupt_before parks (ADR 0004 / 0028).
-
-    Snapshot the parked UI state → optional typed-pick user row → registry
-    entry → ``apply_pick`` aupdate → ``ainvoke(None)`` → persist. Provider
-    error re-seats the park so Retry resumes instead of starting a new chat
-    turn; Stop mid-resume restores the parked card.
-    """
-    session_id = session.id
-
-    # Snapshot full parked UI state so Stop mid-resume can restore the card.
-    parked_restore = copy.deepcopy(dict(session.state or {}))
-    parked_restore.update(_park_flag_data(kind))
-    repos.touch_session(session)
-
+    session_id: uuid.UUID,
+    user_pick_text: str | None,
+    attachment_ids: list[uuid.UUID] | None,
+) -> tuple[Any | None, list[dict[str, Any]]]:
     existing = await repos.list_session_messages(db, session_id)
     user_msg = None
     if user_pick_text is not None:
-        # Idempotent retry: a failed typed pick already persisted its row —
-        # re-issuing it must not append a duplicate user bubble.
         last = existing[-1] if existing else None
         already_persisted = (
             last is not None
@@ -1146,6 +1252,51 @@ async def _resume_parked_turn(
     message_dicts = [{"role": m.role, "content": m.content} for m in existing]
     if user_msg is not None and user_pick_text is not None:
         message_dicts.append({"role": "user", "content": user_pick_text})
+    return user_msg, message_dicts
+
+
+async def _compensate_cancelled_resume(
+    db: AsyncSession,
+    session: Session,
+    entry: LeaseOp,
+    *,
+    parked_restore: dict[str, Any],
+    kind: ParkKind,
+) -> None:
+    if entry.forfeit or (entry.lease is not None and entry.lease.lost):
+        await db.rollback()
+        entry.discarded.set()
+        return
+    await _restore_parked_after_resume_cancel(
+        db,
+        session,
+        parked_state=entry.parked_restore or parked_restore,
+        message_ids=list(entry.message_ids),
+        kind=kind,
+    )
+    await db.commit()
+    entry.discarded.set()
+
+
+async def _resume_parked_turn(
+    db: AsyncSession,
+    session: Session,
+    *,
+    kind: ParkKind,
+    user_pick_text: str | None = None,
+    attachment_ids: list[uuid.UUID] | None = None,
+    apply_pick: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
+    error_state_extra: dict[str, Any],
+) -> dict[str, Any]:
+    session_id = session.id
+
+    parked_restore = copy.deepcopy(dict(session.state or {}))
+    parked_restore.update(_park_flag_data(kind))
+    repos.touch_session(session)
+
+    user_msg, message_dicts = await _resume_pick_messages(
+        db, session_id, user_pick_text, attachment_ids
+    )
 
     task = asyncio.current_task()
     if task is None:
@@ -1229,23 +1380,11 @@ async def _resume_parked_turn(
         entry.discarded.set()
         raise SessionTurnConflict("busy", "Session turn was superseded")
     except asyncio.CancelledError:
-        if entry.forfeit or (entry.lease is not None and entry.lease.lost):
-            await db.rollback()
-            entry.discarded.set()
-            raise
-        await _restore_parked_after_resume_cancel(
-            db,
-            session,
-            parked_state=entry.parked_restore or parked_restore,
-            message_ids=list(entry.message_ids),
-            kind=kind,
+        await _compensate_cancelled_resume(
+            db, session, entry, parked_restore=parked_restore, kind=kind
         )
-        await db.commit()
-        entry.discarded.set()
         raise
     finally:
-        # The task that ran the op always releases its lease — a remote
-        # cancel relies on this since no local Stop waiter will clear it.
         await session_leases.clear(db, session_id, entry=entry)
 
 
@@ -1280,6 +1419,29 @@ async def resume_image_turn(
         apply_pick=None,
         error_state_extra={"need_image": True},
     )
+
+
+async def _apply_angle_pick(
+    db: AsyncSession,
+    session: Session,
+    message_dicts: list[dict[str, Any]],
+    *,
+    chosen: str,
+    picked_persona: str | None,
+    picked_format: str | None,
+    attachment_ids: list[uuid.UUID] | None,
+) -> None:
+    graph = get_session_graph()
+    update: dict[str, Any] = {"chosen_angle": chosen, "messages": message_dicts}
+    if picked_persona is not None:
+        update["chosen_persona"] = picked_persona
+    if picked_format is not None:
+        update["chosen_image_format"] = picked_format
+    if attachment_ids is not None:
+        update["attachments"] = await _hydrate_session_attachments(
+            db, session.id, referenced_ids=attachment_ids
+        )
+    await graph.aupdate_state(graph_state.session_config(session.id), update)
 
 
 async def choose_angle_turn(
@@ -1331,25 +1493,20 @@ async def choose_angle_turn(
         picked_format = normalize_image_format(image_format)
 
     async def apply_pick(message_dicts: list[dict[str, Any]]) -> None:
-        graph = get_session_graph()
-        update: dict[str, Any] = {"chosen_angle": chosen, "messages": message_dicts}
-        if picked_persona is not None:
-            update["chosen_persona"] = picked_persona
-        if picked_format is not None:
-            update["chosen_image_format"] = picked_format
-        if attachment_ids is not None:
-            # ADR 0047 §13 — a typed pick carrying attachments re-hydrates
-            # digests so the resumed graph sees them like a normal turn.
-            update["attachments"] = await _hydrate_session_attachments(
-                db, session.id, referenced_ids=attachment_ids
-            )
-        await graph.aupdate_state(graph_state.session_config(session.id), update)
+        await _apply_angle_pick(
+            db,
+            session,
+            message_dicts,
+            chosen=chosen,
+            picked_persona=picked_persona,
+            picked_format=picked_format,
+            attachment_ids=attachment_ids,
+        )
 
     return await _resume_parked_turn(
         db,
         session,
         kind="angle",
-        # Typed pick is persisted as a user row; a card index pick is not.
         user_pick_text=chosen if angle_index is None and angle_text is not None else None,
         attachment_ids=attachment_ids,
         apply_pick=apply_pick,
@@ -1438,7 +1595,7 @@ async def _stop_foreign_owned(
     heartbeat sees it even when the pubsub wakeup is dropped."""
     sid = session.id
     await session_leases.request_cancel(None, sid, row.lease_id, mode)
-    await db.rollback()  # no conn held across the up-to-60s cancel wait
+    await db.rollback()
     remaining = await session_leases.wait_release(
         sid, lease_id=row.lease_id, timeout=STOP_HARD_WAIT_SECONDS
     )
@@ -1499,6 +1656,115 @@ async def _cancel_run_driver(
     )
 
 
+async def _discard_after_stop_timeout(
+    db: AsyncSession, session: Session, entry: LeaseOp, sid: uuid.UUID
+) -> None:
+    logger.error("Timed out waiting for turn discard (session=%s)", sid)
+    if entry.discarded.is_set():
+        return
+    if entry.mode == "interrupt" and entry.kind == "message":
+        await _interrupt_turn_state(db, session, entry=entry)
+    elif entry.kind in ("resume_image", "choose_angle") and entry.parked_restore is not None:
+        await _restore_parked_after_resume_cancel(
+            db,
+            session,
+            parked_state=entry.parked_restore,
+            message_ids=list(entry.message_ids),
+            kind="angle" if entry.kind == "choose_angle" else "image",
+        )
+    else:
+        await _discard_turn_state(
+            db,
+            session,
+            pre_state=entry.pre_state,
+            message_ids=list(entry.message_ids),
+        )
+    entry.discarded.set()
+
+
+async def _stop_inflight_turn(
+    db: AsyncSession, session: Session, entry: LeaseOp, sid: uuid.UUID, mode: str
+) -> dict[str, Any]:
+    if entry.kind == "image_op":
+        raise SessionTurnConflict("busy", "Session image operation in progress")
+    if entry.cancelling:
+        await db.rollback()
+        await entry.discarded.wait()
+        await db.refresh(session)
+        awaiting = _session_park_flags(session)
+        return await _stop_response(
+            db,
+            session,
+            status="cancelled",
+            interrupted=any(awaiting.values()),
+            kept=entry.mode == "interrupt",
+            **awaiting,
+        )
+    if mode == "interrupt" and entry.kind == "message":
+        entry.mode = "interrupt"
+    entry.cancelling = True
+    if entry.lease is not None:
+        await session_leases.request_cancel(None, sid, entry.lease.lease_id, entry.mode)
+    assert entry.task is not None
+    entry.task.cancel()
+    await db.rollback()
+    try:
+        await asyncio.wait_for(entry.discarded.wait(), timeout=60.0)
+    except TimeoutError:
+        await _discard_after_stop_timeout(db, session, entry, sid)
+    await session_leases.clear(db, sid, entry=entry)
+    await db.refresh(session)
+    awaiting = _session_park_flags(session)
+    return await _stop_response(
+        db,
+        session,
+        status="cancelled",
+        interrupted=any(awaiting.values()),
+        kept=entry.mode == "interrupt" and entry.kind == "message",
+        **awaiting,
+    )
+
+
+def _parked_discard_ids(anchor: dict[str, Any]) -> list[uuid.UUID]:
+    message_ids: list[uuid.UUID] = []
+    raw_ids = anchor.get("message_ids") or []
+    if isinstance(raw_ids, list):
+        for raw in raw_ids:
+            try:
+                message_ids.append(uuid.UUID(str(raw)))
+            except ValueError:
+                continue
+    if not message_ids and anchor.get("user_message_id"):
+        with contextlib.suppress(ValueError):
+            message_ids.append(uuid.UUID(str(anchor["user_message_id"])))
+    return message_ids
+
+
+async def _stop_parked_session(db: AsyncSession, session: Session) -> dict[str, Any]:
+    state = dict(session.state or {})
+    anchor_raw = state.get("turn_discard")
+    anchor = anchor_raw if isinstance(anchor_raw, dict) else {}
+    pre_state = anchor.get("pre_state") if isinstance(anchor.get("pre_state"), dict) else {}
+    pre_state = graph_state.strip_discard_meta(pre_state)
+    pre_mode = anchor.get("pre_mode") if isinstance(anchor.get("pre_mode"), str) else None
+    raw_accepted = anchor.get("accepted_revision")
+    accepted_revision = raw_accepted if isinstance(raw_accepted, int) else None
+    preview = await _discard_turn_state(
+        db,
+        session,
+        pre_state=pre_state,
+        message_ids=_parked_discard_ids(anchor),
+        pre_mode=pre_mode,
+        accepted_revision=accepted_revision,
+    )
+    return {
+        "status": "cancelled",
+        "interrupted": False,
+        "preview": preview,
+        **_park_flag_data(None),
+    }
+
+
 async def stop_session_turn(
     db: AsyncSession,
     session: Session,
@@ -1526,119 +1792,19 @@ async def stop_session_turn(
     owner_task = handle.task if handle is not None else None
 
     if row is not None and row.kind in ("image_op", "deleting"):
-        # ADR 0066 — Stop is a turn verb; image ops and deletions are not
-        # cancel targets no matter which replica owns them.
         raise SessionTurnConflict("busy", "Session image operation in progress")
 
     if row is not None and row.owner_id != session_leases.owner_id:
-        # ADR 0067 §2 — cross-replica Stop.
         return await _stop_foreign_owned(db, session, row=row, mode=mode)
 
     if entry is not None and entry.task is not None and not entry.task.done():
-        if entry.kind == "image_op":
-            # ADR 0066 — Stop is a turn verb; a regen / plan-edit / upload
-            # op is not a cancel target. It runs out and frees its lock.
-            raise SessionTurnConflict("busy", "Session image operation in progress")
-        if entry.cancelling:
-            # Release the request connection while blocked on the turn's
-            # compensation commit — the wait can run up to the task's end.
-            await db.rollback()
-            await entry.discarded.wait()
-            await db.refresh(session)
-            awaiting = _session_park_flags(session)
-            return await _stop_response(
-                db,
-                session,
-                status="cancelled",
-                interrupted=any(awaiting.values()),
-                kept=entry.mode == "interrupt",
-                **awaiting,
-            )
-        if mode == "interrupt" and entry.kind == "message":
-            entry.mode = "interrupt"
-        entry.cancelling = True
-        if entry.lease is not None:
-            await session_leases.request_cancel(
-                None, sid, entry.lease.lease_id, entry.mode
-            )
-        entry.task.cancel()
-        await db.rollback()  # no conn held across the up-to-60s cancel wait
-        try:
-            await asyncio.wait_for(entry.discarded.wait(), timeout=60.0)
-        except TimeoutError:
-            logger.error("Timed out waiting for turn discard (session=%s)", sid)
-            if not entry.discarded.is_set():
-                if entry.mode == "interrupt" and entry.kind == "message":
-                    await _interrupt_turn_state(db, session, entry=entry)
-                elif (
-                    entry.kind in ("resume_image", "choose_angle")
-                    and entry.parked_restore is not None
-                ):
-                    await _restore_parked_after_resume_cancel(
-                        db,
-                        session,
-                        parked_state=entry.parked_restore,
-                        message_ids=list(entry.message_ids),
-                        kind="angle" if entry.kind == "choose_angle" else "image",
-                    )
-                else:
-                    await _discard_turn_state(
-                        db,
-                        session,
-                        pre_state=entry.pre_state,
-                        message_ids=list(entry.message_ids),
-                    )
-                entry.discarded.set()
-        await session_leases.clear(db, sid, entry=entry)
-        await db.refresh(session)
-        awaiting = _session_park_flags(session)
-        return await _stop_response(
-            db,
-            session,
-            status="cancelled",
-            interrupted=any(awaiting.values()),
-            kept=entry.mode == "interrupt" and entry.kind == "message",
-            **awaiting,
-        )
+        return await _stop_inflight_turn(db, session, entry, sid, mode)
 
     if handle is not None and owner_task is not None and not owner_task.done():
         return await _cancel_run_driver(db, session, handle, mode=mode)
 
-    # Parked discard (no in-flight task) — drop the agent turn that created the draft.
     if await session_is_parked(session):
-        state = dict(session.state or {})
-        anchor_raw = state.get("turn_discard")
-        anchor = anchor_raw if isinstance(anchor_raw, dict) else {}
-        pre_state = anchor.get("pre_state") if isinstance(anchor.get("pre_state"), dict) else {}
-        pre_state = graph_state.strip_discard_meta(pre_state)
-        message_ids: list[uuid.UUID] = []
-        raw_ids = anchor.get("message_ids") or []
-        if isinstance(raw_ids, list):
-            for raw in raw_ids:
-                try:
-                    message_ids.append(uuid.UUID(str(raw)))
-                except ValueError:
-                    continue
-        if not message_ids and anchor.get("user_message_id"):
-            with contextlib.suppress(ValueError):
-                message_ids.append(uuid.UUID(str(anchor["user_message_id"])))
-        pre_mode = anchor.get("pre_mode") if isinstance(anchor.get("pre_mode"), str) else None
-        raw_accepted = anchor.get("accepted_revision")
-        accepted_revision = raw_accepted if isinstance(raw_accepted, int) else None
-        preview = await _discard_turn_state(
-            db,
-            session,
-            pre_state=pre_state,
-            message_ids=message_ids,
-            pre_mode=pre_mode,
-            accepted_revision=accepted_revision,
-        )
-        return {
-            "status": "cancelled",
-            "interrupted": False,
-            "preview": preview,
-            **_park_flag_data(None),
-        }
+        return await _stop_parked_session(db, session)
 
     return await _stop_response(
         db,

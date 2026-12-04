@@ -35,6 +35,7 @@ from internal.media.storage import (
 )
 from internal.memory import embeddings
 from internal.memory.document_chunk import (
+    Chunk,
     ChunkConfig,
     chunk_blocks,
     embed_text_for,
@@ -224,33 +225,27 @@ async def _load_transcript(
     return parse_transcript(pages), payload.get("engine")
 
 
-async def run_attachment_ingest(db: AsyncSession, *, attachment_id: uuid.UUID) -> None:
-    """Parse → profile → chunk → embed one attachment (ADR 0047 §7)."""
-    _cap_onnx_threads()
-    attachment = await db.get(Attachment, attachment_id)
-    if attachment is None:
-        logger.warning("attachment_ingest: attachment %s not found", attachment_id)
-        return
-
-    existing = await _fetch_chunks(db, attachment_id)
+async def _replay_ready_ingest(
+    db: AsyncSession,
+    attachment: Attachment,
+    existing: list[DocumentChunk],
+    attachment_id: uuid.UUID,
+) -> bool:
     if attachment.status in ("ready_lexical", "ready") and existing:
-        # At-least-once replay: chunks already landed — only (re)run the
-        # embed pass; never duplicate chunk rows.
         nulls = await _embed_missing_chunks(db, existing)
         attachment.status = "ready" if nulls == 0 else "ready_lexical"
         if nulls:
             await _enqueue_embed_job(db, attachment_id, embed_round=0)
         await db.flush()
-        return
+        return True
+    return False
 
-    # ADR 0048 §4 — the stored transcript is the canonical parsed text for
-    # an OCR'd doc. Detection is by existence, not status: the transcript
-    # route re-parks the row at ``pending`` once it accepts text, and a
-    # later re-chunk must still reuse the transcript rather than re-parse
-    # bytes that have no text layer.
+
+async def _parse_attachment(
+    db: AsyncSession, attachment: Attachment
+) -> tuple[ParsedDocument, str | None, bool] | None:
     loaded = await _load_transcript(attachment.id)
     from_transcript = loaded is not None
-    parsed: ParsedDocument
     ocr_engine: str | None = None
     try:
         if loaded is not None:
@@ -259,37 +254,39 @@ async def run_attachment_ingest(db: AsyncSession, *, attachment_id: uuid.UUID) -
             data = await get_bytes(attachment.object_key)
             parsed = parse_document(attachment.filename, data)
     except NoExtractableTextError as exc:
-        # ADR 0048 §1 — a clean-but-empty document parks for OCR; it is not a
-        # failure. The page count lets a client drive browser OCR.
         attachment.status = "needs_ocr"
         attachment.error = f"No readable text could be extracted — {exc}"
         attachment.doc_profile = {"pages": exc.page_count, "ocr": "pending"}
         await db.flush()
         logger.info("attachment %s parked at needs_ocr: %s", attachment.id, exc)
-        return
-    except Exception as exc:  # noqa: BLE001 — parser/storage raise many types;
-        # all are deterministic file faults, never retryable job errors (§10).
+        return None
+    except Exception as exc:  # noqa: BLE001
         await _mark_failed(db, attachment, exc)
-        return
+        return None
+    return parsed, ocr_engine, from_transcript
 
-    result = chunk_blocks(parsed.blocks, ChunkConfig())
-    if not result.chunks:
-        # Empty/heading-only input → nothing retrievable; reporting ``ready``
-        # would lie to the UI (§10 — permanent, readable failure).
-        await _mark_failed(db, attachment, ValueError("document contains no readable text"))
-        return
-    profile = _build_doc_profile(attachment.filename, parsed, truncated=result.truncated)
+
+def _stamp_transcript_profile(
+    profile: dict, *, from_transcript: bool, ocr_engine: str | None
+) -> None:
     if from_transcript:
-        # ADR 0048 §5 — provenance marker for UI/grounding, never a trust
-        # signal: ``engine`` is whatever the client claimed.
         profile["ocr"] = True
         if ocr_engine:
             profile["engine"] = ocr_engine
 
+
+async def _replace_chunk_rows(
+    db: AsyncSession,
+    attachment: Attachment,
+    attachment_id: uuid.UUID,
+    chunks: list[Chunk],
+    *,
+    existing: list[DocumentChunk],
+) -> list[DocumentChunk]:
     if existing:
         await db.execute(delete(DocumentChunk).where(DocumentChunk.attachment_id == attachment_id))
     rows: list[DocumentChunk] = []
-    for chunk in result.chunks:
+    for chunk in chunks:
         row = DocumentChunk(
             attachment_id=attachment.id,
             chunk_index=chunk.index,
@@ -301,12 +298,12 @@ async def run_attachment_ingest(db: AsyncSession, *, attachment_id: uuid.UUID) -
         db.add(row)
         rows.append(row)
     await db.flush()
+    return rows
 
-    attachment.doc_profile = profile
-    attachment.error = None
-    attachment.status = "ready_lexical"
-    await db.flush()
 
+async def _embed_new_chunks(
+    db: AsyncSession, attachment: Attachment, attachment_id: uuid.UUID, rows: list[DocumentChunk]
+) -> None:
     nulls = await _embed_missing_chunks(db, rows)
     if nulls == 0:
         attachment.status = "ready"
@@ -320,6 +317,39 @@ async def run_attachment_ingest(db: AsyncSession, *, attachment_id: uuid.UUID) -
         nulls,
         attachment.status,
     )
+
+
+async def run_attachment_ingest(db: AsyncSession, *, attachment_id: uuid.UUID) -> None:
+    _cap_onnx_threads()
+    attachment = await db.get(Attachment, attachment_id)
+    if attachment is None:
+        logger.warning("attachment_ingest: attachment %s not found", attachment_id)
+        return
+
+    existing = await _fetch_chunks(db, attachment_id)
+    if await _replay_ready_ingest(db, attachment, existing, attachment_id):
+        return
+
+    loaded = await _parse_attachment(db, attachment)
+    if loaded is None:
+        return
+    parsed, ocr_engine, from_transcript = loaded
+
+    result = chunk_blocks(parsed.blocks, ChunkConfig())
+    if not result.chunks:
+        await _mark_failed(db, attachment, ValueError("document contains no readable text"))
+        return
+    profile = _build_doc_profile(attachment.filename, parsed, truncated=result.truncated)
+    _stamp_transcript_profile(profile, from_transcript=from_transcript, ocr_engine=ocr_engine)
+
+    rows = await _replace_chunk_rows(
+        db, attachment, attachment_id, result.chunks, existing=existing
+    )
+    attachment.doc_profile = profile
+    attachment.error = None
+    attachment.status = "ready_lexical"
+    await db.flush()
+    await _embed_new_chunks(db, attachment, attachment_id, rows)
 
 
 async def run_attachment_embed(

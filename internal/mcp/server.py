@@ -212,32 +212,11 @@ async def dispatch(ctx: McpContext, body: Any) -> dict | None:
     return await _dispatch_one(ctx, body)
 
 
-async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
-    """One JSON-RPC request → one response object, or None for a notification."""
-    if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
-        return _rpc_error(None, RPC_INVALID_REQUEST, "Expected a JSON-RPC 2.0 request")
-    rpc_id = body.get("id")
-    method = body.get("method")
-    params = body.get("params") or {}
-
-    if rpc_id is None:
-        return None  # notification — never answered
-    if method == "initialize":
-        return _rpc_result(rpc_id, _initialize_result(params))
-    if method == "ping":
-        return _rpc_result(rpc_id, {})
-    if method == "tools/list":
-        return _rpc_result(rpc_id, _tools_list())
-    if method != "tools/call":
-        return _rpc_error(rpc_id, RPC_METHOD_NOT_FOUND, f"Unknown method: {method}")
-
-    name = params.get("name")
+async def _invoke_tool(
+    ctx: McpContext, rpc_id: Any, params: dict[str, Any], name: Any, tool: Any
+) -> dict:
     name_str = str(name)
-    tool = TOOLS.get(name_str)
-    if tool is None:
-        return _rpc_error(rpc_id, RPC_INVALID_PARAMS, f"Unknown tool: {name}")
-
-    required_scope = MCP_TOOL_SCOPES[str(name)]
+    required_scope = MCP_TOOL_SCOPES[name_str]
     if required_scope not in ctx.scopes:
         raise insufficient_scope(required_scope)
 
@@ -268,3 +247,28 @@ async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
             params.get("arguments", {}).get("session_id"),
         )
     return _tool_result(rpc_id, data)
+
+
+async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
+    if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
+        return _rpc_error(None, RPC_INVALID_REQUEST, "Expected a JSON-RPC 2.0 request")
+    rpc_id = body.get("id")
+    method = body.get("method")
+    params = body.get("params") or {}
+
+    if rpc_id is None:
+        return None  # notification — never answered
+    if method == "initialize":
+        return _rpc_result(rpc_id, _initialize_result(params))
+    if method == "ping":
+        return _rpc_result(rpc_id, {})
+    if method == "tools/list":
+        return _rpc_result(rpc_id, _tools_list())
+    if method != "tools/call":
+        return _rpc_error(rpc_id, RPC_METHOD_NOT_FOUND, f"Unknown method: {method}")
+
+    name = params.get("name")
+    tool = TOOLS.get(str(name))
+    if tool is None:
+        return _rpc_error(rpc_id, RPC_INVALID_PARAMS, f"Unknown tool: {name}")
+    return await _invoke_tool(ctx, rpc_id, params, name, tool)

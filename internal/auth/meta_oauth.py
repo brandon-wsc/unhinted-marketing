@@ -19,7 +19,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import urlencode
 
 import httpx
@@ -29,6 +29,9 @@ from internal.config import settings
 from internal.llm.keys import ByokEncryptionError, decrypt_key, encrypt_key, mask_key
 from internal.memory import repos
 from internal.memory.models import SocialAccount
+
+if TYPE_CHECKING:
+    from internal.instance.config import InstanceSnapshot
 
 # Scopes for Instagram Content Publishing via Business Login for Instagram.
 META_OAUTH_SCOPES = "instagram_business_basic,instagram_business_content_publish"
@@ -377,31 +380,32 @@ async def _persist_token_result(
     )
 
 
-async def exchange_code(
-    db: AsyncSession,
-    *,
-    code: str,
-    state: str,
-    csrf_token: str | None,
-) -> OAuthTokenResult:
-    """Exchange the auth code for a long-lived IG user token and upsert the account.
+def _require_professional_ig(me_payload: dict[str, Any], granted_scopes: list[str]) -> str:
+    account_type = str(me_payload.get("account_type") or "").upper()
+    if account_type == "PERSONAL":
+        raise MetaOAuthError("meta_oauth_not_professional")
+    if account_type and account_type not in _PROFESSIONAL_TYPES:
+        raise MetaOAuthError("meta_oauth_not_professional")
 
-    ``csrf_token`` is the double-submit cookie value; it must match the value
-    embedded in the encrypted state blob (proves the same browser started it).
-    Caller owns the transaction (commit on success, rollback on failure).
-    """
-    from internal.instance.config import get_snapshot
+    ig_user_id = (
+        str(me_payload.get("user_id") or "").strip() or str(me_payload.get("id") or "").strip()
+    )
+    if not ig_user_id:
+        logger.warning(
+            "meta oauth no ig user granted=%s account_type=%s",
+            granted_scopes,
+            account_type,
+        )
+        raise MetaOAuthError("meta_oauth_not_professional")
 
-    if get_snapshot().meta_oauth_mode == "relay":
-        # In relay mode Meta never calls this instance — the relay exchanged
-        # the code; the browser lands on /oauth/relay-finish instead.
-        raise MetaOAuthError("meta_oauth_mode_unavailable")
-    parsed = parse_state(state)
-    if parsed is None:
-        raise MetaOAuthError("meta_oauth_invalid_state")
-    row, payload = await _validated_pending_row(db, parsed[0], csrf_token)
+    if PUBLISH_SCOPE not in granted_scopes:
+        raise MetaOAuthError("meta_oauth_missing_publish")
+    return ig_user_id
 
-    fields = _oauth_fields(redirect_uri=str(payload.get("redirect_uri") or "") or None)
+
+async def _exchange_ig_user_token(
+    fields: dict[str, str], code: str
+) -> tuple[str, datetime | None, list[str], str]:
     timeout = httpx.Timeout(30.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         token_resp = await client.post(
@@ -448,25 +452,59 @@ async def exchange_code(
         if not me_resp.is_success:
             raise MetaOAuthError(_graph_error_hint(me_payload, me_resp.status_code))
 
-        account_type = str(me_payload.get("account_type") or "").upper()
-        if account_type == "PERSONAL":
-            raise MetaOAuthError("meta_oauth_not_professional")
-        if account_type and account_type not in _PROFESSIONAL_TYPES:
-            raise MetaOAuthError("meta_oauth_not_professional")
+    ig_user_id = _require_professional_ig(me_payload, granted_scopes)
+    return access_token, expires_at, granted_scopes, ig_user_id
 
-        ig_user_id = (
-            str(me_payload.get("user_id") or "").strip() or str(me_payload.get("id") or "").strip()
-        )
-        if not ig_user_id:
-            logger.warning(
-                "meta oauth no ig user granted=%s account_type=%s",
-                granted_scopes,
-                account_type,
-            )
-            raise MetaOAuthError("meta_oauth_not_professional")
 
-        if PUBLISH_SCOPE not in granted_scopes:
-            raise MetaOAuthError("meta_oauth_missing_publish")
+def _relay_ticket_fields(
+    payload: dict[str, Any], snap: InstanceSnapshot
+) -> tuple[str, str, datetime | None, list[str]]:
+    if str(payload.get("instance_id") or "") != snap.meta_oauth_instance_id:
+        raise MetaOAuthError("meta_oauth_invalid_state")
+    access_token = str(payload.get("access_token") or "")
+    ig_user_id = str(payload.get("ig_user_id") or "")
+    if not access_token or not ig_user_id:
+        raise MetaOAuthError("meta_oauth_exchange_failed")
+    expires_at: datetime | None = None
+    raw_expires = str(payload.get("expires_at") or "")
+    if raw_expires:
+        try:
+            expires_at = datetime.fromisoformat(raw_expires)
+        except ValueError:
+            expires_at = None
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+    raw_missing = payload.get("missing_scopes")
+    missing_scopes = [str(s) for s in raw_missing] if isinstance(raw_missing, list) else []
+    return access_token, ig_user_id, expires_at, missing_scopes
+
+
+async def exchange_code(
+    db: AsyncSession,
+    *,
+    code: str,
+    state: str,
+    csrf_token: str | None,
+) -> OAuthTokenResult:
+    """Exchange the auth code for a long-lived IG user token and upsert the account.
+
+    ``csrf_token`` is the double-submit cookie value; it must match the value
+    embedded in the encrypted state blob (proves the same browser started it).
+    Caller owns the transaction (commit on success, rollback on failure).
+    """
+    from internal.instance.config import get_snapshot
+
+    if get_snapshot().meta_oauth_mode == "relay":
+        raise MetaOAuthError("meta_oauth_mode_unavailable")
+    parsed = parse_state(state)
+    if parsed is None:
+        raise MetaOAuthError("meta_oauth_invalid_state")
+    row, payload = await _validated_pending_row(db, parsed[0], csrf_token)
+
+    fields = _oauth_fields(redirect_uri=str(payload.get("redirect_uri") or "") or None)
+    access_token, expires_at, granted_scopes, ig_user_id = await _exchange_ig_user_token(
+        fields, code
+    )
 
     required = {s.strip() for s in META_OAUTH_SCOPES.split(",") if s.strip()}
     missing_scopes = [s for s in sorted(required) if granted_scopes and s not in granted_scopes]
@@ -529,26 +567,7 @@ async def redeem_relay_ticket(
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
-    if str(payload.get("instance_id") or "") != snap.meta_oauth_instance_id:
-        # Ticket redeemed against a payload bound to a different install.
-        raise MetaOAuthError("meta_oauth_invalid_state")
-    access_token = str(payload.get("access_token") or "")
-    ig_user_id = str(payload.get("ig_user_id") or "")
-    if not access_token or not ig_user_id:
-        raise MetaOAuthError("meta_oauth_exchange_failed")
-    expires_at: datetime | None = None
-    raw_expires = str(payload.get("expires_at") or "")
-    if raw_expires:
-        try:
-            expires_at = datetime.fromisoformat(raw_expires)
-        except ValueError:
-            expires_at = None
-        if expires_at is not None and expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=UTC)
-    raw_missing = payload.get("missing_scopes")
-    missing_scopes = (
-        [str(s) for s in raw_missing] if isinstance(raw_missing, list) else []
-    )
+    access_token, ig_user_id, expires_at, missing_scopes = _relay_ticket_fields(payload, snap)
 
     return await _persist_token_result(
         db,

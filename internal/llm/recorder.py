@@ -57,10 +57,32 @@ def _usage_int(usage: Any, key: str) -> int | None:
         return None
 
 
+def _first_usage_int(usage: Any, keys: tuple[str, ...]) -> int | None:
+    for key in keys:
+        value = _usage_int(usage, key)
+        if value is not None:
+            return value
+    return None
+
+
+def _cached_usage(usage: Any) -> int | None:
+    cached = _usage_int(usage, "prompt_cache_hit_tokens")
+    if cached is not None:
+        return cached
+    details = (
+        usage.get("prompt_tokens_details")
+        if isinstance(usage, dict)
+        else getattr(usage, "prompt_tokens_details", None)
+    )
+    if details is not None:
+        cached = _usage_int(details, "cached_tokens")
+        if cached is not None:
+            return cached
+    return _first_usage_int(usage, ("cache_read_input_tokens", "cache_read_tokens"))
+
+
 @dataclass
 class LlmCallRecordBuilder:
-    """Row under construction; the router fills it while the call runs."""
-
     kind: str
     caller: str = ""
     node: str | None = None
@@ -102,36 +124,14 @@ class LlmCallRecordBuilder:
         """Accept LiteLLM / LangChain / provider usage (object or dict)."""
         if usage is None:
             return
-        prompt = _usage_int(usage, "prompt_tokens")
-        if prompt is None:
-            prompt = _usage_int(usage, "input_tokens")
-        if prompt is None:
-            prompt = _usage_int(usage, "prompt_token_count")
-        completion = _usage_int(usage, "completion_tokens")
-        if completion is None:
-            completion = _usage_int(usage, "output_tokens")
-        if completion is None:
-            completion = _usage_int(usage, "candidates_token_count")
-        total = _usage_int(usage, "total_tokens")
-        if total is None:
-            total = _usage_int(usage, "total_token_count")
-        # Prompt-cache hits — provider shapes differ; first non-None wins.
-        # LiteLLM/DeepSeek: prompt_cache_hit_tokens; OpenAI:
-        # prompt_tokens_details.cached_tokens; Anthropic:
-        # cache_read_input_tokens; legacy pydantic-ai: cache_read_tokens.
-        cached = _usage_int(usage, "prompt_cache_hit_tokens")
-        if cached is None:
-            details = (
-                usage.get("prompt_tokens_details")
-                if isinstance(usage, dict)
-                else getattr(usage, "prompt_tokens_details", None)
-            )
-            if details is not None:
-                cached = _usage_int(details, "cached_tokens")
-        if cached is None:
-            cached = _usage_int(usage, "cache_read_input_tokens")
-        if cached is None:
-            cached = _usage_int(usage, "cache_read_tokens")
+        prompt = _first_usage_int(
+            usage, ("prompt_tokens", "input_tokens", "prompt_token_count")
+        )
+        completion = _first_usage_int(
+            usage, ("completion_tokens", "output_tokens", "candidates_token_count")
+        )
+        total = _first_usage_int(usage, ("total_tokens", "total_token_count"))
+        cached = _cached_usage(usage)
         if prompt is not None:
             self.prompt_tokens = prompt
         if completion is not None:

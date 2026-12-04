@@ -38,6 +38,7 @@ from internal.llm.resolve import (
     gemini_catalog_id,
     litellm_model_id,
     openai_compat_model_id,
+    Source,
     resolve_image,
     resolve_llm_model,
 )
@@ -169,6 +170,24 @@ def _wrap_google_genai_error(exc: BaseException, *, model: str) -> LlmProviderEr
     return _wrap_provider_error(exc, model=model)
 
 
+async def _vertex_stream_pieces(
+    stream: Any, usage_sink: Any, on_first_token: Any
+) -> AsyncIterator[str]:
+    first = True
+    async for chunk in stream:
+        if usage_sink is not None:
+            usage = getattr(chunk, "usage_metadata", None)
+            if usage is not None:
+                usage_sink(usage)
+        piece = getattr(chunk, "text", None)
+        if piece:
+            if first:
+                first = False
+                if on_first_token is not None:
+                    on_first_token()
+            yield str(piece)
+
+
 async def _vertex_astream_text(
     *,
     resolved: Any,
@@ -196,19 +215,8 @@ async def _vertex_astream_text(
             contents=user,
             config=types.GenerateContentConfig(**config_kwargs),
         )
-        first = True
-        async for chunk in stream:
-            if usage_sink is not None:
-                usage = getattr(chunk, "usage_metadata", None)
-                if usage is not None:
-                    usage_sink(usage)
-            piece = getattr(chunk, "text", None)
-            if piece:
-                if first:
-                    first = False
-                    if on_first_token is not None:
-                        on_first_token()
-                yield str(piece)
+        async for piece in _vertex_stream_pieces(stream, usage_sink, on_first_token):
+            yield piece
     except asyncio.CancelledError:
         raise
     except APIError as exc:
@@ -642,58 +650,54 @@ def lc_harness_model(resolved: Any) -> tuple[Any, str]:
     return lc
 
 
-def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
-    """Map provider-SDK / LangChain exceptions onto ``LlmProviderError`` kinds."""
+def _anthropic_mapped(exc: BaseException, model: str) -> LlmProviderError | None:
     try:
         import anthropic
     except ImportError:  # pragma: no cover — optional provider extra
-        anthropic = None
-    if anthropic is not None:
-        if isinstance(exc, anthropic.APITimeoutError):
-            return LlmProviderError(
-                f"LLM timed out talking to {model}. Check network and that the model is reachable.",
-                model=model,
-                kind="timeout",
-            )
-        if isinstance(exc, anthropic.APIConnectionError):
-            return LlmProviderError(
-                f"Could not connect to LLM endpoint for {model}. Check LLM_API_BASE / network.",
-                model=model,
-                kind="connection",
-            )
-        if isinstance(exc, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
-            return LlmProviderError(
-                f"LLM authentication failed for {model}. Check the provider API key.",
-                model=model,
-                kind="auth",
-            )
-        if isinstance(exc, anthropic.RateLimitError):
-            return LlmProviderError(
-                f"LLM rate limit hit for {model}. Try again shortly.",
-                model=model,
-                kind="rate_limit",
-            )
-        if isinstance(exc, anthropic.NotFoundError):
-            return LlmProviderError(
-                f"Model {model} was not found. Check the model id.",
-                model=model,
-                kind="unsupported",
-            )
-        if isinstance(exc, anthropic.BadRequestError):
-            return LlmProviderError(
-                f"LLM rejected the request for {model} (bad model id or unsupported params). Check LLM_*_MODEL.",
-                model=model,
-                kind="bad_request",
-            )
-    try:
-        from google.genai.errors import APIError as GoogleAPIError
-    except ImportError:  # pragma: no cover — optional provider extra
-        GoogleAPIError = None
-    if GoogleAPIError is not None and isinstance(exc, GoogleAPIError):
-        return _wrap_google_genai_error(exc, model=model)
+        return None
+    if isinstance(exc, anthropic.APITimeoutError):
+        return LlmProviderError(
+            f"LLM timed out talking to {model}. Check network and that the model is reachable.",
+            model=model,
+            kind="timeout",
+        )
+    if isinstance(exc, anthropic.APIConnectionError):
+        return LlmProviderError(
+            f"Could not connect to LLM endpoint for {model}. Check LLM_API_BASE / network.",
+            model=model,
+            kind="connection",
+        )
+    if isinstance(exc, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+        return LlmProviderError(
+            f"LLM authentication failed for {model}. Check the provider API key.",
+            model=model,
+            kind="auth",
+        )
+    if isinstance(exc, anthropic.RateLimitError):
+        return LlmProviderError(
+            f"LLM rate limit hit for {model}. Try again shortly.",
+            model=model,
+            kind="rate_limit",
+        )
+    if isinstance(exc, anthropic.NotFoundError):
+        return LlmProviderError(
+            f"Model {model} was not found. Check the model id.",
+            model=model,
+            kind="unsupported",
+        )
+    if isinstance(exc, anthropic.BadRequestError):
+        return LlmProviderError(
+            f"LLM rejected the request for {model} (bad model id or unsupported params). Check LLM_*_MODEL.",
+            model=model,
+            kind="bad_request",
+        )
+    return None
+
+
+def _openai_mapped(exc: BaseException, model: str) -> LlmProviderError:
     try:
         import openai
-    except ImportError:  # pragma: no cover — openai ships with litellm
+    except ImportError:  # pragma: no cover
         return _wrap_provider_error(exc, model=model)
     if isinstance(exc, openai.APITimeoutError):
         return LlmProviderError(
@@ -732,6 +736,19 @@ def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
             kind="bad_request",
         )
     return _wrap_provider_error(exc, model=model)
+
+
+def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
+    mapped = _anthropic_mapped(exc, model)
+    if mapped is not None:
+        return mapped
+    try:
+        from google.genai.errors import APIError as GoogleAPIError
+    except ImportError:  # pragma: no cover — optional provider extra
+        GoogleAPIError = None
+    if GoogleAPIError is not None and isinstance(exc, GoogleAPIError):
+        return _wrap_google_genai_error(exc, model=model)
+    return _openai_mapped(exc, model)
 
 
 def map_lc_error(exc: BaseException, *, model: str) -> BaseException:
@@ -1184,6 +1201,113 @@ def image_result_to_url(response: Any) -> str | None:
     return None
 
 
+async def _vertex_image_url(resolved: Any, prompt: str) -> str:
+    model = gemini_catalog_id(resolved.model_id)
+    with track(
+        kind="image", tier=None, model=model, temperature=None, system=None, user=prompt
+    ) as rec:
+        response = await _vertex_generate_image(resolved=resolved, prompt=prompt)
+        rec.set_usage(getattr(response, "usage_metadata", None))
+        url = image_result_to_url(response)
+        if url:
+            rec.response_text = url
+            return rec.response_text
+        raise LlmProviderError(
+            f"Image model {model} response had neither url nor b64_json.",
+            model=model,
+            kind="provider",
+        )
+
+
+async def _dedicated_image_url(
+    *,
+    prompt: str,
+    api_base: str,
+    api_key: str | None,
+    source: Source,
+    catalog: str,
+    timeout: float,
+) -> str:
+    with track(
+        kind="image", tier=None, model=catalog, temperature=None, system=None, user=prompt
+    ) as rec:
+        try:
+            response = await post_dedicated_image(
+                api_base=api_base,
+                api_key=api_key,
+                source=source,
+                model=catalog,
+                prompt=prompt,
+                timeout=timeout,
+            )
+        except Exception as exc:
+            if isinstance(
+                exc, (UnsafeUrlError, httpx.HTTPError, TimeoutError, OSError)
+            ) or _is_provider_failure(exc):
+                raise _wrap_compat_http_exc(exc, model=catalog) from exc
+            raise
+        if response.status_code >= 400:
+            raise _wrap_http_image_error(response, model=catalog)
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            rec.set_usage(payload.get("usage"))
+        url = image_result_to_url(payload)
+        if url:
+            rec.response_text = url
+            return rec.response_text
+        raise LlmProviderError(
+            f"Image model {catalog} response had neither url nor b64_json.",
+            model=catalog,
+            kind="provider",
+        )
+
+
+async def _litellm_image_url(
+    *,
+    prompt: str,
+    size: str,
+    raw: str,
+    api_base: str | None,
+    api_key: str | None,
+    ptype: str,
+) -> str:
+    model = _litellm_model(raw, api_base, ptype)
+    kwargs: dict = {
+        "model": model,
+        "prompt": prompt,
+        "size": size,
+        "timeout": settings.llm_timeout_seconds,
+    }
+    if api_base:
+        kwargs["api_base"] = api_base
+    if api_key:
+        kwargs["api_key"] = api_key
+
+    with track(
+        kind="image", tier=None, model=model, temperature=None, system=None, user=prompt
+    ) as rec:
+        try:
+            response = await litellm.aimage_generation(**kwargs)
+        except Exception as exc:
+            if _is_provider_failure(exc):
+                raise _wrap_provider_error(exc, model=model) from exc
+            raise
+
+        rec.set_usage(getattr(response, "usage", None))
+        url = image_result_to_url(response)
+        if url:
+            rec.response_text = url
+            return rec.response_text
+        raise LlmProviderError(
+            f"Image model {model} response had neither url nor b64_json.",
+            model=model,
+            kind="provider",
+        )
+
+
 async def generate_image(*, prompt: str, size: str = "1024x1024") -> str:
     """Call the configured image model; return a hostable URL.
 
@@ -1206,27 +1330,11 @@ async def generate_image(*, prompt: str, size: str = "1024x1024") -> str:
 
     resolved = resolve_image()
     if resolved is not None and resolved.provider_type == "vertex_ai":
-        model = gemini_catalog_id(resolved.model_id)
-        with track(
-            kind="image", tier=None, model=model, temperature=None, system=None, user=prompt
-        ) as rec:
-            response = await _vertex_generate_image(resolved=resolved, prompt=prompt)
-            rec.set_usage(getattr(response, "usage_metadata", None))
-            url = image_result_to_url(response)
-            if url:
-                rec.response_text = url
-                return rec.response_text
-            raise LlmProviderError(
-                f"Image model {model} response had neither url nor b64_json.",
-                model=model,
-                kind="provider",
-            )
+        return await _vertex_image_url(resolved, prompt)
 
     configure_litellm()
     ptype = resolved.provider_type if resolved is not None else "openai"
-    api_base = (
-        effective_api_base(ptype, resolved.api_base) if resolved is not None else None
-    )
+    api_base = effective_api_base(ptype, resolved.api_base) if resolved is not None else None
     api_key = resolved.api_key if resolved is not None else None
     source = resolved.source if resolved is not None else "env"
     catalog = openai_compat_model_id(raw)
@@ -1240,69 +1348,20 @@ async def generate_image(*, prompt: str, size: str = "1024x1024") -> str:
             timeout=float(BYOK_PROBE_TIMEOUT_SECONDS),
         )
         if kind == "dedicated":
-            with track(
-                kind="image", tier=None, model=catalog, temperature=None, system=None, user=prompt
-            ) as rec:
-                try:
-                    response = await post_dedicated_image(
-                        api_base=api_base,
-                        api_key=api_key,
-                        source=source,
-                        model=catalog,
-                        prompt=prompt,
-                        timeout=timeout,
-                    )
-                except Exception as exc:
-                    if isinstance(
-                        exc, (UnsafeUrlError, httpx.HTTPError, TimeoutError, OSError)
-                    ) or _is_provider_failure(exc):
-                        raise _wrap_compat_http_exc(exc, model=catalog) from exc
-                    raise
-                if response.status_code >= 400:
-                    raise _wrap_http_image_error(response, model=catalog)
-                try:
-                    payload = response.json()
-                except ValueError:
-                    payload = None
-                if isinstance(payload, dict):
-                    rec.set_usage(payload.get("usage"))
-                url = image_result_to_url(payload)
-                if url:
-                    rec.response_text = url
-                    return rec.response_text
-                raise LlmProviderError(
-                    f"Image model {catalog} response had neither url nor b64_json.",
-                    model=catalog,
-                    kind="provider",
-                )
+            return await _dedicated_image_url(
+                prompt=prompt,
+                api_base=api_base,
+                api_key=api_key,
+                source=source,
+                catalog=catalog,
+                timeout=timeout,
+            )
 
-    model = _litellm_model(raw, api_base, ptype)
-    kwargs: dict = {
-        "model": model,
-        "prompt": prompt,
-        "size": size,
-        "timeout": settings.llm_timeout_seconds,
-    }
-    if api_base:
-        kwargs["api_base"] = api_base
-    if api_key:
-        kwargs["api_key"] = api_key
-
-    with track(kind="image", tier=None, model=model, temperature=None, system=None, user=prompt) as rec:
-        try:
-            response = await litellm.aimage_generation(**kwargs)
-        except Exception as exc:
-            if _is_provider_failure(exc):
-                raise _wrap_provider_error(exc, model=model) from exc
-            raise
-
-        rec.set_usage(getattr(response, "usage", None))
-        url = image_result_to_url(response)
-        if url:
-            rec.response_text = url
-            return rec.response_text
-        raise LlmProviderError(
-            f"Image model {model} response had neither url nor b64_json.",
-            model=model,
-            kind="provider",
-        )
+    return await _litellm_image_url(
+        prompt=prompt,
+        size=size,
+        raw=raw,
+        api_base=api_base,
+        api_key=api_key,
+        ptype=ptype,
+    )
