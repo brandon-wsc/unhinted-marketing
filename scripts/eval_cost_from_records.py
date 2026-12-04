@@ -44,7 +44,7 @@ def _fmt_usd(value: float | None) -> str:
     return f"${value:.4f}" if value is not None else "—"
 
 
-async def _collect(args: argparse.Namespace) -> dict[str, Any] | None:
+def _filtered_stmt(args: argparse.Namespace) -> tuple[datetime, Any]:
     since = datetime.now(UTC) - timedelta(days=args.days)
     stmt = select(LlmCallRecord).where(LlmCallRecord.created_at >= since)
     if args.node:
@@ -53,17 +53,10 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any] | None:
         stmt = stmt.where(LlmCallRecord.caller == args.caller)
     if args.kind:
         stmt = stmt.where(LlmCallRecord.kind == args.kind)
-    async with SessionLocal() as db:
-        rows = (await db.scalars(stmt)).all()
-    if not rows:
-        return None
+    return since, stmt
 
-    latencies = [r.latency_ms for r in rows if r.latency_ms is not None]
-    ttfts = [r.ttft_ms for r in rows if r.ttft_ms is not None]
-    prompt = sum(r.prompt_tokens or 0 for r in rows)
-    completion = sum(r.completion_tokens or 0 for r in rows)
-    total = sum(r.total_tokens or 0 for r in rows)
-    cached = sum(r.cached_tokens or 0 for r in rows)
+
+def _priced_usd(rows: list[LlmCallRecord]) -> tuple[float, list[str]]:
     usd = 0.0
     unknown: list[str] = []
     for r in rows:
@@ -76,6 +69,10 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any] | None:
             leaf = normalize_model_id(r.model)
             if leaf not in unknown:
                 unknown.append(leaf)
+    return usd, unknown
+
+
+def _per_model(rows: list[LlmCallRecord]) -> dict[str, dict[str, Any]]:
     per_model: dict[str, dict[str, Any]] = {}
     for r in rows:
         leaf = normalize_model_id(r.model) or "unknown"
@@ -102,6 +99,25 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any] | None:
         )
         if call_usd is not None:
             bucket["usd"] += call_usd
+    return per_model
+
+
+async def _collect(args: argparse.Namespace) -> dict[str, Any] | None:
+    since, stmt = _filtered_stmt(args)
+    async with SessionLocal() as db:
+        rows = (await db.scalars(stmt)).all()
+    if not rows:
+        return None
+
+    latencies = [r.latency_ms for r in rows if r.latency_ms is not None]
+    ttfts = [r.ttft_ms for r in rows if r.ttft_ms is not None]
+    prompt = sum(r.prompt_tokens or 0 for r in rows)
+    completion = sum(r.completion_tokens or 0 for r in rows)
+    total = sum(r.total_tokens or 0 for r in rows)
+    cached = sum(r.cached_tokens or 0 for r in rows)
+    records = list(rows)
+    usd, unknown = _priced_usd(records)
+    per_model = _per_model(records)
     return {
         "calls": len(rows),
         "p50_ms": _percentile(latencies, 0.5),

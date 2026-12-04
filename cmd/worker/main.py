@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
+import uvicorn
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +32,7 @@ from internal.memory.repos import (
     reset_market_signals,
     upsert_social_account,
 )
+from internal.memory.wake import ListenLane
 from internal.perception.hot_search import ingest_hot_search
 from internal.perception.news_promoter import promote_signals
 from internal.perception.question_generator import (
@@ -241,6 +243,76 @@ def _lane_delay(due_in: float | None, sweep_seconds: int) -> float:
     return min(max(due_in, 1.0), float(sweep_seconds))
 
 
+async def _run_sweep(
+    *,
+    maintain_lane: Callable[[], Awaitable[None]] | None,
+    allow_reclaim: bool,
+    lane_active: Callable[[], bool],
+    last_reclaim: float,
+) -> float:
+    if maintain_lane is not None:
+        await maintain_lane()
+    if allow_reclaim and (
+        lane_active() or time.monotonic() - last_reclaim >= _RECLAIM_INTERVAL_SECONDS
+    ):
+        last_reclaim = time.monotonic()
+        await _reclaim_sweep()
+    return last_reclaim
+
+
+class _LaneMaintainer:
+    def __init__(self, lane: ListenLane | None) -> None:
+        self.lane = lane
+        self.last_maintain = 0.0
+        self.lock = asyncio.Lock()
+
+    async def __call__(self) -> None:
+        if self.lane is None:
+            return
+        if self.lane.alive or time.monotonic() - self.last_maintain >= _RECLAIM_INTERVAL_SECONDS:
+            async with self.lock:
+                if self.lane.alive or time.monotonic() - self.last_maintain >= _RECLAIM_INTERVAL_SECONDS:
+                    self.last_maintain = time.monotonic()
+                    await self.lane.maintain()
+
+
+async def _start_listen_lane(wake_evs: list[asyncio.Event]) -> ListenLane | None:
+    from internal.memory import wake as wake_lib
+
+    if not settings.worker_listen_enabled:
+        return None
+    lane = wake_lib.ListenLane(
+        wake_lib.database_url_to_dsn(settings.database_url),
+        _WakeFanout(wake_evs),
+    )
+    await lane.start()
+    return lane
+
+
+async def _start_kick(
+    wake_all: Callable[[], None],
+) -> tuple[uvicorn.Server | None, asyncio.Task | None]:
+    from internal.memory import wake as wake_lib
+
+    if not settings.kick_port:
+        return None, None
+    return await wake_lib.serve_kick(settings.kick_port, wake_all)
+
+
+async def _stop_worker_sidecars(
+    lane: ListenLane | None,
+    kick_server: uvicorn.Server | None,
+    kick_task: asyncio.Task | None,
+) -> None:
+    if lane is not None:
+        await lane.stop()
+    if kick_server is not None:
+        kick_server.should_exit = True
+        if kick_task is not None:
+            with contextlib.suppress(Exception):
+                await kick_task
+
+
 async def _drain_loop(
     worker_id: str,
     stop: asyncio.Event,
@@ -302,14 +374,12 @@ async def _drain_loop(
         if reason == "stop":
             break
         if reason == "sweep":
-            if maintain_lane is not None:
-                await maintain_lane()
-            if allow_reclaim and (
-                lane_active()
-                or time.monotonic() - last_reclaim >= _RECLAIM_INTERVAL_SECONDS
-            ):
-                last_reclaim = time.monotonic()
-                await _reclaim_sweep()
+            last_reclaim = await _run_sweep(
+                maintain_lane=maintain_lane,
+                allow_reclaim=allow_reclaim,
+                lane_active=lane_active,
+                last_reclaim=last_reclaim,
+            )
         elif lane_active():
             # Coalesced via wake_ev already; rate-limit hint-triggered
             # claims to at least one second apart (ADR 0058 §6).
@@ -326,8 +396,6 @@ async def _cmd_serve() -> int:
     then the loop exits 0. A hard kill leaves a ``running`` lease that the
     reclaim sweep returns to ``pending`` after 15 minutes.
     """
-    from internal.memory import wake as wake_lib
-
     stop = asyncio.Event()
     wake_ev = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -343,20 +411,8 @@ async def _cmd_serve() -> int:
         for ev in wake_evs:
             ev.set()
 
-    lane = None
-    if settings.worker_listen_enabled:
-        lane = wake_lib.ListenLane(
-            wake_lib.database_url_to_dsn(settings.database_url),
-            _WakeFanout(wake_evs),
-        )
-        await lane.start()
-
-    kick_server = None
-    kick_task = None
-    if settings.kick_port:
-        kick_server, kick_task = await wake_lib.serve_kick(
-            settings.kick_port, wake_all
-        )
+    lane = await _start_listen_lane(wake_evs)
+    kick_server, kick_task = await _start_kick(wake_all)
 
     logger.info(
         "Worker %s started (poll %ss, reclaim every %ss; concurrency=%s listen=%s kick=%s sweep=%ss)",
@@ -378,18 +434,7 @@ async def _cmd_serve() -> int:
     def lane_active() -> bool:
         return kick_server is not None or (lane is not None and lane.alive)
 
-    last_maintain = 0.0
-    maintain_lock = asyncio.Lock()
-
-    async def maintain_lane() -> None:
-        nonlocal last_maintain
-        if lane is None:
-            return
-        if lane.alive or time.monotonic() - last_maintain >= _RECLAIM_INTERVAL_SECONDS:
-            async with maintain_lock:
-                if lane.alive or time.monotonic() - last_maintain >= _RECLAIM_INTERVAL_SECONDS:
-                    last_maintain = time.monotonic()
-                    await lane.maintain()
+    maintain_lane = _LaneMaintainer(lane)
 
     try:
         loops = [
@@ -407,13 +452,7 @@ async def _cmd_serve() -> int:
         ]
         await asyncio.gather(*loops)
     finally:
-        if lane is not None:
-            await lane.stop()
-        if kick_server is not None:
-            kick_server.should_exit = True
-            if kick_task is not None:
-                with contextlib.suppress(Exception):
-                    await kick_task
+        await _stop_worker_sidecars(lane, kick_server, kick_task)
 
     await drain_llm_records()
     logger.info("Worker %s stopped", worker_id)

@@ -175,6 +175,161 @@ async def get_node_step(
     return detail
 
 
+def _trace_signal_ids(drafts: list[PreviewDraft], steps: list[SessionNodeStep]) -> list[str]:
+    signal_ids: list[str] = []
+    seen: set[str] = set()
+    for draft in drafts:
+        for sid in draft.source_signal_ids or []:
+            key = str(sid)
+            if key not in seen:
+                seen.add(key)
+                signal_ids.append(key)
+    for step in steps:
+        for sid in list(step.source_signal_ids_in or []) + list(step.source_signal_ids_out or []):
+            key = str(sid)
+            if key not in seen:
+                seen.add(key)
+                signal_ids.append(key)
+    return signal_ids
+
+
+def _trace_turns(
+    steps: list[SessionNodeStep], llm_calls: list[LlmCallRecord]
+) -> list[TraceTurn]:
+    turns_map: dict[uuid.UUID, TraceTurn] = {}
+    turn_order: list[uuid.UUID] = []
+
+    def _ensure_turn(tid: uuid.UUID) -> TraceTurn:
+        if tid not in turns_map:
+            turns_map[tid] = TraceTurn(turn_id=tid)
+            turn_order.append(tid)
+        return turns_map[tid]
+
+    for step in steps:
+        _ensure_turn(step.turn_id).steps.append(NodeStepSummary.model_validate(step))
+    for call in llm_calls:
+        if call.turn_id is None:
+            continue
+        _ensure_turn(call.turn_id).llm_calls.append(LlmCallRecordSummary.model_validate(call))
+    return [turns_map[tid] for tid in turn_order]
+
+
+def _research_signal_hits(signals_raw: object) -> list[ResearchSignalHit]:
+    hits: list[ResearchSignalHit] = []
+    if not isinstance(signals_raw, list):
+        return hits
+    for row in signals_raw:
+        if not isinstance(row, dict):
+            continue
+        sid = row.get("signal_id")
+        if not sid:
+            continue
+        raw_metrics = row.get("metrics")
+        metrics = raw_metrics if isinstance(raw_metrics, dict) else {}
+        hits.append(
+            ResearchSignalHit(
+                signal_id=str(sid),
+                source=str(row.get("source") or ""),
+                title=str(row.get("title") or ""),
+                url=str(row["url"]) if row.get("url") else None,
+                excerpt=str(row["excerpt"]) if row.get("excerpt") else None,
+                query=str(metrics["query"]) if metrics.get("query") else None,
+            )
+        )
+    return hits
+
+
+def _research_dict(out: dict) -> dict:
+    raw = out.get("research")
+    if isinstance(raw, dict):
+        return raw
+    return {}
+
+
+def _apply_fast_rule(turn: ResearchTurn, out: dict) -> None:
+    research = _research_dict(out)
+    if "research_rule_pass" in out:
+        turn.research_rule_pass = bool(out.get("research_rule_pass"))
+    if research.get("semantic_route") is not None:
+        turn.semantic_route = str(research.get("semantic_route"))
+
+
+def _apply_route_intent(turn: ResearchTurn, out: dict) -> None:
+    research = _research_dict(out)
+    if "research_rule_pass" in out:
+        turn.research_rule_pass = bool(out.get("research_rule_pass"))
+    if "need_facts" in research:
+        turn.need_facts = bool(research.get("need_facts"))
+    if "ambiguous" in research:
+        turn.ambiguous = bool(research.get("ambiguous"))
+    if "ask_clarify" in research:
+        turn.ask_clarify = bool(research.get("ask_clarify"))
+    if research.get("entity_surface"):
+        turn.entity_surface = str(research.get("entity_surface"))
+    if research.get("semantic_route") is not None:
+        turn.semantic_route = str(research.get("semantic_route"))
+
+
+def _apply_query_generator(turn: ResearchTurn, out: dict) -> None:
+    research = _research_dict(out)
+    if out.get("search_query"):
+        turn.search_query = str(out.get("search_query"))
+    qs = research.get("search_queries") or out.get("search_queries")
+    if isinstance(qs, list):
+        turn.search_queries = [str(q) for q in qs if q]
+    elif turn.search_query:
+        turn.search_queries = [turn.search_query]
+
+
+def _apply_research_fields(
+    turn: ResearchTurn, out: dict, research: dict, *, require_queries: bool
+) -> None:
+    if require_queries:
+        # Only research-bearing invocations count — a plain reply carries
+        # no research slice.
+        if research.get("search_queries"):
+            turn.ran_research_ingest = True
+    else:
+        turn.ran_research_ingest = True
+    if out.get("search_query"):
+        turn.search_query = str(out.get("search_query"))
+    qs = research.get("search_queries") or out.get("search_queries")
+    if isinstance(qs, list) and qs:
+        turn.search_queries = [str(q) for q in qs if q]
+    if research.get("query_source"):
+        turn.query_source = str(research.get("query_source"))
+    if "signals_trusted" in research:
+        turn.signals_trusted = bool(research.get("signals_trusted"))
+    ids = out.get("source_signal_ids")
+    if isinstance(ids, list):
+        turn.source_signal_ids = [str(i) for i in ids if i]
+
+
+def _apply_session_agent(turn: ResearchTurn, out: dict) -> None:
+    research = _research_dict(out)
+    _apply_research_fields(turn, out, research, require_queries=True)
+    # ADR 0064 — a plain-reply step carries no signals and must not
+    # clobber what a research-bearing step in the same turn recorded.
+    signals_raw = out.get("research_signals")
+    if isinstance(signals_raw, list):
+        turn.signals = _research_signal_hits(signals_raw)
+
+
+def _apply_research_ingest(turn: ResearchTurn, out: dict) -> None:
+    research = _research_dict(out)
+    _apply_research_fields(turn, out, research, require_queries=False)
+    turn.signals = _research_signal_hits(out.get("research_signals"))
+
+
+_RESEARCH_APPLY = {
+    "fast_rule_checker": _apply_fast_rule,
+    "route_intent": _apply_route_intent,
+    "query_generator": _apply_query_generator,
+    "session_agent": _apply_session_agent,
+    "research_ingest": _apply_research_ingest,
+}
+
+
 @router.get("/sessions/{session_id}/trace", response_model=SessionTrace)
 async def get_session_trace(
     session_id: uuid.UUID,
@@ -214,38 +369,7 @@ async def get_session_trace(
         )
     ).all()
 
-    signal_ids: list[str] = []
-    seen: set[str] = set()
-    for draft in drafts:
-        for sid in draft.source_signal_ids or []:
-            key = str(sid)
-            if key not in seen:
-                seen.add(key)
-                signal_ids.append(key)
-    for step in steps:
-        for sid in list(step.source_signal_ids_in or []) + list(step.source_signal_ids_out or []):
-            key = str(sid)
-            if key not in seen:
-                seen.add(key)
-                signal_ids.append(key)
-
-    signal_rows = await repos.get_signals_by_ids(db, signal_ids)
-
-    turns_map: dict[uuid.UUID, TraceTurn] = {}
-    turn_order: list[uuid.UUID] = []
-
-    def _ensure_turn(tid: uuid.UUID) -> TraceTurn:
-        if tid not in turns_map:
-            turns_map[tid] = TraceTurn(turn_id=tid)
-            turn_order.append(tid)
-        return turns_map[tid]
-
-    for step in steps:
-        _ensure_turn(step.turn_id).steps.append(NodeStepSummary.model_validate(step))
-    for call in llm_calls:
-        if call.turn_id is None:
-            continue
-        _ensure_turn(call.turn_id).llm_calls.append(LlmCallRecordSummary.model_validate(call))
+    signal_rows = await repos.get_signals_by_ids(db, _trace_signal_ids(list(drafts), list(steps)))
 
     return SessionTrace(
         id=session.id,
@@ -290,7 +414,7 @@ async def get_session_trace(
             )
             for s in signal_rows
         ],
-        turns=[turns_map[tid] for tid in turn_order],
+        turns=_trace_turns(list(steps), list(llm_calls)),
     )
 
 
@@ -313,123 +437,25 @@ async def get_session_research(
         )
     ).all()
 
-    research_nodes = {
-        "fast_rule_checker",
-        "route_intent",
-        "query_generator",
-        "research_ingest",
-        # ADR 0064 — research tool output lands inside the session_agent step.
-        "session_agent",
-    }
+    # route_intent / query_generator / research_ingest branches read
+    # recorded steps from pre-cutover turns (ADR 0064) — keep them so the
+    # Research tab still renders historical sessions. Research tool output
+    # from current turns lands inside the session_agent step.
     turns_map: dict[uuid.UUID, ResearchTurn] = {}
     turn_order: list[uuid.UUID] = []
-
-    def _ensure(tid: uuid.UUID, created_at: datetime | None) -> ResearchTurn:
-        if tid not in turns_map:
-            turns_map[tid] = ResearchTurn(turn_id=tid, created_at=created_at)
-            turn_order.append(tid)
-        return turns_map[tid]
-
-    def _signal_hits(signals_raw: object) -> list[ResearchSignalHit]:
-        hits: list[ResearchSignalHit] = []
-        if not isinstance(signals_raw, list):
-            return hits
-        for row in signals_raw:
-            if not isinstance(row, dict):
-                continue
-            sid = row.get("signal_id")
-            if not sid:
-                continue
-            raw_metrics = row.get("metrics")
-            metrics = raw_metrics if isinstance(raw_metrics, dict) else {}
-            hits.append(
-                ResearchSignalHit(
-                    signal_id=str(sid),
-                    source=str(row.get("source") or ""),
-                    title=str(row.get("title") or ""),
-                    url=str(row["url"]) if row.get("url") else None,
-                    excerpt=str(row["excerpt"]) if row.get("excerpt") else None,
-                    query=str(metrics["query"]) if metrics.get("query") else None,
-                )
-            )
-        return hits
-
     for step in steps:
-        if step.node not in research_nodes:
+        apply = _RESEARCH_APPLY.get(step.node)
+        if apply is None:
             continue
-        turn = _ensure(step.turn_id, step.created_at)
+        if step.turn_id not in turns_map:
+            turns_map[step.turn_id] = ResearchTurn(
+                turn_id=step.turn_id, created_at=step.created_at
+            )
+            turn_order.append(step.turn_id)
+        turn = turns_map[step.turn_id]
         if turn.created_at is None:
             turn.created_at = step.created_at
-        out = step.output
-        raw_research = out.get("research")
-        research = raw_research if isinstance(raw_research, dict) else {}
-
-        # route_intent / query_generator / research_ingest branches read
-        # recorded steps from pre-cutover turns (ADR 0064) — keep them so the
-        # Research tab still renders historical sessions.
-        if step.node == "fast_rule_checker":
-            if "research_rule_pass" in out:
-                turn.research_rule_pass = bool(out.get("research_rule_pass"))
-            if research.get("semantic_route") is not None:
-                turn.semantic_route = str(research.get("semantic_route"))
-        elif step.node == "route_intent":
-            if "research_rule_pass" in out:
-                turn.research_rule_pass = bool(out.get("research_rule_pass"))
-            if "need_facts" in research:
-                turn.need_facts = bool(research.get("need_facts"))
-            if "ambiguous" in research:
-                turn.ambiguous = bool(research.get("ambiguous"))
-            if "ask_clarify" in research:
-                turn.ask_clarify = bool(research.get("ask_clarify"))
-            if research.get("entity_surface"):
-                turn.entity_surface = str(research.get("entity_surface"))
-            if research.get("semantic_route") is not None:
-                turn.semantic_route = str(research.get("semantic_route"))
-        elif step.node == "query_generator":
-            if out.get("search_query"):
-                turn.search_query = str(out.get("search_query"))
-            qs = research.get("search_queries") or out.get("search_queries")
-            if isinstance(qs, list):
-                turn.search_queries = [str(q) for q in qs if q]
-            elif turn.search_query:
-                turn.search_queries = [turn.search_query]
-        elif step.node == "session_agent":
-            # Only research-bearing invocations count — a plain reply carries
-            # no research slice.
-            if research.get("search_queries"):
-                turn.ran_research_ingest = True
-            if out.get("search_query"):
-                turn.search_query = str(out.get("search_query"))
-            qs = research.get("search_queries") or out.get("search_queries")
-            if isinstance(qs, list) and qs:
-                turn.search_queries = [str(q) for q in qs if q]
-            if research.get("query_source"):
-                turn.query_source = str(research.get("query_source"))
-            if "signals_trusted" in research:
-                turn.signals_trusted = bool(research.get("signals_trusted"))
-            ids = out.get("source_signal_ids")
-            if isinstance(ids, list):
-                turn.source_signal_ids = [str(i) for i in ids if i]
-            # ADR 0064 — a plain-reply step carries no signals and must not
-            # clobber what a research-bearing step in the same turn recorded.
-            signals_raw = out.get("research_signals")
-            if isinstance(signals_raw, list):
-                turn.signals = _signal_hits(signals_raw)
-        elif step.node == "research_ingest":
-            turn.ran_research_ingest = True
-            if out.get("search_query"):
-                turn.search_query = str(out.get("search_query"))
-            qs = research.get("search_queries") or out.get("search_queries")
-            if isinstance(qs, list) and qs:
-                turn.search_queries = [str(q) for q in qs if q]
-            if research.get("query_source"):
-                turn.query_source = str(research.get("query_source"))
-            if "signals_trusted" in research:
-                turn.signals_trusted = bool(research.get("signals_trusted"))
-            ids = out.get("source_signal_ids")
-            if isinstance(ids, list):
-                turn.source_signal_ids = [str(i) for i in ids if i]
-            turn.signals = _signal_hits(out.get("research_signals"))
+        apply(turn, step.output)
 
     return SessionResearch(
         session_id=session_id,

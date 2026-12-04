@@ -290,6 +290,113 @@ async def _infer_category_once(state: QuestionGraphState) -> dict[str, Any]:
     return profile
 
 
+async def _llm_screen_kept(
+    state: QuestionGraphState,
+    keywords: list[str],
+    preselected: list[dict[str, Any]],
+    flags: list[str],
+) -> list[dict[str, Any]] | None:
+    if not has_llm_credentials():
+        flags.append("screen_heuristic_only")
+        return None
+    user = "\n\n".join(
+        [
+            _fingerprint_summary(state, keywords),
+            "Candidates:",
+            _candidates_brief(preselected),
+            f"Keep at most {SHORTLIST_MAX} signal_ids. Duplicate IP/entity titles count as one keep.",
+        ]
+    )
+    try:
+        raw = await complete_json(
+            tier=ModelTier.CHEAP, system=prompts.CHEAP_SCREEN_SYSTEM, user=user
+        )
+        keep = json.loads(raw).get("keep") or []
+        mark_last_call(parse_ok=True)
+        valid = {s["signal_id"] for s in preselected}
+        keep_set = {sid for sid in keep if sid in valid}
+        return [s for s in preselected if s["signal_id"] in keep_set]
+    except LlmProviderError:
+        mark_last_call(fallback_used=True)
+        flags.append("screen_llm_failed")
+    except Exception:
+        mark_last_call(parse_ok=False, fallback_used=True)
+        flags.append("screen_llm_failed")
+    return None
+
+
+def _shortlist_after_screen(
+    llm_kept: list[dict[str, Any]] | None,
+    preselected: list[dict[str, Any]],
+    keywords: list[str],
+    flags: list[str],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    if llm_kept:
+        shortlisted = _cluster_cap(llm_kept)
+        rejected = {topic_key(s["title"]) for s in preselected} - {
+            topic_key(s["title"]) for s in shortlisted
+        }
+        return shortlisted, rejected
+    if llm_kept is not None:
+        flags.append("screen_llm_empty")
+    shortlisted = _cluster_cap(
+        [s for s in preselected if _keyword_score(s["title"], keywords) > 0]
+    )
+    return shortlisted, set()
+
+
+def _top_up_shortlist(
+    shortlisted: list[dict[str, Any]],
+    scored: list[dict[str, Any]],
+    keywords: list[str],
+    rejected_keys: set[str],
+    flags: list[str],
+) -> list[dict[str, Any]]:
+    kept_keys = {topic_key(s["title"]) for s in shortlisted}
+    if len(shortlisted) < SHORTLIST_MIN:
+        added = 0
+        for s in scored:
+            key = topic_key(s["title"])
+            if key in kept_keys or key in rejected_keys:
+                continue
+            if _keyword_score(s["title"], keywords) <= 0:
+                continue
+            shortlisted.append(s)
+            kept_keys.add(key)
+            added += 1
+            if len(shortlisted) >= SHORTLIST_MIN:
+                break
+        if added:
+            flags.append("screen_topup")
+        if len(shortlisted) < SHORTLIST_MIN:
+            flags.append("screen_thin")
+    return shortlisted
+
+
+def _fill_empty_shortlist(
+    shortlisted: list[dict[str, Any]],
+    signals: list[dict[str, Any]],
+    scored: list[dict[str, Any]],
+    keywords: list[str],
+    rejected_keys: set[str],
+    flags: list[str],
+) -> list[dict[str, Any]]:
+    # Empty keep / zero keyword overlap must not wipe the landing (ADR 0018:
+    # prefer cards). Do not restore LLM-rejected IP clusters or no-bridge celeb.
+    if not shortlisted and signals:
+        flags.append("screen_empty_fallback")
+        for s in _cluster_cap(scored, limit=SHORTLIST_MAX):
+            key = topic_key(s["title"])
+            if key in rejected_keys:
+                continue
+            if _looks_like_ip_or_celeb(s["title"]) and _keyword_score(s["title"], keywords) <= 0:
+                continue
+            shortlisted.append(s)
+            if len(shortlisted) >= SHORTLIST_MIN:
+                break
+    return shortlisted
+
+
 async def cheap_screen(state: QuestionGraphState) -> dict[str, Any]:
     """Score the corpus against the company fingerprint; drop 全港都搜但品牌無橋."""
     signals = state.get("signals") or []
@@ -315,81 +422,14 @@ async def cheap_screen(state: QuestionGraphState) -> dict[str, Any]:
         reverse=True,
     )
     preselected = _cluster_cap(scored, limit=SCREEN_PRESELECT)
-
-    llm_kept: list[dict[str, Any]] | None = None
-    if has_llm_credentials():
-        user = "\n\n".join(
-            [
-                _fingerprint_summary(state, keywords),
-                "Candidates:",
-                _candidates_brief(preselected),
-                f"Keep at most {SHORTLIST_MAX} signal_ids. Duplicate IP/entity titles count as one keep.",
-            ]
-        )
-        try:
-            raw = await complete_json(
-                tier=ModelTier.CHEAP, system=prompts.CHEAP_SCREEN_SYSTEM, user=user
-            )
-            keep = json.loads(raw).get("keep") or []
-            mark_last_call(parse_ok=True)
-            valid = {s["signal_id"] for s in preselected}
-            keep_set = {sid for sid in keep if sid in valid}
-            llm_kept = [s for s in preselected if s["signal_id"] in keep_set]
-        except LlmProviderError:
-            mark_last_call(fallback_used=True)
-            flags.append("screen_llm_failed")
-        except Exception:
-            mark_last_call(parse_ok=False, fallback_used=True)
-            flags.append("screen_llm_failed")
-    else:
-        flags.append("screen_heuristic_only")
-
-    rejected_keys: set[str] = set()
-    if llm_kept:
-        shortlisted = _cluster_cap(llm_kept)
-        rejected_keys = {topic_key(s["title"]) for s in preselected} - {
-            topic_key(s["title"]) for s in shortlisted
-        }
-    else:
-        if llm_kept is not None:
-            flags.append("screen_llm_empty")
-        shortlisted = _cluster_cap(
-            [s for s in preselected if _keyword_score(s["title"], keywords) > 0]
-        )
-
-    kept_keys = {topic_key(s["title"]) for s in shortlisted}
-    if len(shortlisted) < SHORTLIST_MIN:
-        added = 0
-        for s in scored:
-            key = topic_key(s["title"])
-            if key in kept_keys or key in rejected_keys:
-                continue
-            if _keyword_score(s["title"], keywords) <= 0:
-                continue
-            shortlisted.append(s)
-            kept_keys.add(key)
-            added += 1
-            if len(shortlisted) >= SHORTLIST_MIN:
-                break
-        if added:
-            flags.append("screen_topup")
-        if len(shortlisted) < SHORTLIST_MIN:
-            flags.append("screen_thin")
-
-    # Empty keep / zero keyword overlap must not wipe the landing (ADR 0018:
-    # prefer cards). Do not restore LLM-rejected IP clusters or no-bridge celeb.
-    if not shortlisted and signals:
-        flags.append("screen_empty_fallback")
-        for s in _cluster_cap(scored, limit=SHORTLIST_MAX):
-            key = topic_key(s["title"])
-            if key in rejected_keys:
-                continue
-            if _looks_like_ip_or_celeb(s["title"]) and _keyword_score(s["title"], keywords) <= 0:
-                continue
-            shortlisted.append(s)
-            if len(shortlisted) >= SHORTLIST_MIN:
-                break
-
+    llm_kept = await _llm_screen_kept(state, keywords, preselected, flags)
+    shortlisted, rejected_keys = _shortlist_after_screen(
+        llm_kept, preselected, keywords, flags
+    )
+    shortlisted = _top_up_shortlist(shortlisted, scored, keywords, rejected_keys, flags)
+    shortlisted = _fill_empty_shortlist(
+        shortlisted, signals, scored, keywords, rejected_keys, flags
+    )
     return {
         "shortlisted": shortlisted[:SHORTLIST_MAX],
         "profile": profile,
@@ -647,6 +687,44 @@ def _question_topics(refs: list[str], by_id: dict[str, dict[str, Any]]) -> set[s
     return keys
 
 
+def _take_composed_question(
+    q: Any,
+    i: int,
+    *,
+    valid_ids: set[str],
+    by_id: dict[str, dict[str, Any]],
+    recent: set[str],
+    recent_signal_ids: set[str],
+    recent_topics: set[str],
+    used_topics: set[str],
+    used_signals: set[str],
+) -> dict[str, Any] | None:
+    if not isinstance(q, dict):
+        return None
+    text = str(q.get("text") or "").strip()
+    if not text:
+        return None
+    refs = [sid for sid in (q.get("source_signal_ids") or []) if sid in valid_ids]
+    if not refs:
+        return None  # ADR 0018: no round-robin fake refs
+    if _norm_text(text) in recent:
+        return None
+    if any(sid in recent_signal_ids for sid in refs):
+        return None
+    topics = _question_topics(refs, by_id)
+    if topics & used_topics or topics & recent_topics:
+        return None
+    used_signals.update(refs)
+    used_topics.update(topics)
+    return {
+        "id": str(q.get("id") or f"q{i + 1}"),
+        "text": text,
+        "rationale": (str(q["rationale"]).strip() or None) if q.get("rationale") else None,
+        "source_signal_ids": refs,
+        "persona_slug": q.get("persona_slug"),
+    }
+
+
 async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
     """5–7 zh-HK questions with voice; real signal refs; dedupe vs recent serves."""
     candidates = state.get("deep") or state.get("filtered") or []
@@ -685,34 +763,19 @@ async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
     normalized: list[dict[str, Any]] = []
     used_signals: set[str] = set()
     for i, q in enumerate(raw_questions[:7]):
-        if not isinstance(q, dict):
-            continue
-        text = str(q.get("text") or "").strip()
-        if not text:
-            continue
-        refs = [sid for sid in (q.get("source_signal_ids") or []) if sid in valid_ids]
-        if not refs:
-            continue  # ADR 0018: no round-robin fake refs
-        if _norm_text(text) in recent:
-            continue
-        if any(sid in recent_signal_ids for sid in refs):
-            continue
-        topics = _question_topics(refs, by_id)
-        if topics & used_topics or topics & recent_topics:
-            continue
-        used_signals.update(refs)
-        used_topics.update(topics)
-        normalized.append(
-            {
-                "id": str(q.get("id") or f"q{i + 1}"),
-                "text": text,
-                "rationale": (str(q["rationale"]).strip() or None)
-                if q.get("rationale")
-                else None,
-                "source_signal_ids": refs,
-                "persona_slug": q.get("persona_slug"),
-            }
+        item = _take_composed_question(
+            q,
+            i,
+            valid_ids=valid_ids,
+            by_id=by_id,
+            recent=recent,
+            recent_signal_ids=recent_signal_ids,
+            recent_topics=recent_topics,
+            used_topics=used_topics,
+            used_signals=used_signals,
         )
+        if item is not None:
+            normalized.append(item)
 
     if len(normalized) < 5:
         pad = _pad_questions(

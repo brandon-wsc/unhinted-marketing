@@ -196,6 +196,105 @@ async def _run_copy_pass(
         i += BATCH_SIZE
 
 
+async def _enter_copying(db: AsyncSession, row: StorageMigration, snap: StorageSnapshot) -> None:
+    await asyncio.to_thread(probe_s3, snap)
+    refs = await repos.list_all_media_refs(db)
+    keys = enumerate_store_keys(refs)
+    row.stats = {
+        **_stats(row),
+        "scanned": len(keys),
+        "orphans": count_orphan_files(set(keys)),
+    }
+    row.state = "copying"
+    row.error = None
+    await repos.renew_storage_migration_lease(db, row.id, lease_until=_lease_until())
+    await db.commit()
+
+
+async def _enter_verifying(
+    db: AsyncSession, row: StorageMigration, snap: StorageSnapshot, migration_id: uuid.UUID
+) -> None:
+    refs = await repos.list_all_media_refs(db)
+    keys = enumerate_store_keys(refs)
+    await _run_copy_pass(db, row, snap, keys, verifying=False)
+    fresh = await repos.get_storage_migration(db, migration_id)
+    assert fresh is not None
+    fresh.state = "verifying"
+    fresh.cursor = None
+    await db.commit()
+
+
+async def _finish_verifying(
+    db: AsyncSession,
+    row: StorageMigration,
+    snap: StorageSnapshot,
+    migration_id: uuid.UUID,
+    backoff: float,
+) -> tuple[str, float]:
+    refs = await repos.list_all_media_refs(db)
+    keys = enumerate_store_keys(refs)
+    await _run_copy_pass(db, row, snap, keys, verifying=True)
+    fresh = await repos.get_storage_migration(db, migration_id)
+    assert fresh is not None
+    row = fresh
+    done = set(await repos.list_done_migration_keys(db))
+    missing = [k for k in keys if k not in done]
+    local_missing = {
+        e["key"]
+        for e in (row.error_keys or [])
+        if isinstance(e, dict) and e.get("error") == "local file missing"
+    }
+    still = [k for k in missing if k not in local_missing]
+    if still:
+        row.error = f"{len(still)} keys still missing on target"
+        await db.commit()
+        await asyncio.sleep(min(30.0, backoff))
+        return "continue", min(30.0, backoff * 2)
+    row.state = "ready_to_flip"
+    row.error = None
+    await db.commit()
+    await load_snapshot(db)
+    return "return", backoff
+
+
+_TERMINAL_MIGRATION_STATES = {
+    "ready_to_flip",
+    "flipping",
+    "completed",
+    "cleaning",
+    "done",
+    "failed",
+}
+
+
+async def _advance_migration(
+    db: AsyncSession, migration_id: uuid.UUID, backoff: float
+) -> tuple[str, float]:
+    row = await repos.get_storage_migration(db, migration_id)
+    if row is None or row.state in _TERMINAL_MIGRATION_STATES:
+        return "return", backoff
+    try:
+        target = await _require_target(db, row)
+        snap = snapshot_from_config(target)
+        if row.state == "validating":
+            await _enter_copying(db, row, snap)
+            return "continue", backoff
+        if row.state == "copying":
+            await _enter_verifying(db, row, snap, migration_id)
+            return "continue", backoff
+        if row.state == "verifying":
+            return await _finish_verifying(db, row, snap, migration_id, backoff)
+    except Exception as exc:
+        logger.exception("migration %s failed", migration_id)
+        row = await repos.get_storage_migration(db, migration_id)
+        if row is not None:
+            row.state = "failed"
+            row.error = str(exc)[:1000]
+            await db.commit()
+        return "return", backoff
+    return "continue", backoff
+
+
 async def run_migration_loop(migration_id: uuid.UUID) -> None:
     """Claim the lease and advance validating → copying → verifying → ready_to_flip."""
     if migration_id in _running:
@@ -211,78 +310,8 @@ async def run_migration_loop(migration_id: uuid.UUID) -> None:
                 return
             await db.commit()
             while True:
-                row = await repos.get_storage_migration(db, migration_id)
-                if row is None:
-                    return
-                if row.state in {
-                    "ready_to_flip",
-                    "flipping",
-                    "completed",
-                    "cleaning",
-                    "done",
-                    "failed",
-                }:
-                    return
-                try:
-                    target = await _require_target(db, row)
-                    snap = snapshot_from_config(target)
-                    if row.state == "validating":
-                        await asyncio.to_thread(probe_s3, snap)
-                        refs = await repos.list_all_media_refs(db)
-                        keys = enumerate_store_keys(refs)
-                        row.stats = {
-                            **_stats(row),
-                            "scanned": len(keys),
-                            "orphans": count_orphan_files(set(keys)),
-                        }
-                        row.state = "copying"
-                        row.error = None
-                        await repos.renew_storage_migration_lease(
-                            db, row.id, lease_until=_lease_until()
-                        )
-                        await db.commit()
-                        continue
-                    refs = await repos.list_all_media_refs(db)
-                    keys = enumerate_store_keys(refs)
-                    if row.state == "copying":
-                        await _run_copy_pass(db, row, snap, keys, verifying=False)
-                        row = await repos.get_storage_migration(db, migration_id)
-                        assert row is not None
-                        row.state = "verifying"
-                        row.cursor = None
-                        await db.commit()
-                        continue
-                    if row.state == "verifying":
-                        await _run_copy_pass(db, row, snap, keys, verifying=True)
-                        row = await repos.get_storage_migration(db, migration_id)
-                        assert row is not None
-                        done = set(await repos.list_done_migration_keys(db))
-                        missing = [k for k in keys if k not in done]
-                        local_missing = {
-                            e["key"]
-                            for e in (row.error_keys or [])
-                            if isinstance(e, dict)
-                            and e.get("error") == "local file missing"
-                        }
-                        still = [k for k in missing if k not in local_missing]
-                        if still:
-                            row.error = f"{len(still)} keys still missing on target"
-                            await db.commit()
-                            await asyncio.sleep(min(30.0, backoff))
-                            backoff = min(30.0, backoff * 2)
-                            continue
-                        row.state = "ready_to_flip"
-                        row.error = None
-                        await db.commit()
-                        await load_snapshot(db)
-                        return
-                except Exception as exc:
-                    logger.exception("migration %s failed", migration_id)
-                    row = await repos.get_storage_migration(db, migration_id)
-                    if row is not None:
-                        row.state = "failed"
-                        row.error = str(exc)[:1000]
-                        await db.commit()
+                action, backoff = await _advance_migration(db, migration_id, backoff)
+                if action == "return":
                     return
     finally:
         _running.discard(migration_id)
