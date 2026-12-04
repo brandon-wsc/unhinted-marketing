@@ -296,7 +296,6 @@ async def _advance_migration(
 
 
 async def run_migration_loop(migration_id: uuid.UUID) -> None:
-    """Claim the lease and advance validating → copying → verifying → ready_to_flip."""
     if migration_id in _running:
         return
     _running.add(migration_id)

@@ -285,8 +285,6 @@ def _apply_research_fields(
     turn: ResearchTurn, out: dict, research: dict, *, require_queries: bool
 ) -> None:
     if require_queries:
-        # Only research-bearing invocations count — a plain reply carries
-        # no research slice.
         if research.get("search_queries"):
             turn.ran_research_ingest = True
     else:
@@ -308,8 +306,6 @@ def _apply_research_fields(
 def _apply_session_agent(turn: ResearchTurn, out: dict) -> None:
     research = _research_dict(out)
     _apply_research_fields(turn, out, research, require_queries=True)
-    # ADR 0064 — a plain-reply step carries no signals and must not
-    # clobber what a research-bearing step in the same turn recorded.
     signals_raw = out.get("research_signals")
     if isinstance(signals_raw, list):
         turn.signals = _research_signal_hits(signals_raw)
@@ -437,10 +433,6 @@ async def get_session_research(
         )
     ).all()
 
-    # route_intent / query_generator / research_ingest branches read
-    # recorded steps from pre-cutover turns (ADR 0064) — keep them so the
-    # Research tab still renders historical sessions. Research tool output
-    # from current turns lands inside the session_agent step.
     turns_map: dict[uuid.UUID, ResearchTurn] = {}
     turn_order: list[uuid.UUID] = []
     for step in steps:

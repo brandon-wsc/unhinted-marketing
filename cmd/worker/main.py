@@ -237,7 +237,6 @@ async def _reclaim_sweep() -> None:
 
 
 def _lane_delay(due_in: float | None, sweep_seconds: int) -> float:
-    """Due-time timer capped at the sweep interval (ADR 0058 §7)."""
     if due_in is None:
         return float(sweep_seconds)
     return min(max(due_in, 1.0), float(sweep_seconds))
@@ -381,8 +380,6 @@ async def _drain_loop(
                 last_reclaim=last_reclaim,
             )
         elif lane_active():
-            # Coalesced via wake_ev already; rate-limit hint-triggered
-            # claims to at least one second apart (ADR 0058 §6).
             gap = hint_gap_seconds - (time.monotonic() - last_claim_at)
             if gap > 0:
                 await asyncio.sleep(gap)

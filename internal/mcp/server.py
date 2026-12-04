@@ -250,7 +250,6 @@ async def _invoke_tool(
 
 
 async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
-    """One JSON-RPC request → one response object, or None for a notification."""
     if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
         return _rpc_error(None, RPC_INVALID_REQUEST, "Expected a JSON-RPC 2.0 request")
     rpc_id = body.get("id")

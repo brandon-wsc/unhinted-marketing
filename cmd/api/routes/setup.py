@@ -212,7 +212,6 @@ async def get_instance_settings(
 def _meta_app_id_fields(body: InstanceSettingsUpdate, row: InstanceSettings | None) -> dict:
     if body.meta_app_id is None:
         return {}
-    # "" clears; the stored secret only survives an unchanged app id.
     new_app_id = body.meta_app_id.strip()
     fields: dict = {"meta_app_id": new_app_id}
     current_app_id = (row.meta_app_id or "") if row is not None else ""
@@ -237,7 +236,6 @@ def _secret_fields(raw: str | None, encrypted_key: str, last4_key: str) -> dict:
 
 
 def _schedule_fields(body: InstanceSettingsUpdate) -> dict:
-    # ADR 0050 — ingest schedule knobs.
     fields: dict = {}
     if body.scheduler_hot_search_interval_minutes is not None:
         fields["scheduler_hot_search_interval_minutes"] = (
@@ -278,8 +276,6 @@ async def put_instance_settings(
     )
     if body.meta_oauth_mode is not None:
         fields["meta_oauth_mode"] = body.meta_oauth_mode
-    # ADR 0034 — the secret the relay issued at registration; rotates only
-    # on a non-empty value (same rule as meta_app_secret).
     fields.update(
         _secret_fields(
             body.meta_oauth_relay_secret,

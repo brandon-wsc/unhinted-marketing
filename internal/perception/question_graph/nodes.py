@@ -381,8 +381,6 @@ def _fill_empty_shortlist(
     rejected_keys: set[str],
     flags: list[str],
 ) -> list[dict[str, Any]]:
-    # Empty keep / zero keyword overlap must not wipe the landing (ADR 0018:
-    # prefer cards). Do not restore LLM-rejected IP clusters or no-bridge celeb.
     if not shortlisted and signals:
         flags.append("screen_empty_fallback")
         for s in _cluster_cap(scored, limit=SHORTLIST_MAX):
@@ -398,7 +396,6 @@ def _fill_empty_shortlist(
 
 
 async def cheap_screen(state: QuestionGraphState) -> dict[str, Any]:
-    """Score the corpus against the company fingerprint; drop 全港都搜但品牌無橋."""
     signals = state.get("signals") or []
     keywords = _fingerprint_keywords(state)
     flags: list[str] = []
@@ -409,7 +406,6 @@ async def cheap_screen(state: QuestionGraphState) -> dict[str, Any]:
         keywords = _fingerprint_keywords({**state, "profile": profile})
 
     if not keywords:
-        # Cold-start ladder step 3: diversity fallback never fails the run.
         return {
             "shortlisted": _cluster_cap(signals, limit=SHORTLIST_MAX),
             "profile": profile,
@@ -706,7 +702,7 @@ def _take_composed_question(
         return None
     refs = [sid for sid in (q.get("source_signal_ids") or []) if sid in valid_ids]
     if not refs:
-        return None  # ADR 0018: no round-robin fake refs
+        return None
     if _norm_text(text) in recent:
         return None
     if any(sid in recent_signal_ids for sid in refs):

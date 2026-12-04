@@ -575,7 +575,6 @@ def _session_state_from_values(
         # ADR 0057 — rolling recap pair; folds older turns for agent context.
         "thread_summary": values.get("thread_summary") or "",
         "summary_upto": values.get("summary_upto") or 0,
-        # UI hydrate: interrupt_before angle_gate / executor_image_gen
         "awaiting_image_ok": parked_node == IMAGE_PARK_NODE,
         "awaiting_angle_pick": parked_node == ANGLE_GATE_NODE,
     }
@@ -605,8 +604,6 @@ def _merge_turn_discard(
             ],
         }
     elif isinstance((session.state or {}).get("turn_discard"), dict):
-        # resume-image / typed angle pick: keep the original park discard
-        # metadata (ADR 0004); a typed pick message joins the discard scope.
         next_state["turn_discard"] = dict(session.state["turn_discard"])
         if entry is not None and entry.message_ids:
             merged = list(next_state["turn_discard"].get("message_ids") or [])
@@ -999,13 +996,10 @@ async def _redirect_parked_message(
         return None
     park_kind = await session_park_kind(session)
     if park_kind == "angle":
-        # ADR 0028: a typed reply while parked at the angle gate IS the pick.
-        # ADR 0047 §8: attachment_ids ride the reply — never dropped.
         return await choose_angle_turn(
             db, session, angle_text=user_content, attachment_ids=attachment_ids
         )
     if park_kind == "image":
-        # ADR 0036: a typed reply while image-parked is a new script, not a queue.
         return await revise_while_image_parked(
             db,
             session,
@@ -1052,7 +1046,6 @@ async def _compensate_cancelled_message(
             pre_state=entry.pre_state,
             message_ids=list(entry.message_ids),
         )
-    # Commit before signaling Stop waiters (separate request/session).
     await db.commit()
     entry.discarded.set()
 
@@ -1186,8 +1179,6 @@ async def run_session_turn(
         await _compensate_cancelled_message(db, session, entry, user_msg)
         raise
     finally:
-        # The task that ran the op always releases its lease — a remote
-        # cancel relies on this since no local Stop waiter will clear it.
         await session_leases.clear(db, session_id, entry=entry)
 
 
@@ -1229,8 +1220,6 @@ async def _resume_pick_messages(
     existing = await repos.list_session_messages(db, session_id)
     user_msg = None
     if user_pick_text is not None:
-        # Idempotent retry: a failed typed pick already persisted its row —
-        # re-issuing it must not append a duplicate user bubble.
         last = existing[-1] if existing else None
         already_persisted = (
             last is not None
@@ -1299,16 +1288,8 @@ async def _resume_parked_turn(
     apply_pick: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
     error_state_extra: dict[str, Any],
 ) -> dict[str, Any]:
-    """Shared resume skeleton for interrupt_before parks (ADR 0004 / 0028).
-
-    Snapshot the parked UI state → optional typed-pick user row → registry
-    entry → ``apply_pick`` aupdate → ``ainvoke(None)`` → persist. Provider
-    error re-seats the park so Retry resumes instead of starting a new chat
-    turn; Stop mid-resume restores the parked card.
-    """
     session_id = session.id
 
-    # Snapshot full parked UI state so Stop mid-resume can restore the card.
     parked_restore = copy.deepcopy(dict(session.state or {}))
     parked_restore.update(_park_flag_data(kind))
     repos.touch_session(session)
@@ -1404,8 +1385,6 @@ async def _resume_parked_turn(
         )
         raise
     finally:
-        # The task that ran the op always releases its lease — a remote
-        # cancel relies on this since no local Stop waiter will clear it.
         await session_leases.clear(db, session_id, entry=entry)
 
 
@@ -1459,8 +1438,6 @@ async def _apply_angle_pick(
     if picked_format is not None:
         update["chosen_image_format"] = picked_format
     if attachment_ids is not None:
-        # ADR 0047 §13 — a typed pick carrying attachments re-hydrates
-        # digests so the resumed graph sees them like a normal turn.
         update["attachments"] = await _hydrate_session_attachments(
             db, session.id, referenced_ids=attachment_ids
         )
@@ -1530,7 +1507,6 @@ async def choose_angle_turn(
         db,
         session,
         kind="angle",
-        # Typed pick is persisted as a user row; a card index pick is not.
         user_pick_text=chosen if angle_index is None and angle_text is not None else None,
         attachment_ids=attachment_ids,
         apply_pick=apply_pick,
@@ -1619,7 +1595,7 @@ async def _stop_foreign_owned(
     heartbeat sees it even when the pubsub wakeup is dropped."""
     sid = session.id
     await session_leases.request_cancel(None, sid, row.lease_id, mode)
-    await db.rollback()  # no conn held across the up-to-60s cancel wait
+    await db.rollback()
     remaining = await session_leases.wait_release(
         sid, lease_id=row.lease_id, timeout=STOP_HARD_WAIT_SECONDS
     )
@@ -1710,12 +1686,8 @@ async def _stop_inflight_turn(
     db: AsyncSession, session: Session, entry: LeaseOp, sid: uuid.UUID, mode: str
 ) -> dict[str, Any]:
     if entry.kind == "image_op":
-        # ADR 0066 — Stop is a turn verb; a regen / plan-edit / upload
-        # op is not a cancel target. It runs out and frees its lock.
         raise SessionTurnConflict("busy", "Session image operation in progress")
     if entry.cancelling:
-        # Release the request connection while blocked on the turn's
-        # compensation commit — the wait can run up to the task's end.
         await db.rollback()
         await entry.discarded.wait()
         await db.refresh(session)
@@ -1735,7 +1707,7 @@ async def _stop_inflight_turn(
         await session_leases.request_cancel(None, sid, entry.lease.lease_id, entry.mode)
     assert entry.task is not None
     entry.task.cancel()
-    await db.rollback()  # no conn held across the up-to-60s cancel wait
+    await db.rollback()
     try:
         await asyncio.wait_for(entry.discarded.wait(), timeout=60.0)
     except TimeoutError:
@@ -1820,12 +1792,9 @@ async def stop_session_turn(
     owner_task = handle.task if handle is not None else None
 
     if row is not None and row.kind in ("image_op", "deleting"):
-        # ADR 0066 — Stop is a turn verb; image ops and deletions are not
-        # cancel targets no matter which replica owns them.
         raise SessionTurnConflict("busy", "Session image operation in progress")
 
     if row is not None and row.owner_id != session_leases.owner_id:
-        # ADR 0067 §2 — cross-replica Stop.
         return await _stop_foreign_owned(db, session, row=row, mode=mode)
 
     if entry is not None and entry.task is not None and not entry.task.done():
@@ -1834,7 +1803,6 @@ async def stop_session_turn(
     if handle is not None and owner_task is not None and not owner_task.done():
         return await _cancel_run_driver(db, session, handle, mode=mode)
 
-    # Parked discard (no in-flight task) — drop the agent turn that created the draft.
     if await session_is_parked(session):
         return await _stop_parked_session(db, session)
 

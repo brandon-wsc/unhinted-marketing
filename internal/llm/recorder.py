@@ -66,10 +66,6 @@ def _first_usage_int(usage: Any, keys: tuple[str, ...]) -> int | None:
 
 
 def _cached_usage(usage: Any) -> int | None:
-    # Prompt-cache hits — provider shapes differ; first non-None wins.
-    # LiteLLM/DeepSeek: prompt_cache_hit_tokens; OpenAI:
-    # prompt_tokens_details.cached_tokens; Anthropic:
-    # cache_read_input_tokens; legacy pydantic-ai: cache_read_tokens.
     cached = _usage_int(usage, "prompt_cache_hit_tokens")
     if cached is not None:
         return cached
@@ -87,8 +83,6 @@ def _cached_usage(usage: Any) -> int | None:
 
 @dataclass
 class LlmCallRecordBuilder:
-    """Row under construction; the router fills it while the call runs."""
-
     kind: str
     caller: str = ""
     node: str | None = None

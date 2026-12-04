@@ -100,8 +100,6 @@ ignore = [
 max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
-# Type-strictness debt baseline (extended ruff rules + basedpyright strict):
-# the gate is armed for all new files; shrink these as files are annotated.
 "cmd/api/main.py" = ["ANN201", "ANN202", "ANN401", "ARG001"]
 "cmd/api/routes/admin.py" = ["FBT001", "PLR0913"]
 "cmd/api/routes/attachments.py" = ["TC002", "TC003"]

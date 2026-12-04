@@ -697,7 +697,7 @@ def _anthropic_mapped(exc: BaseException, model: str) -> LlmProviderError | None
 def _openai_mapped(exc: BaseException, model: str) -> LlmProviderError:
     try:
         import openai
-    except ImportError:  # pragma: no cover — openai ships with litellm
+    except ImportError:  # pragma: no cover
         return _wrap_provider_error(exc, model=model)
     if isinstance(exc, openai.APITimeoutError):
         return LlmProviderError(
@@ -739,7 +739,6 @@ def _openai_mapped(exc: BaseException, model: str) -> LlmProviderError:
 
 
 def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
-    """Map provider-SDK / LangChain exceptions onto ``LlmProviderError`` kinds."""
     mapped = _anthropic_mapped(exc, model)
     if mapped is not None:
         return mapped

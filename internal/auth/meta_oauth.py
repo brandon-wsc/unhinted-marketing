@@ -460,7 +460,6 @@ def _relay_ticket_fields(
     payload: dict[str, Any], snap: InstanceSnapshot
 ) -> tuple[str, str, datetime | None, list[str]]:
     if str(payload.get("instance_id") or "") != snap.meta_oauth_instance_id:
-        # Ticket redeemed against a payload bound to a different install.
         raise MetaOAuthError("meta_oauth_invalid_state")
     access_token = str(payload.get("access_token") or "")
     ig_user_id = str(payload.get("ig_user_id") or "")
@@ -496,8 +495,6 @@ async def exchange_code(
     from internal.instance.config import get_snapshot
 
     if get_snapshot().meta_oauth_mode == "relay":
-        # In relay mode Meta never calls this instance — the relay exchanged
-        # the code; the browser lands on /oauth/relay-finish instead.
         raise MetaOAuthError("meta_oauth_mode_unavailable")
     parsed = parse_state(state)
     if parsed is None:
