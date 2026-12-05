@@ -1204,6 +1204,9 @@ def _attachment_out(row: Attachment) -> AttachmentOut:
 def _attachment_filename_or_400(raw_name: str | None, company_id: uuid.UUID) -> tuple[str, str]:
     filename = Path(raw_name or "").name or "attachment"
     if len(filename.encode("utf-8")) > 200:
+        # Local stores cap path components at 255 bytes — reject up front
+        # with a readable 400 instead of a storage 503, and keep every
+        # stored key classifiable for migration enumeration.
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Attachment filename is too long",
@@ -1263,9 +1266,6 @@ async def post_session_attachment(
     session = await _require_owned_session(db, session_id, user)
 
     # Sniff by filename extension (case-insensitive); content_type is advisory.
-    # Local stores cap path components at 255 bytes — reject up front
-    # with a readable 400 instead of a storage 503, and keep every
-    # stored key classifiable for migration enumeration.
     filename, ext = _attachment_filename_or_400(file.filename, session.company_id)
 
     raw = await file.read()

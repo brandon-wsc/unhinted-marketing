@@ -110,7 +110,6 @@ _KIND_RANK = {"exact_sku": 0, "fuzzy": 1, "vector": 2}
 def _better_product_hit(prev: ProductHit | None, hit: ProductHit) -> ProductHit:
     if prev is None:
         return hit
-    # Prefer stronger absolute score; break ties by match kind.
     if hit.score > prev.score or (
         hit.score == prev.score
         and _KIND_RANK.get(hit.match_kind, 9) < _KIND_RANK.get(prev.match_kind, 9)

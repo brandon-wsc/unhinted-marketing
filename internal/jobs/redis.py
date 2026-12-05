@@ -191,7 +191,6 @@ async def _dead_letter_entry(
     mid: str,
     fields: object,
 ) -> None:
-    # Poison entry — DLQ it so it cannot loop forever.
     raw = fields.get("job", fields.get(b"job")) if isinstance(fields, dict) else None
     text = raw.decode() if isinstance(raw, bytes) else str(raw or mid)
     await client.xadd(_STREAM_DLQ, {"job": text})

@@ -350,7 +350,6 @@ def _idle_drain_delay(
     if lane_active():
         return _lane_delay(due_in, sweep_seconds), idle_streak
     idle_streak += 1
-    # Idle backoff: poll interval doubles on each empty tick, capped.
     delay = min(
         settings.worker_poll_seconds * 2 ** min(idle_streak - 1, 3),
         _IDLE_BACKOFF_MAX_SECONDS,

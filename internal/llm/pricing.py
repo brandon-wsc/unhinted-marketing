@@ -181,7 +181,7 @@ def _accumulate_record(rec: object, roll: _UsageRollup) -> None:
         roll.usd += price
         roll.has_usage = True
     elif p or c:
-        roll.has_usage = True  # tokens known, price unknown
+        roll.has_usage = True
 
 
 def summarize_usage(records: list[Any]) -> dict[str, Any]:

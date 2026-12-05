@@ -97,7 +97,7 @@ def _budget_cut(rest: str, allowed: int, counter: Callable[[str], int]) -> int:
             break
         cut = i + 1
     if cut <= 0:
-        cut = 1  # defensive: always make progress
+        cut = 1
     snap = rest[:cut].rfind(" ")
     if snap >= cut // 2:
         cut = snap + 1

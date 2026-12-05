@@ -103,7 +103,6 @@ def _get_model() -> Any | None:
 def _vectors_for_cleaned(
     model: Any, texts: list[str], cleaned: list[str]
 ) -> list[list[float] | None]:
-    # Preserve alignment: embed only non-empty; fill None for empty.
     indexed = [(i, t) for i, t in enumerate(cleaned) if t]
     if not indexed:
         return [None] * len(texts)
