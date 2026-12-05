@@ -147,6 +147,33 @@ async def _copy_one(snap: StorageSnapshot, key: str) -> tuple[str, int]:
     return "copied", len(data)
 
 
+async def _copy_pass_key(
+    db: AsyncSession,
+    snap: StorageSnapshot,
+    key: str,
+    stats: dict,
+    errors: list,
+) -> None:
+    if await repos.is_migration_key_done(db, key):
+        stats["skipped"] = int(stats.get("skipped", 0)) + 1
+        return
+    try:
+        status, size = await _copy_one(snap, key)
+    except Exception as exc:
+        logger.warning("copy failed key=%s", key, exc_info=True)
+        errors.append({"key": key, "error": str(exc)[:300]})
+        return
+    if status == "missing":
+        errors.append({"key": key, "error": "local file missing"})
+        return
+    await repos.mark_migration_key_done(db, key, size)
+    if status == "copied":
+        stats["copied"] = int(stats.get("copied", 0)) + 1
+        stats["bytes"] = int(stats.get("bytes", 0)) + size
+        return
+    stats["skipped"] = int(stats.get("skipped", 0)) + 1
+
+
 async def _run_copy_pass(
     db: AsyncSession,
     row: StorageMigration,
@@ -167,26 +194,7 @@ async def _run_copy_pass(
     while i < len(pending):
         batch = pending[i : i + BATCH_SIZE]
         for key in batch:
-            if await repos.is_migration_key_done(db, key):
-                stats["skipped"] = int(stats.get("skipped", 0)) + 1
-                cursor = key
-                continue
-            try:
-                status, size = await _copy_one(snap, key)
-            except Exception as exc:
-                logger.warning("copy failed key=%s", key, exc_info=True)
-                errors.append({"key": key, "error": str(exc)[:300]})
-                cursor = key
-                continue
-            if status == "missing":
-                errors.append({"key": key, "error": "local file missing"})
-            else:
-                await repos.mark_migration_key_done(db, key, size)
-                if status == "copied":
-                    stats["copied"] = int(stats.get("copied", 0)) + 1
-                    stats["bytes"] = int(stats.get("bytes", 0)) + size
-                else:
-                    stats["skipped"] = int(stats.get("skipped", 0)) + 1
+            await _copy_pass_key(db, snap, key, stats, errors)
             cursor = key
         row.cursor = cursor
         row.stats = stats
@@ -267,6 +275,25 @@ _TERMINAL_MIGRATION_STATES = {
 }
 
 
+async def _advance_open_state(
+    db: AsyncSession,
+    row: StorageMigration,
+    migration_id: uuid.UUID,
+    backoff: float,
+) -> tuple[str, float] | None:
+    target = await _require_target(db, row)
+    snap = snapshot_from_config(target)
+    if row.state == "validating":
+        await _enter_copying(db, row, snap)
+        return "continue", backoff
+    if row.state == "copying":
+        await _enter_verifying(db, row, snap, migration_id)
+        return "continue", backoff
+    if row.state == "verifying":
+        return await _finish_verifying(db, row, snap, migration_id, backoff)
+    return None
+
+
 async def _advance_migration(
     db: AsyncSession, migration_id: uuid.UUID, backoff: float
 ) -> tuple[str, float]:
@@ -274,16 +301,9 @@ async def _advance_migration(
     if row is None or row.state in _TERMINAL_MIGRATION_STATES:
         return "return", backoff
     try:
-        target = await _require_target(db, row)
-        snap = snapshot_from_config(target)
-        if row.state == "validating":
-            await _enter_copying(db, row, snap)
-            return "continue", backoff
-        if row.state == "copying":
-            await _enter_verifying(db, row, snap, migration_id)
-            return "continue", backoff
-        if row.state == "verifying":
-            return await _finish_verifying(db, row, snap, migration_id, backoff)
+        stepped = await _advance_open_state(db, row, migration_id, backoff)
+        if stepped is not None:
+            return stepped
     except Exception as exc:
         logger.exception("migration %s failed", migration_id)
         row = await repos.get_storage_migration(db, migration_id)

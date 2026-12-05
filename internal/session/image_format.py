@@ -164,37 +164,19 @@ def merge_default_avoid(plan: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def adapt_plan_to_format(
-    plan: dict[str, Any],
-    fmt: Any,
-    *,
-    previous_format: Any = None,
-) -> dict[str, Any]:
-    """Rewrite vehicle fields so regen follows the chosen format (UAT S2).
+def _adapt_comic_plan(out: dict[str, Any]) -> dict[str, Any]:
+    if not _has_panel_beats(out.get("panels")):
+        out["panels"] = [dict(p) for p in DEFAULT_COMIC_PANELS]
+    composition = str(out.get("composition") or "").strip()
+    if not composition or "subject centered" in composition.lower():
+        out["composition"] = COMIC_COMPOSITION
+    style = str(out.get("style") or "").strip()
+    if not style or style in (SINGLE_STYLE, _LEGACY_SINGLE_STYLE):
+        out["style"] = COMIC_STYLE
+    return out
 
-    Stamping ``format`` alone leaves comic panels / 4-panel prompt on a
-    ``single`` row — ``compose_generation_prompt`` then still paints a strip.
-    """
-    target = normalize_image_format(fmt)
-    prev = (
-        normalize_image_format(previous_format)
-        if previous_format is not None
-        else normalize_image_format(plan.get("format"))
-    )
-    out = dict(plan)
-    out["format"] = target
-    switched = prev != target
-    if target == "comic_4panel":
-        if not _has_panel_beats(out.get("panels")):
-            out["panels"] = [dict(p) for p in DEFAULT_COMIC_PANELS]
-        composition = str(out.get("composition") or "").strip()
-        if not composition or "subject centered" in composition.lower():
-            out["composition"] = COMIC_COMPOSITION
-        style = str(out.get("style") or "").strip()
-        if not style or style in (SINGLE_STYLE, _LEGACY_SINGLE_STYLE):
-            out["style"] = COMIC_STYLE
-        return out
 
+def _adapt_single_plan(out: dict[str, Any], *, switched: bool) -> dict[str, Any]:
     out["panels"] = []
     composition = str(out.get("composition") or "").strip()
     if (
@@ -217,6 +199,31 @@ def adapt_plan_to_format(
     return out
 
 
+def adapt_plan_to_format(
+    plan: dict[str, Any],
+    fmt: Any,
+    *,
+    previous_format: Any = None,
+) -> dict[str, Any]:
+    """Rewrite vehicle fields so regen follows the chosen format (UAT S2).
+
+    Stamping ``format`` alone leaves comic panels / 4-panel prompt on a
+    ``single`` row — ``compose_generation_prompt`` then still paints a strip.
+    """
+    target = normalize_image_format(fmt)
+    prev = (
+        normalize_image_format(previous_format)
+        if previous_format is not None
+        else normalize_image_format(plan.get("format"))
+    )
+    out = dict(plan)
+    out["format"] = target
+    switched = prev != target
+    if target == "comic_4panel":
+        return _adapt_comic_plan(out)
+    return _adapt_single_plan(out, switched=switched)
+
+
 def image_format_from_text(text: str) -> ImageFormat | None:
     """Detect explicit user request for comic strip; None = leave default."""
     lower = text.lower()
@@ -229,6 +236,17 @@ def image_format_from_text(text: str) -> ImageFormat | None:
     return None
 
 
+def _panel_beats(plan: dict[str, Any]) -> str:
+    panels = plan.get("panels") or []
+    if not isinstance(panels, list):
+        return ""
+    parts: list[str] = []
+    for panel in panels:
+        if isinstance(panel, dict):
+            parts.append(str(panel.get("beat") or "").strip())
+    return "|".join(parts)
+
+
 def plan_direction_changed(previous: dict[str, Any] | None, new: dict[str, Any] | None) -> bool:
     """True when prompt, format, layout, or panel beats differ (ADR 0036)."""
     prev = previous or {}
@@ -238,18 +256,51 @@ def plan_direction_changed(previous: dict[str, Any] | None, new: dict[str, Any] 
     for key in ("prompt", "composition", "style"):
         if str(prev.get(key) or "").strip() != str(nxt.get(key) or "").strip():
             return True
+    return _panel_beats(prev) != _panel_beats(nxt)
 
-    def _beats(plan: dict[str, Any]) -> str:
-        panels = plan.get("panels") or []
-        if not isinstance(panels, list):
-            return ""
-        parts: list[str] = []
-        for panel in panels:
-            if isinstance(panel, dict):
-                parts.append(str(panel.get("beat") or "").strip())
-        return "|".join(parts)
 
-    return _beats(prev) != _beats(nxt)
+def _panel_beat_lines(panels: list[Any]) -> list[str]:
+    beats: list[str] = []
+    for p in panels[:4]:
+        if isinstance(p, dict):
+            idx = p.get("index", len(beats) + 1)
+            beat = str(p.get("beat") or "").strip()
+            if beat:
+                beats.append(f"Panel {idx}: {beat}")
+    return beats
+
+
+def _comic_prompt_parts(plan: dict[str, Any]) -> list[str]:
+    parts = [
+        "Create ONE image that is a 4-panel comic strip (2x2 or horizontal), "
+        "clear gutters, left-to-right then top-to-bottom reading order, "
+        "Hong Kong everyday mood. Story arc: panels 1-3 build situational empathy "
+        "and unnamed pain with NO product; panel 4 only soft-introduces the product "
+        "as a remedy (native integration, no feature list, minimal/no readable text)."
+    ]
+    panels = plan.get("panels") or []
+    if isinstance(panels, list) and panels:
+        beats = _panel_beat_lines(panels)
+        if beats:
+            parts.append("Panel beats: " + " | ".join(beats))
+    return parts
+
+
+def _append_prompt_fields(
+    parts: list[str],
+    base: str,
+    composition: str,
+    style: str,
+    avoid_s: str,
+) -> None:
+    if base:
+        parts.extend((base, SCENE_LOGIC))
+    if composition:
+        parts.append(f"Composition: {composition}")
+    if style:
+        parts.append(f"Style: {style}")
+    if avoid_s:
+        parts.append(f"Avoid: {avoid_s}")
 
 
 def compose_generation_prompt(plan: dict[str, Any]) -> str:
@@ -260,35 +311,8 @@ def compose_generation_prompt(plan: dict[str, Any]) -> str:
     style = str(plan.get("style") or "").strip()
     avoid = plan.get("avoid") or []
     avoid_s = ", ".join(str(a) for a in avoid if a) if isinstance(avoid, list) else ""
-
-    parts: list[str] = []
-    if fmt == "comic_4panel":
-        parts.append(
-            "Create ONE image that is a 4-panel comic strip (2x2 or horizontal), "
-            "clear gutters, left-to-right then top-to-bottom reading order, "
-            "Hong Kong everyday mood. Story arc: panels 1-3 build situational empathy "
-            "and unnamed pain with NO product; panel 4 only soft-introduces the product "
-            "as a remedy (native integration, no feature list, minimal/no readable text)."
-        )
-        panels = plan.get("panels") or []
-        if isinstance(panels, list) and panels:
-            beats: list[str] = []
-            for p in panels[:4]:
-                if isinstance(p, dict):
-                    idx = p.get("index", len(beats) + 1)
-                    beat = str(p.get("beat") or "").strip()
-                    if beat:
-                        beats.append(f"Panel {idx}: {beat}")
-            if beats:
-                parts.append("Panel beats: " + " | ".join(beats))
-    if base:
-        parts.extend((base, SCENE_LOGIC))
-    if composition:
-        parts.append(f"Composition: {composition}")
-    if style:
-        parts.append(f"Style: {style}")
-    if avoid_s:
-        parts.append(f"Avoid: {avoid_s}")
+    parts: list[str] = _comic_prompt_parts(plan) if fmt == "comic_4panel" else []
+    _append_prompt_fields(parts, base, composition, style, avoid_s)
     return " ".join(parts).strip()
 
 

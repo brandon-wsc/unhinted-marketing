@@ -112,25 +112,30 @@ def reset_snapshot_cache() -> None:
     _cache_at = 0.0
 
 
+def _decrypt_optional(encrypted: str | None, warning: str) -> str:
+    if not encrypted:
+        return ""
+    try:
+        secret = decrypt_key(encrypted)
+    except ByokEncryptionError:
+        logger.warning(warning)
+        return ""
+    return secret
+
+
 def _snapshot_from_row(row) -> InstanceSnapshot:
-    password = ""
-    if row.smtp_password_encrypted:
-        try:
-            password = decrypt_key(row.smtp_password_encrypted)
-        except ByokEncryptionError:
-            logger.warning("instance smtp password could not be decrypted")
-    meta_secret = ""
-    if row.meta_app_secret_encrypted:
-        try:
-            meta_secret = decrypt_key(row.meta_app_secret_encrypted)
-        except ByokEncryptionError:
-            logger.warning("instance meta app secret could not be decrypted")
-    relay_secret = ""
-    if row.meta_oauth_relay_secret_encrypted:
-        try:
-            relay_secret = decrypt_key(row.meta_oauth_relay_secret_encrypted)
-        except ByokEncryptionError:
-            logger.warning("instance meta oauth relay secret could not be decrypted")
+    password = _decrypt_optional(
+        row.smtp_password_encrypted,
+        "instance smtp password could not be decrypted",
+    )
+    meta_secret = _decrypt_optional(
+        row.meta_app_secret_encrypted,
+        "instance meta app secret could not be decrypted",
+    )
+    relay_secret = _decrypt_optional(
+        row.meta_oauth_relay_secret_encrypted,
+        "instance meta oauth relay secret could not be decrypted",
+    )
     backend = _strip(row.email_backend).lower()
     meta_mode = _strip(row.meta_oauth_mode).lower()
     return InstanceSnapshot(
@@ -192,16 +197,7 @@ def _encrypt_seed(raw: str, label: str) -> tuple[str | None, str | None]:
         return None, None
 
 
-async def _seed_meta_from_env(db: AsyncSession, env_snap: InstanceSnapshot) -> bool:
-    """Backfill Meta app creds when the row never had them (ADR 0032).
-
-    Runs on every boot: ``meta_app_id IS NULL`` means "never set" (a portal
-    clear stores ""), so env-configured deployments keep working after the
-    upgrade while portal edits still win afterwards.
-    """
-    row = await repos.get_instance_settings(db)
-    if row is None:
-        return False
+def _meta_seed_fields(row, env_snap: InstanceSnapshot) -> dict:
     fields: dict = {}
     if row.meta_app_id is None and env_snap.meta_app_id:
         secret_enc, secret_last4 = _encrypt_seed(
@@ -233,6 +229,20 @@ async def _seed_meta_from_env(db: AsyncSession, env_snap: InstanceSnapshot) -> b
         )
         fields["meta_oauth_relay_secret_encrypted"] = secret_enc
         fields["meta_oauth_relay_secret_last4"] = secret_last4
+    return fields
+
+
+async def _seed_meta_from_env(db: AsyncSession, env_snap: InstanceSnapshot) -> bool:
+    """Backfill Meta app creds when the row never had them (ADR 0032).
+
+    Runs on every boot: ``meta_app_id IS NULL`` means "never set" (a portal
+    clear stores ""), so env-configured deployments keep working after the
+    upgrade while portal edits still win afterwards.
+    """
+    row = await repos.get_instance_settings(db)
+    if row is None:
+        return False
+    fields = _meta_seed_fields(row, env_snap)
     if not fields:
         return False
     await repos.upsert_instance_settings(db, **fields)

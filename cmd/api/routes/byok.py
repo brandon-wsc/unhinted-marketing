@@ -193,6 +193,34 @@ async def create_provider(
     return _provider_item(row)
 
 
+def _apply_provider_api_key(row: ByokProvider, body: ByokProviderPatch) -> bool:
+    if body.api_key is None:
+        return False
+    row.api_key_encrypted = _encrypt_or_503(body.api_key)
+    row.key_last4 = mask_key(body.api_key)
+    row.last_verified_at = None
+    row.last_error_kind = None
+    return True
+
+
+def _apply_provider_api_base(row: ByokProvider, body: ByokProviderPatch) -> bool:
+    if "api_base" not in body.model_fields_set:
+        return False
+    next_base = body.api_base
+    if row.provider_type == "openai_compatible" and not next_base:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="api_base is required for openai_compatible",
+        )
+    _validate_api_base(next_base)
+    if next_base != row.api_base:
+        row.api_base = next_base
+        row.last_verified_at = None
+        row.last_error_kind = None
+        return True
+    return False
+
+
 @router.patch("/providers/{provider_id}", response_model=ByokProviderItem)
 async def patch_provider(
     provider_id: uuid.UUID,
@@ -206,25 +234,8 @@ async def patch_provider(
     requeue = False
     if body.label is not None:
         row.label = body.label
-    if body.api_key is not None:
-        row.api_key_encrypted = _encrypt_or_503(body.api_key)
-        row.key_last4 = mask_key(body.api_key)
-        row.last_verified_at = None
-        row.last_error_kind = None
-        requeue = True
-    if "api_base" in body.model_fields_set:
-        next_base = body.api_base
-        if row.provider_type == "openai_compatible" and not next_base:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="api_base is required for openai_compatible",
-            )
-        _validate_api_base(next_base)
-        if next_base != row.api_base:
-            row.api_base = next_base
-            row.last_verified_at = None
-            row.last_error_kind = None
-            requeue = True
+    requeue = _apply_provider_api_key(row, body) or requeue
+    requeue = _apply_provider_api_base(row, body) or requeue
     row.updated_by = user.id
     try:
         await db.commit()

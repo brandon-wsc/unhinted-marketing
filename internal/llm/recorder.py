@@ -260,6 +260,31 @@ def _stamp_key_meta(rec: LlmCallRecordBuilder) -> None:
         logger.debug("could not stamp key_source on LLM record", exc_info=True)
 
 
+def _stamp_cancelled(rec: LlmCallRecordBuilder) -> None:
+    if rec.status == "ok":
+        rec.status = "cancelled"
+
+
+def _stamp_provider_error(rec: LlmCallRecordBuilder, exc: Any) -> None:
+    if rec.status == "ok":
+        rec.status = "provider_error"
+        rec.error = exc.to_event_data()
+
+
+def _stamp_internal_error(rec: LlmCallRecordBuilder, exc: BaseException) -> None:
+    if rec.status == "ok":
+        rec.status = "error"
+        rec.error = {"kind": "internal", "message": str(exc)[:500]}
+
+
+def _finish_track(ctx: CallContext | None, rec: LlmCallRecordBuilder, start: float) -> None:
+    rec.latency_ms = int((time.monotonic() - start) * 1000)
+    if ctx is not None:
+        ctx.records.append(rec)
+    else:
+        submit(rec)
+
+
 @contextmanager
 def track(
     *,
@@ -297,25 +322,16 @@ def track(
     try:
         yield rec
     except (asyncio.CancelledError, GeneratorExit):
-        if rec.status == "ok":
-            rec.status = "cancelled"
+        _stamp_cancelled(rec)
         raise
     except LlmProviderError as exc:
-        if rec.status == "ok":
-            rec.status = "provider_error"
-            rec.error = exc.to_event_data()
+        _stamp_provider_error(rec, exc)
         raise
     except Exception as exc:
-        if rec.status == "ok":
-            rec.status = "error"
-            rec.error = {"kind": "internal", "message": str(exc)[:500]}
+        _stamp_internal_error(rec, exc)
         raise
     finally:
-        rec.latency_ms = int((time.monotonic() - start) * 1000)
-        if ctx is not None:
-            ctx.records.append(rec)
-        else:
-            submit(rec)
+        _finish_track(ctx, rec, start)
 
 
 def submit(rec: LlmCallRecordBuilder) -> None:

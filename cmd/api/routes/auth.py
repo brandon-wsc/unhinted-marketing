@@ -111,6 +111,46 @@ async def _invite_allows_registration(db: AsyncSession, token: str | None, email
     return normalize_invite_email(email) == invite.email
 
 
+async def _reject_onprem_without_invite(db: AsyncSession, body: RegisterRequest) -> None:
+    if settings.deployment_mode != "onprem":
+        return
+    instance = await repos.get_instance_settings(db)
+    if instance is None or instance.setup_completed_at is None:
+        raise HTTPException(status_code=403, detail="setup_required")
+    if not await _invite_allows_registration(db, body.invite_token, body.email):
+        raise HTTPException(status_code=403, detail="invite_required")
+
+
+async def _register_pending_cloud(
+    db: AsyncSession,
+    body: RegisterRequest,
+    response: Response,
+    background_tasks: BackgroundTasks,
+) -> RegisterPendingResponse | None:
+    if settings.deployment_mode != "cloud":
+        return None
+    try:
+        user, raw_token = await register_cloud_user(
+            db,
+            email=body.email,
+            password=body.password,
+            display_name=body.display_name,
+            organization_name=body.organization_name,
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    if raw_token is not None:
+        next_path = f"/invite/{body.invite_token}" if body.invite_token else None
+        background_tasks.add_task(
+            deliver_verification_email,
+            to_email=user.email,
+            raw_token=raw_token,
+            next_path=next_path,
+        )
+    response.status_code = 202
+    return RegisterPendingResponse(status="pending_verification", email=user.email)
+
+
 @router.post(
     "/register",
     status_code=201,
@@ -128,34 +168,10 @@ async def register(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenResponse | RegisterPendingResponse:
     await enforce_auth_rate_limit(request, bucket="register")
-    if settings.deployment_mode == "onprem":
-        instance = await repos.get_instance_settings(db)
-        if instance is None or instance.setup_completed_at is None:
-            raise HTTPException(status_code=403, detail="setup_required")
-        if not await _invite_allows_registration(db, body.invite_token, body.email):
-            raise HTTPException(status_code=403, detail="invite_required")
-
-    if settings.deployment_mode == "cloud":
-        try:
-            user, raw_token = await register_cloud_user(
-                db,
-                email=body.email,
-                password=body.password,
-                display_name=body.display_name,
-                organization_name=body.organization_name,
-            )
-        except AuthError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-        if raw_token is not None:
-            next_path = f"/invite/{body.invite_token}" if body.invite_token else None
-            background_tasks.add_task(
-                deliver_verification_email,
-                to_email=user.email,
-                raw_token=raw_token,
-                next_path=next_path,
-            )
-        response.status_code = 202
-        return RegisterPendingResponse(status="pending_verification", email=user.email)
+    await _reject_onprem_without_invite(db, body)
+    pending = await _register_pending_cloud(db, body, response, background_tasks)
+    if pending is not None:
+        return pending
 
     try:
         user, access, refresh = await register_user(

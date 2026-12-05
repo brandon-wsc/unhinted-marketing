@@ -537,6 +537,34 @@ async def session_agent(state: SessionState) -> dict[str, Any]:
     record_node_step("session_agent", dict(state), out)
     return out
 
+def _agent_next(deps: Any) -> str | None:
+    if (deps.write_out or {}).get("draft"):
+        return "grounding_check"
+    if (deps.image_out or {}).get("image_plan"):
+        return "executor_image_gen"
+    return deps.next
+
+
+def _merge_agent_outputs(out: dict[str, Any], deps: Any) -> None:
+    for slice_ in (deps.research_out, deps.draft_out, deps.write_out, deps.image_out):
+        if slice_:
+            out.update(slice_)
+    if deps.next:
+        out["intent"] = deps.intent
+
+
+def _idle_agent_reply(*, chinese: bool) -> str:
+    if chinese:
+        return (
+            "我可以幫你睇香港熱話同草擬社交貼文。想開始嘅話，揀一條推薦問題，"
+            "或者直接講你想做咩內容。"
+        )
+    return (
+        "I can help with HK trends and draft social posts. "
+        "Pick a recommended question or tell me what you want to create."
+    )
+
+
 def _session_agent_out(
     state: SessionState, deps: Any, reply: str | None, *, chinese: bool
 ) -> dict[str, Any]:
@@ -546,34 +574,15 @@ def _session_agent_out(
     routes to the ``executor_image_gen`` park. Handoff markers only apply
     when neither fired, so the model cannot route around the outer edges.
     """
-    drafted = bool((deps.write_out or {}).get("draft"))
-    planned = bool((deps.image_out or {}).get("image_plan"))
-    if drafted:
-        nxt = "grounding_check"
-    elif planned:
-        nxt = "executor_image_gen"
-    else:
-        nxt = deps.next
+    nxt = _agent_next(deps)
     out: dict[str, Any] = {"agent_next": nxt}
-    for slice_ in (deps.research_out, deps.draft_out, deps.write_out, deps.image_out):
-        if slice_:
-            out.update(slice_)
-    if deps.next:
-        out["intent"] = deps.intent
+    _merge_agent_outputs(out, deps)
     if nxt:
         # ADR 0063: the pipeline is still running — the reply streams live via
         # message.delta but never persists; only an END reply lands in messages.
         return out
     if not reply:
-        reply = (
-            "我可以幫你睇香港熱話同草擬社交貼文。想開始嘅話，揀一條推薦問題，"
-            "或者直接講你想做咩內容。"
-            if chinese
-            else (
-                "I can help with HK trends and draft social posts. "
-                "Pick a recommended question or tell me what you want to create."
-            )
-        )
+        reply = _idle_agent_reply(chinese=chinese)
     out["messages"] = _append_assistant(state, reply)
     out["mode"] = MODE_CHAT
     return out

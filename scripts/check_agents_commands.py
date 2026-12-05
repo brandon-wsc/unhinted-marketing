@@ -52,15 +52,19 @@ def _script_names() -> set[str]:
     return names
 
 
-def check_text(text: str, rel: str, scripts: set[str]) -> list[str]:
-    text = PKG_OPTION_RE.sub(r"\1", text)
+def _missing_py_modules(text: str, rel: str) -> list[str]:
     failures: list[str] = []
-
     for m in PY_MODULE_RE.finditer(text):
         mod = m.group(1)
         if not (ROOT / "scripts" / f"{mod}.py").is_file():
-            failures.append(f"{rel}: documents `python -m scripts.{mod}` but scripts/{mod}.py does not exist")
+            failures.append(
+                f"{rel}: documents `python -m scripts.{mod}` but scripts/{mod}.py does not exist"
+            )
+    return failures
 
+
+def _missing_pkg_scripts(text: str, rel: str, scripts: set[str]) -> list[str]:
+    failures: list[str] = []
     for regex, builtins, pm in ((PNPM_RE, PNPM_BUILTINS, "pnpm"), (NPM_RE, NPM_BUILTINS, "npm")):
         for m in regex.finditer(text):
             cmd = m.group(1)
@@ -68,13 +72,25 @@ def check_text(text: str, rel: str, scripts: set[str]) -> list[str]:
                 failures.append(
                     f"{rel}: documents `{pm} {cmd}` but no package.json has a \"{cmd}\" script"
                 )
+    return failures
 
+
+def _missing_test_paths(text: str, rel: str) -> list[str]:
+    failures: list[str] = []
     for m in TEST_PATH_RE.finditer(text):
         tok = m.group(0).rstrip(".")
         if not (ROOT / tok).exists():
             failures.append(f"{rel}: documents `{tok}` but no such test path exists")
-
     return failures
+
+
+def check_text(text: str, rel: str, scripts: set[str]) -> list[str]:
+    text = PKG_OPTION_RE.sub(r"\1", text)
+    return [
+        *_missing_py_modules(text, rel),
+        *_missing_pkg_scripts(text, rel, scripts),
+        *_missing_test_paths(text, rel),
+    ]
 
 
 def check_file(path: Path, scripts: set[str]) -> list[str]:

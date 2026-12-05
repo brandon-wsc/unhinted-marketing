@@ -69,20 +69,25 @@ class PublishOutcome:
     message: str = ""
 
 
-def compose_caption(copy: DraftCopy) -> str:
-    """Deterministic IG caption from the canonical draft."""
-    parts: list[str] = []
-    caption = (copy.caption or "").strip()
-    if caption:
-        parts.append(caption)
+def _caption_tags(hashtags: list[str] | None) -> list[str]:
     tags: list[str] = []
-    for raw in copy.hashtags or []:
+    for raw in hashtags or []:
         tag = raw.strip()
         if not tag:
             continue
         if not tag.startswith("#"):
             tag = f"#{tag}"
         tags.append(tag)
+    return tags
+
+
+def compose_caption(copy: DraftCopy) -> str:
+    """Deterministic IG caption from the canonical draft."""
+    parts: list[str] = []
+    caption = (copy.caption or "").strip()
+    if caption:
+        parts.append(caption)
+    tags = _caption_tags(copy.hashtags)
     if tags:
         parts.append(" ".join(tags))
     cta = (copy.cta or "").strip()
@@ -219,6 +224,61 @@ async def execute_publish(
     return outcome, receipt
 
 
+def _expired_instagram(account: SocialAccount) -> PublishOutcome | None:
+    if not _token_expired(account):
+        return None
+    account.last_error_kind = ERROR_TOKEN_EXPIRED
+    return PublishOutcome(
+        status=FAILED_STATUS,
+        platform="instagram",
+        error_kind=ERROR_TOKEN_EXPIRED,
+        message="Instagram token expired",
+    )
+
+
+async def _instagram_container_publish(
+    client: httpx.AsyncClient,
+    account: SocialAccount,
+    token: str,
+    image_url: str,
+    caption: str,
+) -> tuple[str, str | None, PublishOutcome | None]:
+    container, err = await _graph_post(
+        client,
+        f"{_graph_base()}/{account.ig_user_id}/media",
+        data={
+            "image_url": image_url,
+            "caption": caption,
+            "access_token": token,
+        },
+    )
+    if err is not None:
+        return "", None, err
+    creation_id = str((container or {}).get("id") or "").strip()
+    if not creation_id:
+        return "", None, PublishOutcome(
+            status=FAILED_STATUS,
+            platform="instagram",
+            error_kind=ERROR_PLATFORM,
+            message="Graph media container response missing id",
+        )
+    err = await _await_container_ready(client, creation_id, token)
+    if err is not None:
+        return "", None, err
+    published, err = await _graph_post(
+        client,
+        f"{_graph_base()}/{account.ig_user_id}/media_publish",
+        data={"creation_id": creation_id, "access_token": token},
+    )
+    if err is not None:
+        return "", None, err
+    media_id = str((published or {}).get("id") or "").strip()
+    permalink: str | None = None
+    if media_id:
+        permalink = await _fetch_permalink(client, media_id, token)
+    return media_id, permalink, None
+
+
 async def _publish_instagram(
     db: AsyncSession,
     req: PublishSocialPostRequest,
@@ -228,14 +288,9 @@ async def _publish_instagram(
     account = await repos.get_social_account(db, company_id, "instagram")
     if account is None or not repos.social_account_is_connected(account):
         raise PublishPreconditionError("social_account_not_connected")
-    if _token_expired(account):
-        account.last_error_kind = ERROR_TOKEN_EXPIRED
-        return PublishOutcome(
-            status=FAILED_STATUS,
-            platform="instagram",
-            error_kind=ERROR_TOKEN_EXPIRED,
-            message="Instagram token expired",
-        )
+    expired = _expired_instagram(account)
+    if expired is not None:
+        return expired
     image_url = (req.image_url or "").strip()
     reason = publish_url_reachability(image_url)
     if reason is not None:
@@ -255,43 +310,12 @@ async def _publish_instagram(
     caption = compose_caption(req.draft_copy)
     timeout = httpx.Timeout(30.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        container, err = await _graph_post(
-            client,
-            f"{_graph_base()}/{account.ig_user_id}/media",
-            data={
-                "image_url": image_url,
-                "caption": caption,
-                "access_token": token,
-            },
+        media_id, permalink, err = await _instagram_container_publish(
+            client, account, token, image_url, caption
         )
         if err is not None:
             account.last_error_kind = err.error_kind
             return err
-        creation_id = str((container or {}).get("id") or "").strip()
-        if not creation_id:
-            account.last_error_kind = ERROR_PLATFORM
-            return PublishOutcome(
-                status=FAILED_STATUS,
-                platform="instagram",
-                error_kind=ERROR_PLATFORM,
-                message="Graph media container response missing id",
-            )
-        err = await _await_container_ready(client, creation_id, token)
-        if err is not None:
-            account.last_error_kind = err.error_kind
-            return err
-        published, err = await _graph_post(
-            client,
-            f"{_graph_base()}/{account.ig_user_id}/media_publish",
-            data={"creation_id": creation_id, "access_token": token},
-        )
-        if err is not None:
-            account.last_error_kind = err.error_kind
-            return err
-        media_id = str((published or {}).get("id") or "").strip()
-        permalink: str | None = None
-        if media_id:
-            permalink = await _fetch_permalink(client, media_id, token)
 
     account.last_error_kind = None
     account.last_verified_at = datetime.now(UTC)
@@ -362,6 +386,37 @@ def _error_message(payload: dict[str, Any], status_code: int) -> str:
     return f"Instagram HTTP {status_code}"
 
 
+def _container_status_outcome(
+    response: httpx.Response | None,
+) -> tuple[str, PublishOutcome | None]:
+    if response is None:
+        return "wait", None
+    payload = _json(response)
+    state = str(payload.get("status_code") or "").upper()
+    if state in _CONTAINER_READY_STATES:
+        return "ready", None
+    if state in _CONTAINER_FAILED_STATES:
+        # Meta could not fetch/process the image — reachability of the
+        # publish URL is the prime suspect (ADR 0043 §4 residual).
+        return "fail", PublishOutcome(
+            status=FAILED_STATUS,
+            platform="instagram",
+            error_kind=ERROR_PLATFORM,
+            message=(
+                f"Instagram media container processing {state.lower()} — "
+                "check the publish image URL is publicly reachable"
+            ),
+        )
+    if not state and not response.is_success:
+        return "fail", PublishOutcome(
+            status=FAILED_STATUS,
+            platform="instagram",
+            error_kind=classify_graph_error(payload, response.status_code),
+            message=_error_message(payload, response.status_code),
+        )
+    return "wait", None
+
+
 async def _await_container_ready(
     client: httpx.AsyncClient,
     container_id: str,
@@ -376,7 +431,6 @@ async def _await_container_ready(
     """
     deadline = time.monotonic() + _CONTAINER_POLL_TIMEOUT
     while True:
-        state = ""
         try:
             response = await client.get(
                 f"{_graph_base()}/{container_id}",
@@ -384,30 +438,11 @@ async def _await_container_ready(
             )
         except httpx.HTTPError:
             response = None
-        if response is not None:
-            payload = _json(response)
-            state = str(payload.get("status_code") or "").upper()
-            if state in _CONTAINER_READY_STATES:
-                return None
-            if state in _CONTAINER_FAILED_STATES:
-                # Meta could not fetch/process the image — reachability of the
-                # publish URL is the prime suspect (ADR 0043 §4 residual).
-                return PublishOutcome(
-                    status=FAILED_STATUS,
-                    platform="instagram",
-                    error_kind=ERROR_PLATFORM,
-                    message=(
-                        f"Instagram media container processing {state.lower()} — "
-                        "check the publish image URL is publicly reachable"
-                    ),
-                )
-            if not state and not response.is_success:
-                return PublishOutcome(
-                    status=FAILED_STATUS,
-                    platform="instagram",
-                    error_kind=classify_graph_error(payload, response.status_code),
-                    message=_error_message(payload, response.status_code),
-                )
+        action, outcome = _container_status_outcome(response)
+        if action == "ready":
+            return None
+        if action == "fail":
+            return outcome
         if time.monotonic() >= deadline:
             return PublishOutcome(
                 status=FAILED_STATUS,

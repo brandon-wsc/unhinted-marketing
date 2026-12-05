@@ -150,18 +150,7 @@ async def setup_status(db: Annotated[AsyncSession, Depends(get_db)]) -> SetupSta
     )
 
 
-@router.post("/setup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def run_setup(
-    body: SetupRequest,
-    request: Request,
-    response: Response,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> TokenResponse:
-    if settings.deployment_mode != "onprem":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    await enforce_auth_rate_limit(request, bucket="register")
-
-    # Row lock serializes first-user claims; a missing row is claimed by insert.
+async def _seal_setup(db: AsyncSession, body: SetupRequest) -> None:
     row = await db.scalar(
         select(InstanceSettings).where(InstanceSettings.id == 1).with_for_update()
     )
@@ -182,6 +171,21 @@ async def run_setup(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Setup already completed"
         ) from exc
+
+
+@router.post("/setup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def run_setup(
+    body: SetupRequest,
+    request: Request,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    if settings.deployment_mode != "onprem":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    await enforce_auth_rate_limit(request, bucket="register")
+
+    # Row lock serializes first-user claims; a missing row is claimed by insert.
+    await _seal_setup(db, body)
 
     try:
         user, access, refresh = await register_user(

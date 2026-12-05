@@ -464,88 +464,70 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
         )
 
 
-async def _eval_suite(
-    suite: str,
-    cases_dir: Path,
-    cassette_path: Path,
-    *,
-    skip_judge: bool,
-) -> dict[str, Any]:
-    _silence_recording()
-    signals = _load_cassette(cassette_path)
-    selected = [c for c in _load_cases(cases_dir) if _in_suite(c, suite)]
-    if not selected:
-        raise SystemExit(f"no cases for suite {suite!r} in {cases_dir}")
+async def _eval_one_case(case: dict[str, Any], *, skip_judge: bool) -> dict[str, Any]:
+    cid = str(case.get("id") or "unnamed")
+    node = str(case.get("node") or "")
+    scores: dict[str, Any] = {}
+    start = time.monotonic()
+    # call_context buffers each track() record in memory; submit()
+    # stays a no-op because recording is silenced above.
+    with recorder.call_context(caller="eval_agent", node=node) as ctx:
+        try:
+            output = await _run_case(case)
+            reasons = grade_case(case, output)
+            if _should_judge(node, output, skip_judge=skip_judge):
+                parsed = output.get("parsed") or {}
+                brief_raw = (case.get("state") or {}).get("brief") or ""
+                brief = (
+                    json.dumps(brief_raw, ensure_ascii=False)
+                    if isinstance(brief_raw, dict)
+                    else str(brief_raw)
+                )
+                judged = await judge_draft(
+                    caption=_draft_caption(output),
+                    hashtags=list(parsed.get("hashtags") or []),
+                    cta=str(parsed.get("cta") or ""),
+                    brief=brief,
+                )
+                if judged is None:
+                    reasons.append("voice judge parse missed")
+                else:
+                    scores = judged.scores_payload()
+                    reasons.extend(apply_voice_gates(case.get("expect") or {}, scores))
+        except LlmProviderError as exc:
+            output = {}
+            reasons = [f"provider: {exc}"]
+        except Exception as exc:  # noqa: BLE001 — per-case isolation
+            output = {}
+            reasons = [f"{type(exc).__name__}: {exc}"]
+    wall_ms = int((time.monotonic() - start) * 1000)
+    usage = summarize_usage(list(ctx.records))
+    return {
+        "id": cid,
+        "suites": list(case.get("suites") or []),
+        "node": node,
+        "passed": not reasons,
+        "reasons": reasons,
+        "scores": scores,
+        "latency_ms": wall_ms,
+        "usage": {
+            "calls": usage["calls"],
+            "llm_ms": usage["latency_ms"],
+            "prompt_tokens": usage["prompt_tokens"],
+            "completion_tokens": usage["completion_tokens"],
+            "total_tokens": usage["total_tokens"],
+            "models": usage["models"],
+            "unknown_models": usage["unknown_models"],
+            "status_counts": usage["status_counts"],
+            "ttft_ms": usage["ttft_ms"],
+            "cached_tokens": usage["cached_tokens"],
+        },
+        "usd": usage["usd"],
+        "output": _summarize_output(node, output),
+    }
 
-    rows: list[dict[str, Any]] = []
-    suite_start = time.monotonic()
-    with _tool_stubs(signals):
-        for case in selected:
-            cid = str(case.get("id") or "unnamed")
-            node = str(case.get("node") or "")
-            scores: dict[str, Any] = {}
-            start = time.monotonic()
-            # call_context buffers each track() record in memory; submit()
-            # stays a no-op because recording is silenced above.
-            with recorder.call_context(caller="eval_agent", node=node) as ctx:
-                try:
-                    output = await _run_case(case)
-                    reasons = grade_case(case, output)
-                    if _should_judge(node, output, skip_judge=skip_judge):
-                        parsed = output.get("parsed") or {}
-                        brief_raw = (case.get("state") or {}).get("brief") or ""
-                        brief = (
-                            json.dumps(brief_raw, ensure_ascii=False)
-                            if isinstance(brief_raw, dict)
-                            else str(brief_raw)
-                        )
-                        judged = await judge_draft(
-                            caption=_draft_caption(output),
-                            hashtags=list(parsed.get("hashtags") or []),
-                            cta=str(parsed.get("cta") or ""),
-                            brief=brief,
-                        )
-                        if judged is None:
-                            reasons.append("voice judge parse missed")
-                        else:
-                            scores = judged.scores_payload()
-                            reasons.extend(
-                                apply_voice_gates(case.get("expect") or {}, scores)
-                            )
-                except LlmProviderError as exc:
-                    output = {}
-                    reasons = [f"provider: {exc}"]
-                except Exception as exc:  # noqa: BLE001 — per-case isolation
-                    output = {}
-                    reasons = [f"{type(exc).__name__}: {exc}"]
-            wall_ms = int((time.monotonic() - start) * 1000)
-            usage = summarize_usage(list(ctx.records))
-            rows.append(
-                {
-                    "id": cid,
-                    "suites": list(case.get("suites") or []),
-                    "node": node,
-                    "passed": not reasons,
-                    "reasons": reasons,
-                    "scores": scores,
-                    "latency_ms": wall_ms,
-                    "usage": {
-                        "calls": usage["calls"],
-                        "llm_ms": usage["latency_ms"],
-                        "prompt_tokens": usage["prompt_tokens"],
-                        "completion_tokens": usage["completion_tokens"],
-                        "total_tokens": usage["total_tokens"],
-                        "models": usage["models"],
-                        "unknown_models": usage["unknown_models"],
-                        "status_counts": usage["status_counts"],
-                        "ttft_ms": usage["ttft_ms"],
-                        "cached_tokens": usage["cached_tokens"],
-                    },
-                    "usd": usage["usd"],
-                    "output": _summarize_output(node, output),
-                }
-            )
 
+def _suite_summary(suite: str, rows: list[dict[str, Any]], suite_start: float) -> dict[str, Any]:
     passed = sum(1 for r in rows if r["passed"])
     voice_vals = [
         float(r["scores"]["overall"])
@@ -620,6 +602,25 @@ async def _eval_suite(
         "status_counts": status_counts,
         "cases": rows,
     }
+
+
+async def _eval_suite(
+    suite: str,
+    cases_dir: Path,
+    cassette_path: Path,
+    *,
+    skip_judge: bool,
+) -> dict[str, Any]:
+    _silence_recording()
+    signals = _load_cassette(cassette_path)
+    selected = [c for c in _load_cases(cases_dir) if _in_suite(c, suite)]
+    if not selected:
+        raise SystemExit(f"no cases for suite {suite!r} in {cases_dir}")
+
+    suite_start = time.monotonic()
+    with _tool_stubs(signals):
+        rows = [await _eval_one_case(case, skip_judge=skip_judge) for case in selected]
+    return _suite_summary(suite, rows, suite_start)
 
 
 def _is_deterministic(case: dict[str, Any], *, skip_judge: bool) -> bool:

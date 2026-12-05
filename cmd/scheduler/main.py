@@ -93,6 +93,33 @@ async def _current_snapshot() -> InstanceSnapshot:
         return await load_snapshot(db)
 
 
+async def _poll_scheduler_tick(
+    snap: InstanceSnapshot, hot_elapsed: int, question_elapsed: int
+) -> tuple[InstanceSnapshot, int, int]:
+    try:
+        snap = await _current_snapshot()
+    except Exception:
+        logger.exception("instance snapshot reload failed; keeping last values")
+
+    if (
+        snap.scheduler_hot_search_enabled
+        and hot_elapsed >= snap.scheduler_hot_search_interval_minutes * 60
+    ):
+        hot_elapsed = 0
+        try:
+            await _enqueue_hot_search_cycle(snap)
+        except Exception:
+            logger.exception("hot-search enqueue failed")
+
+    if question_elapsed >= snap.scheduler_questions_interval_hours * 3600:
+        question_elapsed = 0
+        try:
+            await _enqueue_questions_cycle(snap)
+        except Exception:
+            logger.exception("questions enqueue failed")
+    return snap, hot_elapsed, question_elapsed
+
+
 async def _run_polling(snap: InstanceSnapshot) -> None:
     """Legacy cadence — 60s loop with a snapshot reload per tick (ADR 0050)."""
     hot_elapsed = snap.scheduler_hot_search_interval_minutes * 60
@@ -102,28 +129,43 @@ async def _run_polling(snap: InstanceSnapshot) -> None:
         await asyncio.sleep(60)
         hot_elapsed += 60
         question_elapsed += 60
+        snap, hot_elapsed, question_elapsed = await _poll_scheduler_tick(
+            snap, hot_elapsed, question_elapsed
+        )
 
+
+def _quiet_due_delay(snap: InstanceSnapshot, hot_fired: float, question_fired: float) -> float:
+    due_in = [question_fired + snap.scheduler_questions_interval_hours * 3600]
+    if snap.scheduler_hot_search_enabled:
+        due_in.append(hot_fired + snap.scheduler_hot_search_interval_minutes * 60)
+    return max(1.0, min(due_in) - time.monotonic())
+
+
+async def _quiet_fire_due(
+    snap: InstanceSnapshot, hot_fired: float, question_fired: float
+) -> tuple[InstanceSnapshot, float, float]:
+    try:
+        snap = await _current_snapshot()
+    except Exception:
+        logger.exception("instance snapshot reload failed; keeping last values")
+
+    now = time.monotonic()
+    if snap.scheduler_hot_search_enabled and now >= (
+        hot_fired + snap.scheduler_hot_search_interval_minutes * 60
+    ):
+        hot_fired = now
         try:
-            snap = await _current_snapshot()
+            await _enqueue_hot_search_cycle(snap)
         except Exception:
-            logger.exception("instance snapshot reload failed; keeping last values")
+            logger.exception("hot-search enqueue failed")
 
-        if (
-            snap.scheduler_hot_search_enabled
-            and hot_elapsed >= snap.scheduler_hot_search_interval_minutes * 60
-        ):
-            hot_elapsed = 0
-            try:
-                await _enqueue_hot_search_cycle(snap)
-            except Exception:
-                logger.exception("hot-search enqueue failed")
-
-        if question_elapsed >= snap.scheduler_questions_interval_hours * 3600:
-            question_elapsed = 0
-            try:
-                await _enqueue_questions_cycle(snap)
-            except Exception:
-                logger.exception("questions enqueue failed")
+    if now >= (question_fired + snap.scheduler_questions_interval_hours * 3600):
+        question_fired = now
+        try:
+            await _enqueue_questions_cycle(snap)
+        except Exception:
+            logger.exception("questions enqueue failed")
+    return snap, hot_fired, question_fired
 
 
 async def _run_quiet(snap: InstanceSnapshot) -> None:
@@ -138,41 +180,13 @@ async def _run_quiet(snap: InstanceSnapshot) -> None:
     try:
         hot_fired = question_fired = time.monotonic()
         while not _stop:
-            due_in = [question_fired + snap.scheduler_questions_interval_hours * 3600]
-            if snap.scheduler_hot_search_enabled:
-                due_in.append(
-                    hot_fired + snap.scheduler_hot_search_interval_minutes * 60
-                )
-            delay = max(1.0, min(due_in) - time.monotonic())
+            delay = _quiet_due_delay(snap, hot_fired, question_fired)
             reason = await wake_lib.wait_for_trigger(_stop_event, kick_ev, delay)
             if reason == "stop":
                 break
-
-            try:
-                snap = await _current_snapshot()
-            except Exception:
-                logger.exception(
-                    "instance snapshot reload failed; keeping last values"
-                )
-
-            now = time.monotonic()
-            if snap.scheduler_hot_search_enabled and now >= (
-                hot_fired + snap.scheduler_hot_search_interval_minutes * 60
-            ):
-                hot_fired = now
-                try:
-                    await _enqueue_hot_search_cycle(snap)
-                except Exception:
-                    logger.exception("hot-search enqueue failed")
-
-            if now >= (
-                question_fired + snap.scheduler_questions_interval_hours * 3600
-            ):
-                question_fired = now
-                try:
-                    await _enqueue_questions_cycle(snap)
-                except Exception:
-                    logger.exception("questions enqueue failed")
+            snap, hot_fired, question_fired = await _quiet_fire_due(
+                snap, hot_fired, question_fired
+            )
     finally:
         server.should_exit = True
         with contextlib.suppress(Exception):

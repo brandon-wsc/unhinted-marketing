@@ -65,6 +65,42 @@ def build_search_document(profile: dict[str, str], *, sku: str, name: str) -> st
     return " | ".join(parts)
 
 
+def _sku_and_name(
+    raw: dict[str, Any], sku_col: str | None, name_col: str | None
+) -> tuple[str, str]:
+    sku = _cell_str(raw.get(sku_col)) if sku_col else ""
+    name = _cell_str(raw.get(name_col)) if name_col else ""
+    if not sku and name:
+        sku = name
+    if not name and sku:
+        name = sku
+    return sku, name
+
+
+def _parsed_import_row(
+    idx: int,
+    raw: dict[str, Any],
+    sku_col: str | None,
+    name_col: str | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    profile = {str(k): _cell_str(v) for k, v in raw.items() if _cell_str(v)}
+    if not profile:
+        return None, f"Row {idx}: empty"
+    sku, name = _sku_and_name(raw, sku_col, name_col)
+    if not sku:
+        return None, f"Row {idx}: missing product code / name"
+    if len(sku) > 200:
+        return None, f"Row {idx}: product code too long"
+    if len(name) > 500:
+        name = name[:500]
+    return {
+        "sku": sku,
+        "name": name,
+        "profile": profile,
+        "search_document": build_search_document(profile, sku=sku, name=name),
+    }, None
+
+
 def rows_from_dicts(raw_rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Return (parsed_rows, row_errors). Each parsed row: sku, name, profile, search_document."""
     if not raw_rows:
@@ -81,38 +117,11 @@ def rows_from_dicts(raw_rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     parsed: list[dict[str, Any]] = []
     errors: list[str] = []
     for idx, raw in enumerate(raw_rows, start=2):  # 1-based + header
-        profile = {
-            str(k): _cell_str(v)
-            for k, v in raw.items()
-            if _cell_str(v)
-        }
-        if not profile:
-            errors.append(f"Row {idx}: empty")
+        row, err = _parsed_import_row(idx, raw, sku_col, name_col)
+        if row is None:
+            errors.append(err or f"Row {idx}: empty")
             continue
-
-        sku = _cell_str(raw.get(sku_col)) if sku_col else ""
-        name = _cell_str(raw.get(name_col)) if name_col else ""
-        if not sku and name:
-            sku = name
-        if not name and sku:
-            name = sku
-        if not sku:
-            errors.append(f"Row {idx}: missing product code / name")
-            continue
-        if len(sku) > 200:
-            errors.append(f"Row {idx}: product code too long")
-            continue
-        if len(name) > 500:
-            name = name[:500]
-
-        parsed.append(
-            {
-                "sku": sku,
-                "name": name,
-                "profile": profile,
-                "search_document": build_search_document(profile, sku=sku, name=name),
-            }
-        )
+        parsed.append(row)
     return parsed, errors
 
 
@@ -130,6 +139,31 @@ def parse_csv_bytes(data: bytes) -> tuple[list[dict[str, Any]], list[str]]:
     return rows_from_dicts(raw_rows)
 
 
+def _xlsx_headers(rows_iter: Any) -> tuple[list[str] | None, list[str]]:
+    try:
+        header_row = next(rows_iter)
+    except StopIteration:
+        return None, ["File is empty"]
+    headers = [_cell_str(h) or f"col_{i}" for i, h in enumerate(header_row)]
+    if not any(headers):
+        return None, ["Excel has no header row"]
+    limit_err = _column_limit_error(headers)
+    if limit_err:
+        return None, [limit_err]
+    return headers, []
+
+
+def _xlsx_data_rows(headers: list[str], rows_iter: Any) -> list[dict[str, Any]]:
+    raw_rows: list[dict[str, Any]] = []
+    for values in rows_iter:
+        if all(v is None or _cell_str(v) == "" for v in values):
+            continue
+        raw_rows.append(
+            {headers[i]: values[i] if i < len(values) else None for i in range(len(headers))}
+        )
+    return raw_rows
+
+
 def parse_xlsx_bytes(data: bytes) -> tuple[list[dict[str, Any]], list[str]]:
     try:
         from openpyxl import load_workbook
@@ -141,25 +175,10 @@ def parse_xlsx_bytes(data: bytes) -> tuple[list[dict[str, Any]], list[str]]:
     if ws is None:
         return [], ["Workbook has no sheet"]
     rows_iter = ws.iter_rows(values_only=True)
-    try:
-        header_row = next(rows_iter)
-    except StopIteration:
-        return [], ["File is empty"]
-    headers = [_cell_str(h) or f"col_{i}" for i, h in enumerate(header_row)]
-    if not any(headers):
-        return [], ["Excel has no header row"]
-    limit_err = _column_limit_error(headers)
-    if limit_err:
-        return [], [limit_err]
-
-    raw_rows: list[dict[str, Any]] = []
-    for values in rows_iter:
-        if all(v is None or _cell_str(v) == "" for v in values):
-            continue
-        raw_rows.append(
-            {headers[i]: values[i] if i < len(values) else None for i in range(len(headers))}
-        )
-    return rows_from_dicts(raw_rows)
+    headers, errors = _xlsx_headers(rows_iter)
+    if headers is None:
+        return [], errors
+    return rows_from_dicts(_xlsx_data_rows(headers, rows_iter))
 
 
 def parse_product_upload(filename: str, data: bytes) -> tuple[list[dict[str, Any]], list[str]]:

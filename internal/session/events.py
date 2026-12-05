@@ -318,24 +318,7 @@ class RedisEventTransport:
             if pubsub is None or not pubsub.subscribed:
                 delay = await self._reconnect(delay)
                 continue
-            try:
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True,
-                    timeout=self._poll_timeout,
-                )
-            except aioredis.RedisError:
-                logger.warning("event bus reader error — reconnecting", exc_info=True)
-                delay = await self._reconnect(delay)
-                continue
-            except RuntimeError:
-                if pubsub.connection is not None:
-                    raise
-                logger.warning("event bus pubsub connection reset — reconnecting")
-                delay = await self._reconnect(delay)
-                continue
-            delay = self._reconnect_initial
-            if message is not None:
-                await self._dispatch_message(message)
+            delay = await _poll_bus_message(self, pubsub, delay)
 
     async def aclose(self) -> None:
         async with self._lock:
@@ -428,6 +411,27 @@ class SessionEventBus:
     def reset_for_tests(self) -> None:
         self._transport = self._injected_transport
         self._turn_progress.clear()
+
+
+async def _poll_bus_message(
+    transport: RedisEventTransport, pubsub: PubSub, delay: float
+) -> float:
+    try:
+        message = await pubsub.get_message(
+            ignore_subscribe_messages=True,
+            timeout=transport._poll_timeout,
+        )
+    except aioredis.RedisError:
+        logger.warning("event bus reader error — reconnecting", exc_info=True)
+        return await transport._reconnect(delay)
+    except RuntimeError:
+        if pubsub.connection is not None:
+            raise
+        logger.warning("event bus pubsub connection reset — reconnecting")
+        return await transport._reconnect(delay)
+    if message is not None:
+        await transport._dispatch_message(message)
+    return transport._reconnect_initial
 
 
 def format_sse(event_type: str, data: dict[str, Any]) -> str:

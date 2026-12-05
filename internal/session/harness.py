@@ -164,6 +164,35 @@ async def read_document(
     )
 
 
+def _refuse_attachment_read(
+    deps: ChatDeps, attachment_id: str, q: str, s: str
+) -> tuple[uuid.UUID | None, ReadAttachmentResponse | None]:
+    if not q and not s:
+        return None, ReadAttachmentResponse(
+            error="missing_query_or_section: pass query= or section="
+        )
+    try:
+        att_id = uuid.UUID(str(attachment_id))
+    except (ValueError, TypeError, AttributeError):
+        return None, ReadAttachmentResponse(error="invalid_attachment_id")
+    if deps.company_id is None or deps.user_id is None:
+        # §14 — without both ids the tool cannot re-check owner scope.
+        return None, ReadAttachmentResponse(error="missing_scope")
+    return att_id, None
+
+
+def _attachment_slices(result: dict[str, Any]) -> list[ReadAttachmentSlice]:
+    return [
+        ReadAttachmentSlice(
+            chunk_id=str(item.get("chunk_id") or ""),
+            ref=str(item.get("ref") or ""),
+            text=str(item.get("text") or ""),
+        )
+        for item in (result.get("slices") or [])[:5]
+        if isinstance(item, dict)
+    ]
+
+
 async def _run_read_attachment(
     deps: ChatDeps,
     attachment_id: str,
@@ -180,14 +209,12 @@ async def _run_read_attachment(
     """
     q = (query or "").strip()
     s = (section or "").strip()
-    if not q and not s:
-        return ReadAttachmentResponse(error="missing_query_or_section: pass query= or section=")
-    try:
-        att_id = uuid.UUID(str(attachment_id))
-    except (ValueError, TypeError, AttributeError):
-        return ReadAttachmentResponse(error="invalid_attachment_id")
-    if deps.company_id is None or deps.user_id is None:
-        # §14 — without both ids the tool cannot re-check owner scope.
+    att_id, refusal = _refuse_attachment_read(deps, attachment_id, q, s)
+    if refusal is not None or att_id is None:
+        return refusal or ReadAttachmentResponse(error="invalid_attachment_id")
+    company_id = deps.company_id
+    user_id = deps.user_id
+    if company_id is None or user_id is None:
         return ReadAttachmentResponse(error="missing_scope")
     deps.attachment_reads += 1
     if deps.attachment_reads > MAX_ATTACHMENT_READS_PER_TURN:
@@ -198,8 +225,8 @@ async def _run_read_attachment(
         async with short_db() as db:
             result = await read_document(
                 db,
-                company_id=deps.company_id,
-                user_id=deps.user_id,
+                company_id=company_id,
+                user_id=user_id,
                 attachment_id=att_id,
                 query=q or None,
                 section=s or None,
@@ -210,16 +237,9 @@ async def _run_read_attachment(
     if not isinstance(result, dict) or not result:
         # §14 — unknown / out-of-scope ids are indistinguishable.
         return ReadAttachmentResponse(error="not_found_or_out_of_scope")
-    slices = [
-        ReadAttachmentSlice(
-            chunk_id=str(item.get("chunk_id") or ""),
-            ref=str(item.get("ref") or ""),
-            text=str(item.get("text") or ""),
-        )
-        for item in (result.get("slices") or [])[:5]
-        if isinstance(item, dict)
-    ]
-    return ReadAttachmentResponse(slices=slices, partial=bool(result.get("partial")))
+    return ReadAttachmentResponse(
+        slices=_attachment_slices(result), partial=bool(result.get("partial"))
+    )
 
 
 @tool
@@ -330,6 +350,36 @@ def _last_ai(messages: Sequence[Any]) -> AIMessage | None:
     return None
 
 
+async def _absorb_model_chunk(
+    acc: AIMessageChunk | None,
+    chunk: Any,
+    meta: Any,
+    *,
+    rec: LlmCallRecordBuilder,
+    usage: dict[str, int],
+    parts: list[str],
+    pending: list[str],
+    session_id: uuid.UUID | None,
+    acc_box: list[AIMessageChunk | None],
+) -> AIMessageChunk | None:
+    if not isinstance(chunk, AIMessageChunk) or meta.get("langgraph_node") != "model":
+        return acc
+    acc = chunk if acc is None else acc + chunk
+    acc_box[0] = acc
+    chunk_usage = getattr(chunk, "usage_metadata", None)
+    if chunk_usage:
+        _merge_lc_usage(usage, chunk_usage)
+        rec.set_usage(usage)
+    piece = chunk.content if isinstance(chunk.content, str) else ""
+    if piece:
+        rec.mark_first_token()
+        parts.append(piece)
+        pending.append(piece)
+        if session_id:
+            await _publish_deltas(session_id, pending)
+    return acc
+
+
 async def _consume_agent_stream(
     agen: Any,
     *,
@@ -359,21 +409,17 @@ async def _consume_agent_stream(
             acc_box[0] = None
             continue
         chunk, meta = payload
-        if not isinstance(chunk, AIMessageChunk) or meta.get("langgraph_node") != "model":
-            continue
-        acc = chunk if acc is None else acc + chunk
-        acc_box[0] = acc
-        chunk_usage = getattr(chunk, "usage_metadata", None)
-        if chunk_usage:
-            _merge_lc_usage(usage, chunk_usage)
-            rec.set_usage(usage)
-        piece = chunk.content if isinstance(chunk.content, str) else ""
-        if piece:
-            rec.mark_first_token()
-            parts.append(piece)
-            pending.append(piece)
-            if session_id:
-                await _publish_deltas(session_id, pending)
+        acc = await _absorb_model_chunk(
+            acc,
+            chunk,
+            meta,
+            rec=rec,
+            usage=usage,
+            parts=parts,
+            pending=pending,
+            session_id=session_id,
+            acc_box=acc_box,
+        )
 
 
 def _estimate_prompt_and_completions(
@@ -407,6 +453,73 @@ def _estimate_prompt_and_completions(
         [SystemMessage(content=system), HumanMessage(content=user_prompt)],
         [message_chunk_to_message(acc)] if acc is not None else [],
     )
+
+
+def _reraise_chat_value_error(
+    exc: ValueError, rec: LlmCallRecordBuilder, parts: list[str], label: str
+) -> None:
+    if "generation chunks" not in str(exc):
+        _stash_partial(rec, parts)
+        raise map_lc_error(exc, model=label) from exc
+
+
+async def _drive_chat_stream(
+    agen: Any,
+    *,
+    rec: LlmCallRecordBuilder,
+    usage: dict[str, int],
+    parts: list[str],
+    pending: list[str],
+    session_id: uuid.UUID | None,
+    final_messages: list[Any],
+    acc_box: list[AIMessageChunk | None],
+    label: str,
+) -> bool:
+    try:
+        await _consume_agent_stream(
+            agen,
+            rec=rec,
+            usage=usage,
+            parts=parts,
+            pending=pending,
+            session_id=session_id,
+            final_messages=final_messages,
+            acc_box=acc_box,
+        )
+    except ValueError as exc:
+        # BaseChatModel.astream raises when a round yields zero
+        # chunks — treat as an empty reply, not a provider error.
+        # audit-allow(ERR-01): the two swallowed paths are the ADR 0061
+        # §2 contract — "generation chunks" -> empty reply, and
+        # GraphRecursionError -> partial text; all other handlers
+        # stash the partial and re-raise.
+        _reraise_chat_value_error(exc, rec, parts, label)
+        return False
+    except asyncio.CancelledError:
+        _stash_partial(rec, parts)
+        raise
+    except GraphRecursionError:
+        logger.warning("chat agent hit %s supersteps; returning partial", _RECURSION_LIMIT)
+        return False
+    except LlmProviderError:
+        _stash_partial(rec, parts)
+        raise
+    except Exception as exc:
+        _stash_partial(rec, parts)
+        raise map_lc_error(exc, model=label) from exc
+    return True
+
+
+def _chat_stream_text(
+    final_messages: Sequence[Any], parts: list[str], *, stream_done: bool
+) -> str:
+    last_ai = _last_ai(final_messages)
+    if stream_done and last_ai is not None and isinstance(last_ai.content, str):
+        return last_ai.content
+    # Aborted stream (cancel / recursion cap) — the committed
+    # snapshot lags the streamed deltas; the partial text is
+    # everything that was emitted.
+    return "".join(parts)
 
 
 async def _stream_chat_reply_lc(
@@ -444,7 +557,7 @@ async def _stream_chat_reply_lc(
             config={"recursion_limit": _RECURSION_LIMIT},
         )
         try:
-            await _consume_agent_stream(
+            stream_done = await _drive_chat_stream(
                 agen,
                 rec=rec,
                 usage=usage,
@@ -453,29 +566,8 @@ async def _stream_chat_reply_lc(
                 session_id=session_id,
                 final_messages=final_messages,
                 acc_box=acc_box,
+                label=label,
             )
-            stream_done = True
-        except ValueError as exc:
-            # BaseChatModel.astream raises when a round yields zero
-            # chunks — treat as an empty reply, not a provider error.
-            # audit-allow(ERR-01): the two swallowed paths are the ADR 0061
-            # §2 contract — "generation chunks" -> empty reply, and
-            # GraphRecursionError -> partial text; all other handlers
-            # stash the partial and re-raise.
-            if "generation chunks" not in str(exc):
-                _stash_partial(rec, parts)
-                raise map_lc_error(exc, model=label) from exc
-        except asyncio.CancelledError:
-            _stash_partial(rec, parts)
-            raise
-        except GraphRecursionError:
-            logger.warning("chat agent hit %s supersteps; returning partial", _RECURSION_LIMIT)
-        except LlmProviderError:
-            _stash_partial(rec, parts)
-            raise
-        except Exception as exc:
-            _stash_partial(rec, parts)
-            raise map_lc_error(exc, model=label) from exc
         finally:
             await aclose_stream(agen)
             # Runs on cancel/error too (ADR 0061 §2) — on an aborted
@@ -491,15 +583,9 @@ async def _stream_chat_reply_lc(
                 rec.set_usage(usage)
         if session_id:
             await _publish_deltas(session_id, pending, force=True)
-        last_ai = _last_ai(final_messages)
-        if stream_done and last_ai is not None and isinstance(last_ai.content, str):
-            output: str = last_ai.content
-        else:
-            # Aborted stream (cancel / recursion cap) — the committed
-            # snapshot lags the streamed deltas; the partial text is
-            # everything that was emitted.
-            output = "".join(parts)
-        text = output.strip()
+        text = _chat_stream_text(
+            final_messages, parts, stream_done=stream_done
+        ).strip()
         rec.response_text = text or None
     return text or None
 
@@ -560,12 +646,22 @@ async def run_lc_tool_loop(
     except Exception as exc:
         raise map_lc_error(exc, model=model_label(chat)) from exc
     messages = list(result.get("messages") or [])
+    _record_loop_usage(chat, system, user_prompt, messages, rec)
+    return _coerce_loop_output(result, messages, out_type)
+
+
+def _record_loop_usage(
+    chat: BaseChatModel,
+    system: str,
+    user_prompt: str,
+    messages: list[Any],
+    rec: LlmCallRecordBuilder,
+) -> None:
     usage: dict[str, int] = {}
     for message in messages:
         message_usage = getattr(message, "usage_metadata", None)
         if message_usage:
             _merge_lc_usage(usage, message_usage)
-    ai_replies = [m for m in messages if isinstance(m, AIMessage)]
     prompt_messages, completions = _estimate_prompt_and_completions(
         system, user_prompt, messages, None
     )
@@ -574,11 +670,17 @@ async def run_lc_tool_loop(
     )
     if usage:
         rec.set_usage(usage)
+
+
+def _coerce_loop_output(
+    result: dict[str, Any], messages: list[Any], out_type: type[OutT]
+) -> OutT | None:
     parsed = result.get("structured_response")
     if isinstance(parsed, out_type):
         return parsed
     if parsed is not None:
         return out_type.model_validate(omit_nulls(dict(parsed)))
+    ai_replies = [m for m in messages if isinstance(m, AIMessage)]
     last_ai = ai_replies[-1] if ai_replies else None
     return _structured_from_text(out_type, getattr(last_ai, "content", "") if last_ai else "")
 

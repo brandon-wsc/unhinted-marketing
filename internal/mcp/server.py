@@ -212,6 +212,24 @@ async def dispatch(ctx: McpContext, body: Any) -> dict | None:
     return await _dispatch_one(ctx, body)
 
 
+def _parse_tool_args(
+    tool: Any, arguments: Any, rpc_id: Any
+) -> tuple[Any, dict | None]:
+    if tool.args_model is None:
+        return None, None
+    try:
+        return tool.args_model.model_validate(arguments), None
+    except ValidationError as exc:
+        return None, _rpc_error(rpc_id, RPC_INVALID_PARAMS, f"Invalid arguments: {exc}")
+
+
+async def _call_tool(ctx: McpContext, name_str: str, tool: Any, args: Any) -> Any:
+    await _check_grant_rate(ctx, name_str)
+    if args is None:
+        return await tool.handler(ctx)
+    return await tool.handler(ctx, args)
+
+
 async def _invoke_tool(
     ctx: McpContext, rpc_id: Any, params: dict[str, Any], name: Any, tool: Any
 ) -> dict:
@@ -221,20 +239,12 @@ async def _invoke_tool(
         raise insufficient_scope(required_scope)
 
     arguments = params.get("arguments") or {}
-    if tool.args_model is not None:
-        try:
-            args = tool.args_model.model_validate(arguments)
-        except ValidationError as exc:
-            return _rpc_error(rpc_id, RPC_INVALID_PARAMS, f"Invalid arguments: {exc}")
-    else:
-        args = None
+    args, error = _parse_tool_args(tool, arguments, rpc_id)
+    if error is not None:
+        return error
 
     try:
-        await _check_grant_rate(ctx, name_str)
-        if args is None:
-            data = await tool.handler(ctx)
-        else:
-            data = await tool.handler(ctx, args)
+        data = await _call_tool(ctx, name_str, tool, args)
     except ToolRefusal as exc:
         return _tool_error_result(
             rpc_id, exc.reason, exc.message, params.get("arguments", {}).get("session_id")
@@ -249,6 +259,16 @@ async def _invoke_tool(
     return _tool_result(rpc_id, data)
 
 
+def _builtin_rpc(rpc_id: Any, method: Any, params: dict[str, Any]) -> dict | None:
+    if method == "initialize":
+        return _rpc_result(rpc_id, _initialize_result(params))
+    if method == "ping":
+        return _rpc_result(rpc_id, {})
+    if method == "tools/list":
+        return _rpc_result(rpc_id, _tools_list())
+    return None
+
+
 async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
     if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
         return _rpc_error(None, RPC_INVALID_REQUEST, "Expected a JSON-RPC 2.0 request")
@@ -258,12 +278,9 @@ async def _dispatch_one(ctx: McpContext, body: Any) -> dict | None:
 
     if rpc_id is None:
         return None  # notification — never answered
-    if method == "initialize":
-        return _rpc_result(rpc_id, _initialize_result(params))
-    if method == "ping":
-        return _rpc_result(rpc_id, {})
-    if method == "tools/list":
-        return _rpc_result(rpc_id, _tools_list())
+    builtin = _builtin_rpc(rpc_id, method, params)
+    if builtin is not None:
+        return builtin
     if method != "tools/call":
         return _rpc_error(rpc_id, RPC_METHOD_NOT_FOUND, f"Unknown method: {method}")
 

@@ -110,44 +110,61 @@ async def _load_context(
     return slim
 
 
-async def _rank_trends(
-    db: Any, payload: dict[str, Any], company: dict[str, Any], update: dict[str, Any]
+def _apply_signal_rank(
+    parsed: TrendRank | None,
+    ranked_ids: list[Any],
+    update: dict[str, Any],
+    ranked_rows: list[Any],
 ) -> None:
-    """Port of ``trend_searcher`` — prefer research_signals, else PG(+handoff)."""
+    update["source_signal_ids"] = ranked_ids
+    update["ranked_signals"] = ranked_rows
+    if parsed and parsed.notes:
+        update["trend_notes"] = parsed.notes
+
+
+async def _rank_prior_signals(
+    payload: dict[str, Any], company: dict[str, Any], update: dict[str, Any]
+) -> None:
     user = str(payload.get("user_request") or "")
     signals_trusted = payload.get("signals_trusted")
     prior = list(payload.get("research_signals") or [])
-    if prior:
-        signals_payload = prior[:20]
-        ranked_ids = [s["signal_id"] for s in signals_payload if s.get("signal_id")][:8]
-        parsed: TrendRank | None = await H.run_typed(
-            "trend_searcher",
-            prompts.TREND_SEARCH,
-            json.dumps(
-                {
-                    "company": company,
-                    "user_request": user,
-                    "signals": signals_payload,
-                    "signals_trusted": signals_trusted,
-                },
-                ensure_ascii=False,
-            ),
-            TrendRank,
-            _trend_override,
-        )
-        valid = {s["signal_id"] for s in signals_payload if s.get("signal_id")}
-        if parsed and parsed.ranked_signal_ids:
-            ranked_ids = [sid for sid in parsed.ranked_signal_ids if sid in valid][:8]
-        order = {sid: i for i, sid in enumerate(ranked_ids)}
-        update["source_signal_ids"] = ranked_ids
-        update["ranked_signals"] = sorted(
+    signals_payload = prior[:20]
+    ranked_ids = [s["signal_id"] for s in signals_payload if s.get("signal_id")][:8]
+    parsed: TrendRank | None = await H.run_typed(
+        "trend_searcher",
+        prompts.TREND_SEARCH,
+        json.dumps(
+            {
+                "company": company,
+                "user_request": user,
+                "signals": signals_payload,
+                "signals_trusted": signals_trusted,
+            },
+            ensure_ascii=False,
+        ),
+        TrendRank,
+        _trend_override,
+    )
+    valid = {s["signal_id"] for s in signals_payload if s.get("signal_id")}
+    if parsed and parsed.ranked_signal_ids:
+        ranked_ids = [sid for sid in parsed.ranked_signal_ids if sid in valid][:8]
+    order = {sid: i for i, sid in enumerate(ranked_ids)}
+    _apply_signal_rank(
+        parsed,
+        ranked_ids,
+        update,
+        sorted(
             [s for s in signals_payload if s.get("signal_id") in order],
             key=lambda s: order[str(s["signal_id"])],
-        )
-        if parsed and parsed.notes:
-            update["trend_notes"] = parsed.notes
-        return
+        ),
+    )
 
+
+async def _rank_catalog_signals(
+    db: Any, payload: dict[str, Any], company: dict[str, Any], update: dict[str, Any]
+) -> None:
+    user = str(payload.get("user_request") or "")
+    signals_trusted = payload.get("signals_trusted")
     signals = await list_top_signals(db, limit=20, region="HK")
     handoff_ids = [
         str(sid) for sid in (payload.get("handoff_signal_ids") or []) if sid
@@ -183,12 +200,27 @@ async def _rank_trends(
     else:
         ranked_ids = [s.signal_id for s in signals[:5]]
     order = {sid: i for i, sid in enumerate(ranked_ids)}
-    update["source_signal_ids"] = ranked_ids
-    update["ranked_signals"] = ingest_mod.signal_row_dicts(
-        sorted([s for s in signals if s.signal_id in order], key=lambda s: order[s.signal_id])
+    _apply_signal_rank(
+        parsed,
+        ranked_ids,
+        update,
+        ingest_mod.signal_row_dicts(
+            sorted(
+                [s for s in signals if s.signal_id in order],
+                key=lambda s: order[s.signal_id],
+            )
+        ),
     )
-    if parsed and parsed.notes:
-        update["trend_notes"] = parsed.notes
+
+
+async def _rank_trends(
+    db: Any, payload: dict[str, Any], company: dict[str, Any], update: dict[str, Any]
+) -> None:
+    """Port of ``trend_searcher`` — prefer research_signals, else PG(+handoff)."""
+    if list(payload.get("research_signals") or []):
+        await _rank_prior_signals(payload, company, update)
+        return
+    await _rank_catalog_signals(db, payload, company, update)
 
 
 def _product_queries(research: dict[str, Any], user: str) -> list[str]:

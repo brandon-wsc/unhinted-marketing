@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -595,6 +595,26 @@ async def get_latest_questions(
     )
 
 
+def _append_history_signals(signal_ids: list[str], question: dict[str, Any]) -> None:
+    for sid in question.get("source_signal_ids") or []:
+        if sid and str(sid) not in signal_ids:
+            signal_ids.append(str(sid))
+
+
+def _question_history_lists(batches: list[Any]) -> dict[str, list[str]]:
+    texts: list[str] = []
+    signal_ids: list[str] = []
+    for batch in batches:
+        for q in batch or []:
+            if not isinstance(q, dict):
+                continue
+            text = (q.get("text") or "").strip()
+            if text:
+                texts.append(text)
+            _append_history_signals(signal_ids, q)
+    return {"texts": texts, "signal_ids": signal_ids}
+
+
 async def list_recent_question_history(
     db: AsyncSession, company_id: uuid.UUID, *, days: int, skip_latest: bool = False
 ) -> dict[str, list[str]]:
@@ -612,19 +632,7 @@ async def list_recent_question_history(
     batches = list(result.all())
     if skip_latest and batches:
         batches = batches[1:]
-    texts: list[str] = []
-    signal_ids: list[str] = []
-    for batch in batches:
-        for q in batch or []:
-            if not isinstance(q, dict):
-                continue
-            text = (q.get("text") or "").strip()
-            if text:
-                texts.append(text)
-            for sid in q.get("source_signal_ids") or []:
-                if sid and str(sid) not in signal_ids:
-                    signal_ids.append(str(sid))
-    return {"texts": texts, "signal_ids": signal_ids}
+    return _question_history_lists(batches)
 
 
 async def get_question_item(
@@ -945,6 +953,36 @@ async def list_session_attachments(db: AsyncSession, session_id: uuid.UUID) -> l
     return list((await db.scalars(stmt)).all())
 
 
+async def _release_one_attachment(
+    db: AsyncSession,
+    row: Attachment,
+    session_id: uuid.UUID,
+    keys: list[str],
+    transcript_key: Callable[[uuid.UUID | str], str],
+) -> None:
+    if row.owner_scope != "session":
+        # Saved/library rows survive; detach so the FK cascade spares them.
+        if row.session_id == session_id:
+            row.session_id = None
+        return
+    other_refs = await db.scalar(
+        select(func.count())
+        .select_from(AttachmentSession)
+        .where(
+            AttachmentSession.attachment_id == row.id,
+            AttachmentSession.session_id != session_id,
+        )
+    )
+    if other_refs:
+        # Shared by fork(s) — detach so the session FK cascade spares it.
+        if row.session_id == session_id:
+            row.session_id = None
+        return
+    keys.append(row.object_key)
+    keys.append(transcript_key(row.id))
+    await db.delete(row)
+
+
 async def release_session_attachments(db: AsyncSession, session_id: uuid.UUID) -> list[str]:
     """ADR 0047 §13 GC — run BEFORE the session row is deleted.
 
@@ -974,27 +1012,7 @@ async def release_session_attachments(db: AsyncSession, session_id: uuid.UUID) -
     rows = await db.scalars(select(Attachment).where(Attachment.id.in_(attachment_ids)))
     keys: list[str] = []
     for row in rows:
-        if row.owner_scope != "session":
-            # Saved/library rows survive; detach so the FK cascade spares them.
-            if row.session_id == session_id:
-                row.session_id = None
-            continue
-        other_refs = await db.scalar(
-            select(func.count())
-            .select_from(AttachmentSession)
-            .where(
-                AttachmentSession.attachment_id == row.id,
-                AttachmentSession.session_id != session_id,
-            )
-        )
-        if other_refs:
-            # Shared by fork(s) — detach so the session FK cascade spares it.
-            if row.session_id == session_id:
-                row.session_id = None
-        else:
-            keys.append(row.object_key)
-            keys.append(attachment_transcript_key(row.id))
-            await db.delete(row)
+        await _release_one_attachment(db, row, session_id, keys, attachment_transcript_key)
     await db.flush()
     return keys
 

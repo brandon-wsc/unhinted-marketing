@@ -403,6 +403,13 @@ def _require_professional_ig(me_payload: dict[str, Any], granted_scopes: list[st
     return ig_user_id
 
 
+def _long_lived_expires_at(long_payload: dict[str, Any]) -> datetime | None:
+    raw_expires_in = long_payload.get("expires_in")
+    if isinstance(raw_expires_in, (int, float)):
+        return datetime.now(UTC) + timedelta(seconds=float(raw_expires_in))
+    return None
+
+
 async def _exchange_ig_user_token(
     fields: dict[str, str], code: str
 ) -> tuple[str, datetime | None, list[str], str]:
@@ -439,10 +446,7 @@ async def _exchange_ig_user_token(
         access_token = str(long_payload.get("access_token") or "")
         if not access_token:
             raise MetaOAuthError("meta_oauth_exchange_failed")
-        expires_at: datetime | None = None
-        raw_expires_in = long_payload.get("expires_in")
-        if isinstance(raw_expires_in, (int, float)):
-            expires_at = datetime.now(UTC) + timedelta(seconds=float(raw_expires_in))
+        expires_at = _long_lived_expires_at(long_payload)
 
         me_resp = await client.get(
             ME_URL.format(version=_graph_version()),
@@ -519,6 +523,28 @@ async def exchange_code(
     )
 
 
+def _require_relay_snapshot(snap: InstanceSnapshot) -> None:
+    if snap.meta_oauth_mode != "relay":
+        raise MetaOAuthError("meta_oauth_mode_unavailable")
+    if not snap.meta_oauth_relay_secret:
+        # ADR 0034 — no shared secret, no way to prove ourselves to the relay.
+        raise MetaOAuthError("meta_oauth_not_configured")
+
+
+def _relay_ticket_payload(resp: httpx.Response) -> dict[str, Any]:
+    if resp.status_code == 404:
+        raise MetaOAuthError("meta_oauth_relay_ticket_expired")
+    if not resp.is_success:
+        raise MetaOAuthError("meta_oauth_exchange_failed")
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    return payload
+
+
 async def redeem_relay_ticket(
     db: AsyncSession,
     *,
@@ -538,11 +564,7 @@ async def redeem_relay_ticket(
     from internal.instance.config import get_snapshot
 
     snap = get_snapshot()
-    if snap.meta_oauth_mode != "relay":
-        raise MetaOAuthError("meta_oauth_mode_unavailable")
-    if not snap.meta_oauth_relay_secret:
-        # ADR 0034 — no shared secret, no way to prove ourselves to the relay.
-        raise MetaOAuthError("meta_oauth_not_configured")
+    _require_relay_snapshot(snap)
     parsed = parse_relay_state(state)
     if parsed is None:
         raise MetaOAuthError("meta_oauth_invalid_state")
@@ -557,16 +579,7 @@ async def redeem_relay_ticket(
                 "sig": relay_ticket_signature(snap.meta_oauth_relay_secret, ticket)
             },
         )
-    if resp.status_code == 404:
-        raise MetaOAuthError("meta_oauth_relay_ticket_expired")
-    if not resp.is_success:
-        raise MetaOAuthError("meta_oauth_exchange_failed")
-    try:
-        payload = resp.json()
-    except ValueError:
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = _relay_ticket_payload(resp)
     access_token, ig_user_id, expires_at, missing_scopes = _relay_ticket_fields(payload, snap)
 
     return await _persist_token_result(
@@ -633,14 +646,7 @@ def _b64url_decode(raw: str) -> bytes:
     return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
 
 
-def parse_signed_request(raw: str, secret: str) -> dict[str, Any] | None:
-    """Verify a Meta ``signed_request`` (``<b64url sig>.<b64url json>``).
-
-    The signature is HMAC-SHA256 over the payload segment keyed by the app
-    secret — it is the only auth these unauthenticated endpoints get.
-    """
-    if not raw or not secret:
-        return None
+def _verified_signed_payload(raw: str, secret: str) -> dict[str, Any] | None:
     sig_b64, sep, payload_b64 = raw.partition(".")
     if not sep or not sig_b64 or not payload_b64:
         return None
@@ -658,6 +664,17 @@ def parse_signed_request(raw: str, secret: str) -> dict[str, Any] | None:
     if not hmac.compare_digest(sig, expected):
         return None
     return payload
+
+
+def parse_signed_request(raw: str, secret: str) -> dict[str, Any] | None:
+    """Verify a Meta ``signed_request`` (``<b64url sig>.<b64url json>``).
+
+    The signature is HMAC-SHA256 over the payload segment keyed by the app
+    secret — it is the only auth these unauthenticated endpoints get.
+    """
+    if not raw or not secret:
+        return None
+    return _verified_signed_payload(raw, secret)
 
 
 async def _disconnect_ig_user(db: AsyncSession, ig_user_id: str) -> int:

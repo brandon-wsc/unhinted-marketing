@@ -27,6 +27,7 @@ import contextlib
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -45,7 +46,7 @@ from internal.jobs.queue import (
 from internal.memory import wake
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,9 +112,9 @@ def _serialize_job(
     )
 
 
-def _job_from_fields(
-    stream_id: str, fields: Mapping[Any, Any]
-) -> QueuedJob | None:
+def _job_from_fields(stream_id: str, fields: object) -> QueuedJob | None:
+    if not isinstance(fields, Mapping):
+        return None
     try:
         raw = fields.get("job", fields.get(b"job"))
         if raw is None:
@@ -154,6 +155,144 @@ def _matches_questions_scope(
         job.kind == KIND_QUESTIONS
         and str(job.payload.get("company_id")) == str(company_id)
         and job.id != str(exclude_job_id or "")
+    )
+
+
+_NOGROUP = object()
+
+
+async def _xread_claim(
+    queue: RedisJobQueue,
+    client: aioredis.Redis,
+    worker_id: str,
+    read_i: int,
+    block_ms: int,
+) -> object:
+    try:
+        return await client.xreadgroup(
+            _GROUP,
+            worker_id,
+            {_STREAM: ">"},
+            count=1,
+            # block=None issues a plain non-blocking read (block=0
+            # would block forever — Redis semantics).
+            block=block_ms if read_i == 0 else None,
+        )
+    except aioredis.ResponseError as exc:
+        if "NOGROUP" in str(exc):
+            await queue._ensure_group(client)
+            return _NOGROUP
+        raise
+
+
+async def _dead_letter_entry(
+    queue: RedisJobQueue,
+    client: aioredis.Redis,
+    mid: str,
+    fields: object,
+) -> None:
+    # Poison entry — DLQ it so it cannot loop forever.
+    raw = fields.get("job", fields.get(b"job")) if isinstance(fields, dict) else None
+    text = raw.decode() if isinstance(raw, bytes) else str(raw or mid)
+    await client.xadd(_STREAM_DLQ, {"job": text})
+    await queue._drop_stream_entry(client, mid)
+
+
+async def _defer_gated_questions(
+    queue: RedisJobQueue,
+    client: aioredis.Redis,
+    job: QueuedJob,
+    mid: str,
+) -> None:
+    # Cap saturated (or paused): defer this entry and keep
+    # draining — other kinds behind it must not stall.
+    ref = job.backend_ref
+    entry = ref.get("entry") if isinstance(ref, dict) else None
+    if entry is not None:
+        await queue._defer_entry(client, str(entry), _GATE_RETRY_DELAY_MS)
+    await queue._drop_stream_entry(client, mid)
+
+
+async def _claim_one(
+    queue: RedisJobQueue,
+    client: aioredis.Redis,
+    mid: str,
+    fields: object,
+    now_ms: int,
+) -> tuple[QueuedJob | None, bool]:
+    job = _job_from_fields(mid, fields or {})
+    if job is None:
+        await _dead_letter_entry(queue, client, mid, fields)
+        return None, False
+    if job.kind == KIND_QUESTIONS and not await queue._try_questions_gate(
+        client, now_ms, job.id
+    ):
+        await _defer_gated_questions(queue, client, job, mid)
+        return None, True
+    return job, False
+
+
+async def _scan_claim_messages(
+    queue: RedisJobQueue,
+    client: aioredis.Redis,
+    messages: Sequence[tuple[object, object]] | None,
+    now_ms: int,
+    due_in: float,
+) -> tuple[QueuedJob | None, float, bool]:
+    for raw_mid, fields in messages or []:
+        mid = raw_mid.decode() if isinstance(raw_mid, bytes) else str(raw_mid)
+        job, blocked = await _claim_one(queue, client, mid, fields, now_ms)
+        if job is not None:
+            return job, due_in, False
+        if blocked:
+            return None, min(due_in, _GATE_RETRY_DELAY_MS / 1000), True
+    return None, due_in, False
+
+
+async def _take_claim(
+    queue: RedisJobQueue,
+    client: aioredis.Redis,
+    entries: object,
+    now_ms: int,
+    due_in: float,
+) -> tuple[QueuedJob | None, float]:
+    items: Any = entries.items() if isinstance(entries, dict) else entries
+    for _stream, messages in items:
+        job, due_in, blocked = await _scan_claim_messages(
+            queue, client, messages, now_ms, due_in
+        )
+        if job is not None:
+            return job, due_in
+        if blocked:
+            break
+    return None, due_in
+
+
+async def _stream_pending_idle(client: aioredis.Redis) -> dict[str, float]:
+    pending_idle: dict[str, float] = {}
+    with contextlib.suppress(aioredis.ResponseError):
+        for info in await client.xpending_range(
+            _STREAM, _GROUP, min="-", max="+", count=1000
+        ):
+            mid = info["message_id"]
+            pending_idle[mid.decode() if isinstance(mid, bytes) else str(mid)] = float(
+                info["time_since_delivered"]
+            )
+    return pending_idle
+
+
+def _delayed_matches_questions(
+    raw: object, company_id: uuid.UUID, exclude_job_id: uuid.UUID | None
+) -> bool:
+    text = raw.decode() if isinstance(raw, bytes) else str(raw)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return False
+    return (
+        data.get("kind") == KIND_QUESTIONS
+        and str((data.get("payload") or {}).get("company_id")) == str(company_id)
+        and data.get("id") != str(exclude_job_id or "")
     )
 
 
@@ -268,64 +407,14 @@ class RedisJobQueue:
 
         block_ms = max(1000, min(int(poll * 1000), 15000))
         for read_i in range(_CLAIM_MAX_READS):
-            try:
-                entries = await client.xreadgroup(
-                    _GROUP,
-                    worker_id,
-                    {_STREAM: ">"},
-                    count=1,
-                    # block=None issues a plain non-blocking read (block=0
-                    # would block forever — Redis semantics).
-                    block=block_ms if read_i == 0 else None,
-                )
-            except aioredis.ResponseError as exc:
-                if "NOGROUP" in str(exc):
-                    await self._ensure_group(client)
-                    return None, due_in
-                raise
+            entries = await _xread_claim(self, client, worker_id, read_i, block_ms)
+            if entries is _NOGROUP:
+                return None, due_in
             if not entries:
                 break
-            gate_blocked = False
-            items: Any = entries.items() if isinstance(entries, dict) else entries
-            for _stream, messages in items:
-                for raw_mid, fields in messages or []:
-                    mid = (
-                        raw_mid.decode() if isinstance(raw_mid, bytes) else str(raw_mid)
-                    )
-                    job = _job_from_fields(mid, fields or {})
-                    if job is None:
-                        # Poison entry — DLQ it so it cannot loop forever.
-                        raw = (
-                            fields.get("job", fields.get(b"job"))
-                            if isinstance(fields, dict)
-                            else None
-                        )
-                        text = (
-                            raw.decode()
-                            if isinstance(raw, bytes)
-                            else str(raw or mid)
-                        )
-                        await client.xadd(_STREAM_DLQ, {"job": text})
-                        await self._drop_stream_entry(client, mid)
-                        continue
-                    if job.kind == KIND_QUESTIONS and not await self._try_questions_gate(
-                        client, now_ms, job.id
-                    ):
-                        # Cap saturated (or paused): defer this entry and keep
-                        # draining — other kinds behind it must not stall.
-                        ref = job.backend_ref
-                        entry = ref.get("entry") if isinstance(ref, dict) else None
-                        if entry is not None:
-                            await self._defer_entry(
-                                client, str(entry), _GATE_RETRY_DELAY_MS
-                            )
-                        await self._drop_stream_entry(client, mid)
-                        due_in = min(due_in, _GATE_RETRY_DELAY_MS / 1000)
-                        gate_blocked = True
-                        break
-                    return job, due_in
-                if gate_blocked:
-                    break
+            job, due_in = await _take_claim(self, client, entries, now_ms, due_in)
+            if job is not None:
+                return job, due_in
         return None, due_in
 
     async def _release_questions_gate(
@@ -458,15 +547,7 @@ class RedisJobQueue:
         exclude_job_id: uuid.UUID | None = None,
     ) -> bool:
         client = _require_redis()
-        pending_idle: dict[str, float] = {}
-        with contextlib.suppress(aioredis.ResponseError):
-            for info in await client.xpending_range(
-                _STREAM, _GROUP, min="-", max="+", count=1000
-            ):
-                mid = info["message_id"]
-                pending_idle[mid.decode() if isinstance(mid, bytes) else str(mid)] = (
-                    float(info["time_since_delivered"])
-                )
+        pending_idle = await _stream_pending_idle(client)
         for raw_mid, fields in await client.xrange(_STREAM, count=1000) or []:
             mid = raw_mid.decode() if isinstance(raw_mid, bytes) else str(raw_mid)
             job = _job_from_fields(mid, fields or {})
@@ -479,16 +560,6 @@ class RedisJobQueue:
             if idle is None or idle <= _LEASE_MS:
                 return True
         for raw in await client.zrange(_DELAYED, 0, -1):
-            text = raw.decode() if isinstance(raw, bytes) else str(raw)
-            try:
-                data = json.loads(text)
-            except json.JSONDecodeError:
-                continue
-            if (
-                data.get("kind") == KIND_QUESTIONS
-                and str((data.get("payload") or {}).get("company_id"))
-                == str(company_id)
-                and data.get("id") != str(exclude_job_id or "")
-            ):
+            if _delayed_matches_questions(raw, company_id, exclude_job_id):
                 return True
         return False

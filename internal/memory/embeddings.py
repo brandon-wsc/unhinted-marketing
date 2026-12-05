@@ -100,6 +100,28 @@ def _get_model() -> Any | None:
     return _model
 
 
+def _vectors_for_cleaned(
+    model: Any, texts: list[str], cleaned: list[str]
+) -> list[list[float] | None]:
+    # Preserve alignment: embed only non-empty; fill None for empty.
+    indexed = [(i, t) for i, t in enumerate(cleaned) if t]
+    if not indexed:
+        return [None] * len(texts)
+    vectors = list(model.embed([t for _, t in indexed]))
+    out: list[list[float] | None] = [None] * len(texts)
+    for (i, _), raw in zip(indexed, vectors, strict=True):
+        vec = [float(x) for x in raw]
+        if len(vec) != EMBEDDING_DIM:
+            logger.warning(
+                "Unexpected embedding dim=%s expected=%s — dropping",
+                len(vec),
+                EMBEDDING_DIM,
+            )
+            continue
+        out[i] = vec
+    return out
+
+
 def embed_texts(texts: list[str]) -> list[list[float] | None]:
     """Embed documents; returns one vector (or None) per input. Never raises."""
     if not texts:
@@ -111,23 +133,7 @@ def embed_texts(texts: list[str]) -> list[list[float] | None]:
     if model is None:
         return [None] * len(texts)
     try:
-        # Preserve alignment: embed only non-empty; fill None for empty.
-        indexed = [(i, t) for i, t in enumerate(cleaned) if t]
-        if not indexed:
-            return [None] * len(texts)
-        vectors = list(model.embed([t for _, t in indexed]))
-        out: list[list[float] | None] = [None] * len(texts)
-        for (i, _), raw in zip(indexed, vectors, strict=True):
-            vec = [float(x) for x in raw]
-            if len(vec) != EMBEDDING_DIM:
-                logger.warning(
-                    "Unexpected embedding dim=%s expected=%s — dropping",
-                    len(vec),
-                    EMBEDDING_DIM,
-                )
-                continue
-            out[i] = vec
-        return out
+        return _vectors_for_cleaned(model, texts, cleaned)
     except Exception:
         logger.exception("Product embed_texts failed")
         return [None] * len(texts)

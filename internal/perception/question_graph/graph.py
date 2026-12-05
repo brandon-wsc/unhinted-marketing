@@ -28,14 +28,18 @@ _compiled_graph: Any | None = None
 _STEP_SEQ = {name: i + 1 for i, (name, _fn) in enumerate(N.PIPELINE)}
 
 
+def _summarize_list(value: list[Any], *, depth: int) -> Any:
+    if value and isinstance(value[0], dict) and "signal_id" in value[0]:
+        return [str(v.get("signal_id")) for v in value[:20]]
+    if value and isinstance(value[0], dict) and "text" in value[0]:
+        return [str(v.get("text"))[:120] for v in value[:20]]
+    return value[:20] if depth else f"list[{len(value)}]"
+
+
 def _summarize(value: Any, *, depth: int = 0) -> Any:
     """Small JSON-safe summary for step I/O records."""
     if isinstance(value, list):
-        if value and isinstance(value[0], dict) and "signal_id" in value[0]:
-            return [str(v.get("signal_id")) for v in value[:20]]
-        if value and isinstance(value[0], dict) and "text" in value[0]:
-            return [str(v.get("text"))[:120] for v in value[:20]]
-        return value[:20] if depth else f"list[{len(value)}]"
+        return _summarize_list(value, depth=depth)
     if isinstance(value, dict):
         if depth >= 1:
             return f"dict[{len(value)}]"

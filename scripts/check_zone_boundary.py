@@ -42,6 +42,10 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -205,18 +209,8 @@ class _Checker:
         # Marker suppresses on the offending line, or in a comment block
         # directly above it (scan up while lines are comments or blank).
         for n in linenos:
-            if self._marked(n):
+            if self._marked(n) or _marked_above(self.lines, n - 1, self._marked):
                 return True
-            line_no = n - 1
-            while 0 < line_no <= len(self.lines):
-                text = self.lines[line_no - 1].strip()
-                if not text:
-                    break
-                if self._marked(line_no):
-                    return True
-                if not text.startswith("#"):
-                    break
-                line_no -= 1
         return False
 
     def add(self, line: int, rule: str, message: str) -> None:
@@ -238,22 +232,14 @@ class _Checker:
         module = _resolve_module(node, file_pkg)
         for alias in node.names:
             if alias.name == "*":
-                if module in (REPOS, SCHEMAS_TOOLS) and not self.allowed(node.lineno):
-                    self.add(
-                        node.lineno,
-                        "R2",
-                        f"star import from {module} hides symbol names — name the imports",
-                    )
+                _flag_star_import(self, node, module)
                 continue
             self._check_imported_name(node, module, alias)
         # Module-alias binding — `from internal.memory import repos` and
         # `from schemas import tools` bind the module under a local name;
         # call sites are checked in check_call.
         for alias in node.names:
-            if module == "internal.memory" and alias.name == "repos":
-                self.module_bindings[alias.asname or "repos"] = REPOS
-            elif module == "schemas" and alias.name == "tools":
-                self.module_bindings[alias.asname or "tools"] = SCHEMAS_TOOLS
+            _record_module_binding(self.module_bindings, module, alias)
 
     def _check_imported_name(self, node: ast.ImportFrom, module: str, alias: ast.alias) -> None:
         full = f"{module}.{alias.name}" if module else alias.name
@@ -345,6 +331,35 @@ class _Checker:
                 f"{recv_name}.{func.attr}(...) is a raw ORM write — reads/writes go through "
                 "internal.memory.repos so commit-class names stay visible to the gate",
             )
+
+
+def _marked_above(lines: list[str], line_no: int, marked: Callable[[int], bool]) -> bool:
+    while 0 < line_no <= len(lines):
+        text = lines[line_no - 1].strip()
+        if not text:
+            return False
+        if marked(line_no):
+            return True
+        if not text.startswith("#"):
+            return False
+        line_no -= 1
+    return False
+
+
+def _flag_star_import(checker: _Checker, node: ast.ImportFrom, module: str) -> None:
+    if module in (REPOS, SCHEMAS_TOOLS) and not checker.allowed(node.lineno):
+        checker.add(
+            node.lineno,
+            "R2",
+            f"star import from {module} hides symbol names — name the imports",
+        )
+
+
+def _record_module_binding(bindings: dict[str, str], module: str, alias: ast.alias) -> None:
+    if module == "internal.memory" and alias.name == "repos":
+        bindings[alias.asname or "repos"] = REPOS
+    elif module == "schemas" and alias.name == "tools":
+        bindings[alias.asname or "tools"] = SCHEMAS_TOOLS
 
 
 def check_source(source: str, filename: str) -> list[Finding]:

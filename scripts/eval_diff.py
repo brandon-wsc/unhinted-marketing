@@ -204,12 +204,7 @@ def _fmt_models(models: Any) -> str:
     return ", ".join(str(m) for m in models)
 
 
-def _print(
-    deltas: dict[str, Any],
-    failures: list[str],
-    warnings: list[str] | None = None,
-) -> None:
-    models = deltas.get("models") or {}
+def _print_model_note(models: dict[str, Any]) -> None:
     if models.get("changed"):
         print(
             f"MODEL CHANGED: {_fmt_models(models.get('baseline'))}"
@@ -221,6 +216,9 @@ def _print(
         which = "baseline" if models.get("latest") else "latest"
         print(f"note: {which} predates models_used — model guard skipped")
         print()
+
+
+def _print_metrics(deltas: dict[str, Any]) -> None:
     print(f"{'metric':<14} {'baseline':>10} {'latest':>10} {'delta':>10}")
     print("-" * 48)
     for key, row in deltas["metrics"].items():
@@ -236,11 +234,16 @@ def _print(
             f"{'status_counts':<14} {_fmt_counts(status.get('baseline')):>10}"
             f" {_fmt_counts(status.get('latest')):>10}"
         )
+
+
+def _print_id_lists(deltas: dict[str, Any]) -> None:
     for label in ("regressions", "fixed", "added", "dropped"):
         ids = deltas[label]
         if ids:
             print(f"\n{label}: {', '.join(ids)}")
-    print()
+
+
+def _print_findings(warnings: list[str] | None, failures: list[str]) -> None:
     if warnings:
         print("WARNINGS (downgraded — model changed):")
         for line in warnings:
@@ -251,6 +254,18 @@ def _print(
             print(f"  - {line}")
     else:
         print("no regression past thresholds")
+
+
+def _print(
+    deltas: dict[str, Any],
+    failures: list[str],
+    warnings: list[str] | None = None,
+) -> None:
+    _print_model_note(deltas.get("models") or {})
+    _print_metrics(deltas)
+    _print_id_lists(deltas)
+    print()
+    _print_findings(warnings, failures)
 
 
 def main(argv: list[str] | None = None) -> int:

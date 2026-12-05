@@ -140,14 +140,7 @@ def capability_from_item(item: dict[str, Any], model_id: str) -> tuple[Capabilit
     return infer_capability(model_id)
 
 
-def _capability_from_architecture(arch: dict[str, Any]) -> Capability | None:
-    outputs = arch.get("output_modalities")
-    if isinstance(outputs, list) and outputs:
-        lowered = {str(x).lower() for x in outputs}
-        if "image" in lowered and "text" not in lowered:
-            return "image"
-        if "text" in lowered or "image" in lowered:
-            return "chat"
+def _capability_from_modality(arch: dict[str, Any]) -> Capability | None:
     modality = str(arch.get("modality") or "").lower().replace(" ", "")
     if not modality:
         return None
@@ -160,34 +153,57 @@ def _capability_from_architecture(arch: dict[str, Any]) -> Capability | None:
     return None
 
 
-def parse_model_list(payload: Any) -> list[ByokListedModel]:
-    rows: list[Any]
+def _capability_from_architecture(arch: dict[str, Any]) -> Capability | None:
+    outputs = arch.get("output_modalities")
+    if isinstance(outputs, list) and outputs:
+        lowered = {str(x).lower() for x in outputs}
+        if "image" in lowered and "text" not in lowered:
+            return "image"
+        if "text" in lowered or "image" in lowered:
+            return "chat"
+    return _capability_from_modality(arch)
+
+
+def _model_list_rows(payload: Any) -> list[Any] | None:
     if isinstance(payload, dict):
         raw = payload.get("data")
         if not isinstance(raw, list):
             raw = payload.get("models")
         if not isinstance(raw, list):
             raw = payload.get("publisherModels")
-        rows = raw if isinstance(raw, list) else []
-    elif isinstance(payload, list):
-        rows = payload
+        return raw if isinstance(raw, list) else []
+    if isinstance(payload, list):
+        return payload
+    return None
+
+
+def _listed_model_id(item: Any) -> tuple[str, dict[str, Any]] | None:
+    if isinstance(item, str):
+        model_id = item.strip()
+        extra: dict[str, Any] = {}
+    elif isinstance(item, dict):
+        model_id = str(item.get("id") or item.get("name") or "").strip()
+        extra = item
     else:
+        return None
+    if model_id.lower().startswith("publishers/google/models/"):
+        model_id = model_id.split("/", 3)[-1]
+    elif model_id.lower().startswith("models/"):
+        model_id = model_id.split("/", 1)[1]
+    return model_id, extra
+
+
+def parse_model_list(payload: Any) -> list[ByokListedModel]:
+    rows = _model_list_rows(payload)
+    if rows is None:
         return []
     out: list[ByokListedModel] = []
     seen: set[str] = set()
     for item in rows:
-        if isinstance(item, str):
-            model_id = item.strip()
-            extra: dict[str, Any] = {}
-        elif isinstance(item, dict):
-            model_id = str(item.get("id") or item.get("name") or "").strip()
-            extra = item
-        else:
+        parsed = _listed_model_id(item)
+        if parsed is None:
             continue
-        if model_id.lower().startswith("publishers/google/models/"):
-            model_id = model_id.split("/", 3)[-1]
-        elif model_id.lower().startswith("models/"):
-            model_id = model_id.split("/", 1)[1]
+        model_id, extra = parsed
         if not model_id or model_id in seen:
             continue
         seen.add(model_id)
@@ -265,6 +281,15 @@ def _kind_from_http(status_code: int) -> str:
     return "provider"
 
 
+def _kind_from_exc_text(exc: BaseException) -> str:
+    text = str(exc).lower()
+    if "timeout" in text:
+        return "timeout"
+    if "auth" in text or "unauthorized" in text or "invalid api key" in text:
+        return "auth"
+    return "provider"
+
+
 def _kind_from_exc(exc: BaseException) -> str:
     if isinstance(exc, UnsafeUrlError):
         return "connection"
@@ -274,12 +299,31 @@ def _kind_from_exc(exc: BaseException) -> str:
         return "connection"
     if isinstance(exc, ByokEncryptionError):
         return "auth"
-    text = str(exc).lower()
-    if "timeout" in text:
-        return "timeout"
-    if "auth" in text or "unauthorized" in text or "invalid api key" in text:
-        return "auth"
-    return "provider"
+    return _kind_from_exc_text(exc)
+
+
+async def _fetch_parsed_models(
+    provider: ByokProvider, api_key: str, url: str
+) -> list[ByokListedModel] | None:
+    try:
+        response = await guarded_request(
+            "GET",
+            url,
+            headers=probe_headers(provider, api_key),
+        )
+    except (UnsafeUrlError, httpx.HTTPError):
+        logger.info("BYOK model list fetch failed for provider %s", provider.id, exc_info=True)
+        return None
+    if response.status_code >= 400:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    models = parse_model_list(payload)
+    if not models and not isinstance(payload, (dict, list)):
+        return None
+    return models
 
 
 async def fetch_provider_models(provider: ByokProvider) -> ByokModelListProxy:
@@ -290,23 +334,8 @@ async def fetch_provider_models(provider: ByokProvider) -> ByokModelListProxy:
     url = models_list_url(provider)
     if (provider.provider_type or "").strip() == "vertex_ai":
         url = with_google_query_key(url, api_key)
-    try:
-        response = await guarded_request(
-            "GET",
-            url,
-            headers=probe_headers(provider, api_key),
-        )
-    except (UnsafeUrlError, httpx.HTTPError):
-        logger.info("BYOK model list fetch failed for provider %s", provider.id, exc_info=True)
-        return ByokModelListProxy(fetchable=False)
-    if response.status_code >= 400:
-        return ByokModelListProxy(fetchable=False)
-    try:
-        payload = response.json()
-    except ValueError:
-        return ByokModelListProxy(fetchable=False)
-    models = parse_model_list(payload)
-    if not models and not isinstance(payload, (dict, list)):
+    models = await _fetch_parsed_models(provider, api_key, url)
+    if models is None:
         return ByokModelListProxy(fetchable=False)
     extra = await _compat_image_models(provider, api_key)
     if extra:
@@ -451,6 +480,61 @@ async def probe_chat_model_live(provider: ByokProvider, model_id: str) -> ByokPr
     return ByokProbeResult(ok=True)
 
 
+async def _probe_dedicated_image(
+    api_base: str,
+    api_key: str,
+    catalog: str,
+    timeout: float,
+    calls: tuple[Any, Any, Any],
+) -> ByokProbeResult:
+    post_dedicated_image, wrap_exc, wrap_http = calls
+    try:
+        response = await post_dedicated_image(
+            api_base=api_base,
+            api_key=api_key,
+            source="org",
+            model=catalog,
+            prompt="ping",
+            timeout=timeout,
+        )
+    except Exception as exc:  # noqa: BLE001 — httpx / SSRF
+        wrapped = wrap_exc(exc, model=catalog)
+        return ByokProbeResult(ok=False, error_kind=wrapped.kind)
+    if response.status_code >= 400:
+        wrapped = wrap_http(response, model=catalog)
+        return ByokProbeResult(ok=False, error_kind=wrapped.kind)
+    return ByokProbeResult(ok=True)
+
+
+async def _probe_litellm_image(
+    model_id: str,
+    ptype: str,
+    api_base: str | None,
+    api_key: str,
+    calls: tuple[Any, Any, Any],
+) -> ByokProbeResult:
+    litellm_model_id, configure_litellm, wrap_provider = calls
+    configure_litellm()
+    model = litellm_model_id(model_id, ptype, api_base)
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "prompt": "ping",
+        "size": "1024x1024",
+        "timeout": settings.llm_timeout_seconds,
+        "api_key": api_key,
+    }
+    if api_base:
+        kwargs["api_base"] = api_base
+    try:
+        import litellm
+
+        await litellm.aimage_generation(**kwargs)
+    except Exception as exc:  # noqa: BLE001 — LiteLLM raises many provider types
+        wrapped = wrap_provider(exc, model=model)
+        return ByokProbeResult(ok=False, error_kind=wrapped.kind)
+    return ByokProbeResult(ok=True)
+
+
 async def probe_image_model_live(provider: ByokProvider, model_id: str) -> ByokProbeResult:
     from internal.llm.image_api import post_dedicated_image, resolve_compat_image_api
     from internal.llm.resolve import effective_api_base, litellm_model_id, openai_compat_model_id
@@ -482,41 +566,20 @@ async def probe_image_model_live(provider: ByokProvider, model_id: str) -> ByokP
             timeout=float(BYOK_PROBE_TIMEOUT_SECONDS),
         )
         if kind == "dedicated":
-            try:
-                response = await post_dedicated_image(
-                    api_base=api_base,
-                    api_key=api_key,
-                    source="org",
-                    model=catalog,
-                    prompt="ping",
-                    timeout=timeout,
-                )
-            except Exception as exc:  # noqa: BLE001 — httpx / SSRF
-                wrapped = _wrap_compat_http_exc(exc, model=catalog)
-                return ByokProbeResult(ok=False, error_kind=wrapped.kind)
-            if response.status_code >= 400:
-                wrapped = _wrap_http_image_error(response, model=catalog)
-                return ByokProbeResult(ok=False, error_kind=wrapped.kind)
-            return ByokProbeResult(ok=True)
-    configure_litellm()
-    model = litellm_model_id(model_id, ptype, api_base)
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "prompt": "ping",
-        "size": "1024x1024",
-        "timeout": settings.llm_timeout_seconds,
-        "api_key": api_key,
-    }
-    if api_base:
-        kwargs["api_base"] = api_base
-    try:
-        import litellm
-
-        await litellm.aimage_generation(**kwargs)
-    except Exception as exc:  # noqa: BLE001 — LiteLLM raises many provider types
-        wrapped = _wrap_provider_error(exc, model=model)
-        return ByokProbeResult(ok=False, error_kind=wrapped.kind)
-    return ByokProbeResult(ok=True)
+            return await _probe_dedicated_image(
+                api_base,
+                api_key,
+                catalog,
+                timeout,
+                (post_dedicated_image, _wrap_compat_http_exc, _wrap_http_image_error),
+            )
+    return await _probe_litellm_image(
+        model_id,
+        ptype,
+        api_base,
+        api_key,
+        (litellm_model_id, configure_litellm, _wrap_provider_error),
+    )
 
 
 def apply_probe_result(row: ByokProvider | ByokModel, result: ByokProbeResult) -> None:

@@ -4,6 +4,10 @@ import hashlib
 import logging
 import re
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pytrends.request import TrendReq
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,15 +28,8 @@ def _signal_id(source: str, key: str) -> str:
     return f"{source}:{digest}"
 
 
-async def fetch_google_trends_hk() -> list[dict]:
-    try:
-        from pytrends.request import TrendReq
-    except ImportError as exc:
-        raise RuntimeError("pytrends is not installed") from exc
-
-    pytrends = TrendReq(hl="zh-HK", tz=480, timeout=(10, 25))
+def _trend_titles(pytrends: "TrendReq") -> list[str]:
     titles: list[str] = []
-
     for fetch in (
         lambda: pytrends.trending_searches(pn="hong_kong"),
         lambda: pytrends.realtime_trending_searches(pn="HK"),
@@ -46,7 +43,17 @@ async def fetch_google_trends_hk() -> list[dict]:
                     break
         except Exception:
             logger.debug("Trend fetch attempt failed", exc_info=True)
+    return titles
 
+
+async def fetch_google_trends_hk() -> list[dict]:
+    try:
+        from pytrends.request import TrendReq
+    except ImportError as exc:
+        raise RuntimeError("pytrends is not installed") from exc
+
+    pytrends = TrendReq(hl="zh-HK", tz=480, timeout=(10, 25))
+    titles = _trend_titles(pytrends)
     if not titles:
         raise RuntimeError("All Google Trends HK fetch methods failed")
 

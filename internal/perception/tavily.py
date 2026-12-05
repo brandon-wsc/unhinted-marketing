@@ -36,27 +36,9 @@ def has_tavily_credentials() -> bool:
     return bool((settings.tavily_api_key or "").strip())
 
 
-async def search_tavily(
-    query: str,
-    *,
-    max_results: int = 5,
-    topic: str = "news",
-    time_range: str | None = "week",
-) -> list[dict[str, Any]]:
-    """Call Tavily /search; return upsert-ready signal dicts.
-
-    Empty when the query is blank or TAVILY_API_KEY is unset. Request or
-    response failures raise ``TavilySearchError`` — an outage is not an
-    empty result set.
-    """
-    q = (query or "").strip()
-    if not q:
-        return []
-    api_key = (settings.tavily_api_key or "").strip()
-    if not api_key:
-        logger.info("Tavily skipped — TAVILY_API_KEY not set")
-        return []
-
+def _tavily_payload(
+    q: str, max_results: int, topic: str, time_range: str | None
+) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "query": q,
         "max_results": max(1, min(max_results, 20)),
@@ -66,28 +48,10 @@ async def search_tavily(
     }
     if time_range in ("day", "week", "month", "year"):
         payload["time_range"] = time_range
+    return payload
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            res = await client.post(
-                TAVILY_SEARCH_URL,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {api_key}",
-                },
-                json=payload,
-            )
-            res.raise_for_status()
-            data = res.json()
-    except Exception as exc:
-        raise TavilySearchError(
-            f"Tavily search failed for query={q[:80]!r}"
-        ) from exc
 
-    results = data.get("results") if isinstance(data, dict) else None
-    if not isinstance(results, list):
-        return []
-
+def _tavily_signals(results: list[Any], q: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for i, row in enumerate(results):
         if not isinstance(row, dict):
@@ -114,3 +78,48 @@ async def search_tavily(
             }
         )
     return items
+
+
+async def search_tavily(
+    query: str,
+    *,
+    max_results: int = 5,
+    topic: str = "news",
+    time_range: str | None = "week",
+) -> list[dict[str, Any]]:
+    """Call Tavily /search; return upsert-ready signal dicts.
+
+    Empty when the query is blank or TAVILY_API_KEY is unset. Request or
+    response failures raise ``TavilySearchError`` — an outage is not an
+    empty result set.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    api_key = (settings.tavily_api_key or "").strip()
+    if not api_key:
+        logger.info("Tavily skipped — TAVILY_API_KEY not set")
+        return []
+
+    payload = _tavily_payload(q, max_results, topic, time_range)
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            res = await client.post(
+                TAVILY_SEARCH_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                },
+                json=payload,
+            )
+            res.raise_for_status()
+            data = res.json()
+    except Exception as exc:
+        raise TavilySearchError(
+            f"Tavily search failed for query={q[:80]!r}"
+        ) from exc
+
+    results = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(results, list):
+        return []
+    return _tavily_signals(results, q)

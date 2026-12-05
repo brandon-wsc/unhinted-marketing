@@ -208,12 +208,7 @@ async def get_current_migration(
     return _migration_out(row)
 
 
-@router.post("/migrations", response_model=StorageMigrationOut, status_code=status.HTTP_201_CREATED)
-async def start_migration(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    background_tasks: BackgroundTasks,
-) -> StorageMigrationOut:
+async def _prepare_local_to_s3(db: AsyncSession) -> tuple[StorageConfig, StorageConfig]:
     if settings.deployment_mode == "cloud":
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -235,6 +230,16 @@ async def start_migration(
     active = next((c for c in configs if c.active), local)
     if active.backend != "local":
         raise HTTPException(status.HTTP_409_CONFLICT, detail="Active backend is already S3.")
+    return s3, local
+
+
+@router.post("/migrations", response_model=StorageMigrationOut, status_code=status.HTTP_201_CREATED)
+async def start_migration(
+    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background_tasks: BackgroundTasks,
+) -> StorageMigrationOut:
+    s3, local = await _prepare_local_to_s3(db)
     try:
         probe_s3(snapshot_from_config(s3))
     except (MediaStorageError, StorageMigrateError) as exc:

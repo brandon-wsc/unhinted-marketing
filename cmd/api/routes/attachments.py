@@ -99,6 +99,26 @@ async def save_attachment(
     return AttachmentOut.model_validate(attachment)
 
 
+def _require_transcript_pages(
+    attachment: Attachment, payload: AttachmentTranscriptRequest
+) -> None:
+    page_count = int((attachment.doc_profile or {}).get("pages") or 0)
+    for entry in payload.pages:
+        if entry.page > page_count:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Transcript page {entry.page} is beyond the "
+                    f"document's {page_count} pages"
+                ),
+            )
+    if not any(entry.text.strip() for entry in payload.pages):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="Transcript contains no text",
+        )
+
+
 @router.post("/{attachment_id}/transcript", response_model=AttachmentOut)
 async def post_attachment_transcript(
     attachment_id: uuid.UUID,
@@ -130,21 +150,7 @@ async def post_attachment_transcript(
             status.HTTP_409_CONFLICT,
             detail="Attachment is not waiting for OCR",
         )
-    page_count = int((attachment.doc_profile or {}).get("pages") or 0)
-    for entry in payload.pages:
-        if entry.page > page_count:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"Transcript page {entry.page} is beyond the "
-                    f"document's {page_count} pages"
-                ),
-            )
-    if not any(entry.text.strip() for entry in payload.pages):
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail="Transcript contains no text",
-        )
+    _require_transcript_pages(attachment, payload)
     try:
         await put_bytes(
             key=attachment_transcript_key(attachment_id),
