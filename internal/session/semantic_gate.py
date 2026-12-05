@@ -111,19 +111,17 @@ def reset_semantic_router_for_tests() -> None:
 def _build_router() -> Any:
     from semantic_router import Route
     from semantic_router.encoders import FastEmbedEncoder
-    from semantic_router.routers import (
-        SemanticRouter,  # pyright: ignore[reportAttributeAccessIssue]
-    )
+    from semantic_router.routers import IndexedRouter
 
     model = (settings.semantic_router_model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     threshold = float(settings.semantic_router_score_threshold)
-    encoder = FastEmbedEncoder(name=model, score_threshold=threshold)
+    encoder = FastEmbedEncoder(name=model)
     routes = [
         Route(name="chitchat", utterances=list(_CHITCHAT_UTTERANCES)),
         Route(name="act_no_search", utterances=list(_ACT_NO_SEARCH_UTTERANCES)),
         Route(name="need_search", utterances=list(_NEED_SEARCH_UTTERANCES)),
     ]
-    return SemanticRouter(encoder=encoder, routes=routes, auto_sync="local")
+    return IndexedRouter(encoder=encoder, routes=routes, confidence_threshold=threshold)
 
 
 def _init_router_safe() -> None:
@@ -137,9 +135,7 @@ def _init_router_safe() -> None:
     except Exception:
         with _lock:
             _router_failed = True
-        logger.exception(
-            "Semantic router init failed — falling back to regex research gate"
-        )
+        logger.exception("Semantic router init failed — falling back to regex research gate")
         return
     with _lock:
         _router = router
@@ -167,7 +163,7 @@ def start_semantic_router_warmup() -> None:
 
 
 def get_semantic_router() -> Any | None:
-    """Process-level SemanticRouter, or None if disabled / still loading / failed.
+    """Process-level router, or None if disabled / still loading / failed.
 
     First call kicks off a background load so a cold FastEmbed download cannot
     stall the session event loop (chat would show no progress).
