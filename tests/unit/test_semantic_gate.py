@@ -69,6 +69,30 @@ def test_classify_does_not_block_on_cold_init(monkeypatch) -> None:
     raise AssertionError("semantic router never became ready after warmup")
 
 
+def test_build_router_classifies_stored_utterances(monkeypatch) -> None:
+    class StubEncoder:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def __call__(self, docs: list[str]) -> list[list[float]]:
+            def vec(text: str) -> list[float]:
+                if text in sg._NEED_SEARCH_UTTERANCES:
+                    return [1.0, 0.0, 0.0]
+                if text in sg._CHITCHAT_UTTERANCES:
+                    return [0.0, 1.0, 0.0]
+                if text in sg._ACT_NO_SEARCH_UTTERANCES:
+                    return [0.0, 0.0, 1.0]
+                raise AssertionError(text)
+
+            return [vec(doc) for doc in docs]
+
+    monkeypatch.setattr("semantic_router.encoders.FastEmbedEncoder", StubEncoder)
+    router = sg._build_router()
+    assert router("香港最近熱話").name == "need_search"
+    assert router("hello").name == "chitchat"
+    assert router("幫我做帖").name == "act_no_search"
+
+
 def test_router_init_holds_fastembed_init_lock(monkeypatch) -> None:
     """Regression: concurrent snapshot_download callers race inside tqdm
     thread_map's ensure_lock (``del tqdm_class._lock`` AttributeError), so
