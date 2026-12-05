@@ -40,6 +40,7 @@ from internal.memory.document_ingest import ATTACHMENT_INGEST_KIND
 from internal.memory.models import (
     Attachment,
     AttachmentSession,
+    PreviewDraft,
     Session,
     SessionMessage,
     User,
@@ -494,6 +495,20 @@ async def delete_session(
         await session_leases.release_handle(handle)
 
 
+async def _session_scratch_reachable(
+    db: AsyncSession,
+    attachment: Attachment,
+    *,
+    session: Session,
+    user: User,
+) -> bool:
+    if attachment.user_id != user.id:
+        return False
+    if attachment.session_id == session.id:
+        return True
+    return await db.get(AttachmentSession, (attachment.id, session.id)) is not None
+
+
 async def _message_attachment_reachable(
     db: AsyncSession,
     attachment: Attachment | None,
@@ -517,13 +532,9 @@ async def _message_attachment_reachable(
     if attachment.owner_scope == "user":
         return attachment.user_id == user.id
     if attachment.owner_scope == "session":
-        if attachment.user_id != user.id:
-            # A join row alone never satisfies reachability — scratch belongs
-            # to its uploader, whoever's session references it.
-            return False
-        if attachment.session_id == session.id:
-            return True
-        return await db.get(AttachmentSession, (attachment.id, session.id)) is not None
+        # A join row alone never satisfies reachability — scratch belongs
+        # to its uploader, whoever's session references it.
+        return await _session_scratch_reachable(db, attachment, session=session, user=user)
     return False
 
 
@@ -726,6 +737,50 @@ async def stop_session(
     )
 
 
+async def _copy_forked_messages(
+    db: AsyncSession,
+    fork: Session,
+    copied: list[SessionMessage],
+    fork_idx: int,
+) -> None:
+    for i, m in enumerate(copied):
+        meta = dict(m.metadata_ or {})
+        if i == fork_idx:
+            meta["fork_point"] = True
+        await repos.add_session_message(
+            db,
+            session_id=fork.id,
+            role=m.role,
+            content=m.content,
+            metadata=meta,
+            created_at=m.created_at,
+        )
+
+
+async def _link_fork_attachments(
+    db: AsyncSession, fork: Session, copied: list[SessionMessage]
+) -> None:
+    referenced_ids: set[uuid.UUID] = set()
+    for m in copied:
+        referenced_ids.update(_attachment_ids_of(m))
+    if not referenced_ids:
+        return
+    live_ids = set(
+        (await db.scalars(select(Attachment.id).where(Attachment.id.in_(referenced_ids)))).all()
+    )
+    for attachment_id in live_ids:
+        if await db.get(AttachmentSession, (attachment_id, fork.id)) is None:
+            db.add(AttachmentSession(attachment_id=attachment_id, session_id=fork.id))
+
+
+def _fork_preview_note(preview) -> ForkPreviewNote | None:
+    if preview.copied and preview.latest_revision != preview.copied_revision:
+        return "carried_stale"
+    if not preview.copied and preview.latest_revision is not None:
+        return "not_carried_later"
+    return None
+
+
 @router.post("/{session_id}/fork", response_model=ForkSessionResponse, status_code=201)
 async def fork_session(
     session_id: uuid.UUID,
@@ -760,43 +815,19 @@ async def fork_session(
     fork.forked_from_message_id = body.message_id
     fork.forked_from_title = display
 
-    for i, m in enumerate(copied):
-        meta = dict(m.metadata_ or {})
-        if i == fork_idx:
-            meta["fork_point"] = True
-        await repos.add_session_message(
-            db,
-            session_id=fork.id,
-            role=m.role,
-            content=m.content,
-            metadata=meta,
-            created_at=m.created_at,
-        )
+    await _copy_forked_messages(db, fork, copied, fork_idx)
 
     # ADR 0047 §13 — fork shares attachments by reference: a join row for
     # every attachment the copied messages reference keeps digests hydrating
     # and tells GC the file is still in use.
-    referenced_ids: set[uuid.UUID] = set()
-    for m in copied:
-        referenced_ids.update(_attachment_ids_of(m))
-    if referenced_ids:
-        live_ids = set(
-            (await db.scalars(select(Attachment.id).where(Attachment.id.in_(referenced_ids)))).all()
-        )
-        for attachment_id in live_ids:
-            if await db.get(AttachmentSession, (attachment_id, fork.id)) is None:
-                db.add(AttachmentSession(attachment_id=attachment_id, session_id=fork.id))
+    await _link_fork_attachments(db, fork, copied)
 
     fork_msg = msgs[fork_idx]
     preview = await copy_session_preview(db, session, fork, as_of=fork_msg.created_at)
     await db.commit()
     await db.refresh(fork)
 
-    preview_note: ForkPreviewNote | None = None
-    if preview.copied and preview.latest_revision != preview.copied_revision:
-        preview_note = "carried_stale"
-    elif not preview.copied and preview.latest_revision is not None:
-        preview_note = "not_carried_later"
+    preview_note = _fork_preview_note(preview)
 
     new_msgs = await repos.list_session_messages(db, fork.id)
     return ForkSessionResponse(
@@ -1170,6 +1201,33 @@ def _attachment_out(row: Attachment) -> AttachmentOut:
     return AttachmentOut.model_validate(row)
 
 
+def _attachment_filename_or_400(raw_name: str | None, company_id: uuid.UUID) -> tuple[str, str]:
+    filename = Path(raw_name or "").name or "attachment"
+    if len(filename.encode("utf-8")) > 200:
+        # Local stores cap path components at 255 bytes — reject up front
+        # with a readable 400 instead of a storage 503, and keep every
+        # stored key classifiable for migration enumeration.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Attachment filename is too long",
+        )
+    ext = Path(filename).suffix.lower()
+    if ext in _ATTACHMENT_SPREADSHEET_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Spreadsheet files stay on the product import path — use "
+                f"POST /api/companies/{company_id}/products/import"
+            ),
+        )
+    if ext not in _ATTACHMENT_ALLOWED_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file type — attachments accept pdf, docx, txt, md",
+        )
+    return filename, ext
+
+
 @router.get("/{session_id}/attachments", response_model=AttachmentListResponse)
 async def list_session_attachments(
     session_id: uuid.UUID,
@@ -1208,29 +1266,7 @@ async def post_session_attachment(
     session = await _require_owned_session(db, session_id, user)
 
     # Sniff by filename extension (case-insensitive); content_type is advisory.
-    filename = Path(file.filename or "").name or "attachment"
-    if len(filename.encode("utf-8")) > 200:
-        # Local stores cap path components at 255 bytes — reject up front
-        # with a readable 400 instead of a storage 503, and keep every
-        # stored key classifiable for migration enumeration.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Attachment filename is too long",
-        )
-    ext = Path(filename).suffix.lower()
-    if ext in _ATTACHMENT_SPREADSHEET_EXTS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Spreadsheet files stay on the product import path — use "
-                f"POST /api/companies/{session.company_id}/products/import"
-            ),
-        )
-    if ext not in _ATTACHMENT_ALLOWED_EXTS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported file type — attachments accept pdf, docx, txt, md",
-        )
+    filename, ext = _attachment_filename_or_400(file.filename, session.company_id)
 
     raw = await file.read()
     if len(raw) > _MAX_ATTACHMENT_BYTES:
@@ -1305,6 +1341,128 @@ def _optional_str(payload: dict, key: str) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def _idempotent_confirm(existing, session: Session, user: User) -> ConfirmSessionResponse | None:
+    if not existing:
+        return None
+    # User-private: never return another session/user's receipt (IDOR).
+    if existing.session_id != session.id or existing.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency key already used",
+        )
+    return _confirm_response(existing)
+
+
+async def _require_confirm_draft(
+    db: AsyncSession, session: Session, body: ConfirmSessionRequest
+) -> PreviewDraft:
+    draft = await repos.get_preview_draft_by_token(db, session.id, body.approval_token)
+    if not draft:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid approval_token for session",
+        )
+    if not _draft_has_image(draft):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="image_required",
+        )
+    return draft
+
+
+async def _member_confirm_needs_approval(
+    db: AsyncSession, user: User, session: Session
+) -> bool:
+    membership = await repos.get_org_membership(db, user.id, session.company_id)
+    if membership is None or membership.role != "member":
+        return False
+    company = await repos.get_company(db, session.company_id)
+    return member_publish_requires_approval(company.profile if company else None)
+
+
+async def _confirm_integrity_conflict(
+    db: AsyncSession,
+    exc: IntegrityError,
+    idempotency_key: str,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> ConfirmSessionResponse:
+    await db.rollback()
+    if getattr(exc.orig, "sqlstate", None) != "23505":
+        raise exc
+    existing = await repos.get_tool_receipt_by_idempotency(db, idempotency_key)
+    if existing is None or existing.session_id != session_id or existing.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency key already used",
+        )
+    return _confirm_response(existing)
+
+
+async def _complete_pending_confirm(db: AsyncSession, session: Session, receipt) -> ConfirmSessionResponse:
+    receipt.status = repos.PUBLISH_PENDING_APPROVAL
+    await repos.supersede_pending_publish_approvals(
+        db, session_id=session.id, exclude_receipt_id=receipt.id
+    )
+    await db.commit()
+    await session_event_bus.publish(
+        session.id,
+        "confirm.completed",
+        {
+            "receipt_id": str(receipt.id),
+            "status": receipt.status,
+            "tool_name": receipt.tool_name,
+            "idempotency_key": receipt.idempotency_key,
+            "permalink": None,
+            "error_kind": None,
+        },
+    )
+    return _confirm_response(receipt)
+
+
+async def _publish_confirmed_draft(
+    db: AsyncSession,
+    session: Session,
+    user_id: uuid.UUID,
+    body: ConfirmSessionRequest,
+    claimed: tuple,
+) -> ConfirmSessionResponse:
+    draft, receipt = claimed
+    image_url = await resolve_publish_image_url(db, draft.media_ids, draft.image_url)
+    req = PublishSocialPostRequest(
+        session_id=session.id,
+        approval_token=body.approval_token,
+        idempotency_key=body.idempotency_key,
+        platform=body.platform,
+        copy=DraftCopy.model_validate(normalize_draft_copy(draft.copy)),
+        image_url=image_url,
+        revision=draft.revision,
+    )
+    try:
+        outcome, receipt = await execute_publish(
+            db, session=session, user_id=user_id, req=req, receipt=receipt
+        )
+    except PublishPreconditionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
+    await db.commit()
+    await session_event_bus.publish(
+        session.id,
+        "confirm.completed",
+        {
+            "receipt_id": str(receipt.id),
+            "status": receipt.status,
+            "tool_name": receipt.tool_name,
+            "idempotency_key": receipt.idempotency_key,
+            "permalink": outcome.permalink,
+            "error_kind": outcome.error_kind,
+        },
+    )
+    return _confirm_response(receipt)
+
+
 def _confirm_response(receipt) -> ConfirmSessionResponse:
     payload = receipt.response if isinstance(receipt.response, dict) else {}
     return ConfirmSessionResponse(
@@ -1331,34 +1489,15 @@ async def confirm_session(
     user_id = user.id
 
     existing = await repos.get_tool_receipt_by_idempotency(db, body.idempotency_key)
-    if existing:
-        # User-private: never return another session/user's receipt (IDOR).
-        if existing.session_id != session.id or existing.user_id != user.id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Idempotency key already used",
-            )
-        return _confirm_response(existing)
+    replay = _idempotent_confirm(existing, session, user)
+    if replay is not None:
+        return replay
 
-    draft = await repos.get_preview_draft_by_token(db, session.id, body.approval_token)
-    if not draft:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid approval_token for session",
-        )
-    if not _draft_has_image(draft):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="image_required",
-        )
+    draft = await _require_confirm_draft(db, session, body)
 
     # ADR 0041: org policy can park a member's Confirm for owner/admin approval.
     # Owner/admin always publish directly; the policy defaults off.
-    membership = await repos.get_org_membership(db, user.id, session.company_id)
-    needs_approval = False
-    if membership is not None and membership.role == "member":
-        company = await repos.get_company(db, session.company_id)
-        needs_approval = member_publish_requires_approval(company.profile if company else None)
+    needs_approval = await _member_confirm_needs_approval(db, user, session)
 
     # The unique insert must claim the key before any external publish call.
     try:
@@ -1380,67 +1519,10 @@ async def confirm_session(
             response={},
         )
     except IntegrityError as exc:
-        await db.rollback()
-        if getattr(exc.orig, "sqlstate", None) != "23505":
-            raise
-        existing = await repos.get_tool_receipt_by_idempotency(db, body.idempotency_key)
-        if existing is None or existing.session_id != session_id or existing.user_id != user_id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Idempotency key already used",
-            )
-        return _confirm_response(existing)
+        return await _confirm_integrity_conflict(
+            db, exc, body.idempotency_key, session_id, user_id
+        )
 
     if needs_approval:
-        receipt.status = repos.PUBLISH_PENDING_APPROVAL
-        await repos.supersede_pending_publish_approvals(
-            db, session_id=session.id, exclude_receipt_id=receipt.id
-        )
-        await db.commit()
-        await session_event_bus.publish(
-            session.id,
-            "confirm.completed",
-            {
-                "receipt_id": str(receipt.id),
-                "status": receipt.status,
-                "tool_name": receipt.tool_name,
-                "idempotency_key": receipt.idempotency_key,
-                "permalink": None,
-                "error_kind": None,
-            },
-        )
-        return _confirm_response(receipt)
-
-    image_url = await resolve_publish_image_url(db, draft.media_ids, draft.image_url)
-    req = PublishSocialPostRequest(
-        session_id=session.id,
-        approval_token=body.approval_token,
-        idempotency_key=body.idempotency_key,
-        platform=body.platform,
-        copy=DraftCopy.model_validate(normalize_draft_copy(draft.copy)),
-        image_url=image_url,
-        revision=draft.revision,
-    )
-    try:
-        outcome, receipt = await execute_publish(
-            db, session=session, user_id=user.id, req=req, receipt=receipt
-        )
-    except PublishPreconditionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
-    await db.commit()
-    await session_event_bus.publish(
-        session.id,
-        "confirm.completed",
-        {
-            "receipt_id": str(receipt.id),
-            "status": receipt.status,
-            "tool_name": receipt.tool_name,
-            "idempotency_key": receipt.idempotency_key,
-            "permalink": outcome.permalink,
-            "error_kind": outcome.error_kind,
-        },
-    )
-    return _confirm_response(receipt)
+        return await _complete_pending_confirm(db, session, receipt)
+    return await _publish_confirmed_draft(db, session, user_id, body, (draft, receipt))

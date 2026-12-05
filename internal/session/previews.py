@@ -113,16 +113,9 @@ def preview_updated_payload(
     ).model_dump(by_alias=True)
 
 
-def _coerce_preview_draft(
+def _draft_copy_fields(
     draft: Any,
-) -> tuple[int, str, dict[str, Any], str | None, dict[str, Any] | None, list[Any], str] | None:
-    """Real preview row fields, or None for a missing / non-row stand-in."""
-    if draft is None:
-        return None
-    revision = getattr(draft, "revision", None)
-    token = getattr(draft, "approval_token", None)
-    if not isinstance(revision, int) or not isinstance(token, str) or not token:
-        return None
+) -> tuple[dict[str, Any], str | None, dict[str, Any] | None, list[Any], str]:
     copy = getattr(draft, "copy", None)
     if not isinstance(copy, dict):
         copy = {}
@@ -138,6 +131,20 @@ def _coerce_preview_draft(
     platform = getattr(draft, "platform", None)
     if not isinstance(platform, str) or not platform:
         platform = DEFAULT_PLATFORM
+    return copy, image_url, plan, media_ids, platform
+
+
+def _coerce_preview_draft(
+    draft: Any,
+) -> tuple[int, str, dict[str, Any], str | None, dict[str, Any] | None, list[Any], str] | None:
+    """Real preview row fields, or None for a missing / non-row stand-in."""
+    if draft is None:
+        return None
+    revision = getattr(draft, "revision", None)
+    token = getattr(draft, "approval_token", None)
+    if not isinstance(revision, int) or not isinstance(token, str) or not token:
+        return None
+    copy, image_url, plan, media_ids, platform = _draft_copy_fields(draft)
     return revision, token, copy, image_url, plan, media_ids, platform
 
 
@@ -439,20 +446,13 @@ async def update_session_draft(
     )
 
 
-async def _bump_preview_revision(
+async def _next_preview_revision(
     db: AsyncSession,
     session: Session,
-    *,
-    media_ids: list[uuid.UUID],
-    media: list[dict[str, Any]],
-    primary_url: str | None,
-    primary_plan: dict[str, Any] | None,
-    copy: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Insert a new preview_drafts row + sync session.state / SSE (ADR 0008)."""
+    copy: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any], int, str, list[Any], str]:
     if session.status == "confirmed":
         raise ValueError("Session already confirmed")
-
     state = dict(session.state or {})
     existing = await repos.get_latest_preview_draft(db, session.id)
     draft_copy = normalize_draft_copy(
@@ -460,7 +460,6 @@ async def _bump_preview_revision(
     )
     if not draft_copy["caption"].strip():
         raise ValueError("caption is required")
-
     base_rev = existing.revision if existing else int(state.get("revision") or 0)
     rev = base_rev + 1
     token = secrets.token_urlsafe(24)
@@ -468,27 +467,25 @@ async def _bump_preview_revision(
     if existing and existing.source_signal_ids and not source_signal_ids:
         source_signal_ids = list(existing.source_signal_ids)
     platform = (existing.platform if existing else None) or DEFAULT_PLATFORM
+    return state, draft_copy, rev, token, source_signal_ids, platform
 
-    await repos.upsert_preview_draft(
-        db,
-        session_id=session.id,
-        revision=rev,
-        copy=draft_copy,
-        image_url=primary_url,
-        image_plan=primary_plan,
-        media_ids=media_ids,
-        source_signal_ids=source_signal_ids,
-        approval_token=token,
-        platform=platform,
-    )
 
+def _write_preview_state(
+    session: Session,
+    state: dict[str, Any],
+    draft_copy: dict[str, Any],
+    rev: int,
+    token: str,
+    *,
+    primary_url: str | None,
+    primary_plan: dict[str, Any] | None,
+    media_ids: list[uuid.UUID],
+    image_format: str,
+) -> None:
     state["draft"] = draft_copy
     state["revision"] = rev
     state["approval_token"] = token
     state["image_url"] = primary_url
-    image_format = image_format_from_plan(
-        primary_plan, fallback=str(state.get("image_format") or "single")
-    )
     if primary_plan is not None:
         state["image_plan"] = primary_plan
         state["image_format"] = image_format
@@ -500,6 +497,17 @@ async def _bump_preview_revision(
     session.state = state
     session.mode = MODE_PREVIEW
 
+
+async def _sync_preview_checkpoint(
+    session: Session,
+    draft_copy: dict[str, Any],
+    rev: int,
+    token: str,
+    *,
+    primary_url: str | None,
+    primary_plan: dict[str, Any] | None,
+    image_format: str,
+) -> None:
     graph = get_session_graph()
     config = graph_state.session_config(session.id)
     graph_update: dict[str, Any] = {
@@ -526,6 +534,56 @@ async def _bump_preview_revision(
             exc_info=True,
         )
 
+
+async def _bump_preview_revision(
+    db: AsyncSession,
+    session: Session,
+    *,
+    media_ids: list[uuid.UUID],
+    media: list[dict[str, Any]],
+    primary_url: str | None,
+    primary_plan: dict[str, Any] | None,
+    copy: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Insert a new preview_drafts row + sync session.state / SSE (ADR 0008)."""
+    state, draft_copy, rev, token, source_signal_ids, platform = await _next_preview_revision(
+        db, session, copy
+    )
+    await repos.upsert_preview_draft(
+        db,
+        session_id=session.id,
+        revision=rev,
+        copy=draft_copy,
+        image_url=primary_url,
+        image_plan=primary_plan,
+        media_ids=media_ids,
+        source_signal_ids=source_signal_ids,
+        approval_token=token,
+        platform=platform,
+    )
+    image_format = image_format_from_plan(
+        primary_plan, fallback=str(state.get("image_format") or "single")
+    )
+    _write_preview_state(
+        session,
+        state,
+        draft_copy,
+        rev,
+        token,
+        primary_url=primary_url,
+        primary_plan=primary_plan,
+        media_ids=media_ids,
+        image_format=image_format,
+    )
+    await _sync_preview_checkpoint(
+        session,
+        draft_copy,
+        rev,
+        token,
+        primary_url=primary_url,
+        primary_plan=primary_plan,
+        image_format=image_format,
+    )
     resolved_signals = await resolve_source_signals(db, source_signal_ids)
     events = [
         {"type": "draft.copy_updated", "data": draft_copy},

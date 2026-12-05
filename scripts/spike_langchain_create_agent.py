@@ -151,10 +151,7 @@ class ScriptStub:
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         head = await reader.readuntil(b"\r\n\r\n")
-        length = 0
-        for line in head.decode(errors="replace").split("\r\n"):
-            if line.lower().startswith("content-length:"):
-                length = int(line.split(":", 1)[1].strip())
+        length = _content_length(head)
         body = await reader.readexactly(length) if length else b"{}"
         watcher = asyncio.create_task(self._watch_eof(reader))
         body_json: dict[str, Any] = {}
@@ -171,45 +168,65 @@ class ScriptStub:
             writer.close()
             await watcher
             return
-        writer.write(
-            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
-            b"cache-control: no-cache\r\nconnection: close\r\n\r\n"
-        )
-        await writer.drain()
-        try:
-            if spec["kind"] == "text":
-                for i, part in enumerate(spec["parts"]):
-                    delta: dict[str, Any] = {"content": part}
-                    if i == 0:
-                        delta["role"] = "assistant"
-                    writer.write(_chunk(delta))
-                    await writer.drain()
-                    await asyncio.sleep(spec["delay_s"])
-                if spec["usage"]:
-                    writer.write(_usage_chunk())
-                    await writer.drain()
-            elif spec["kind"] == "tool_call":
-                tc = {
-                    "index": 0,
-                    "id": "call_spike_1",
-                    "type": "function",
-                    "function": {"name": spec["name"], "arguments": json.dumps(spec["args"])},
-                }
-                writer.write(_chunk({"role": "assistant", "tool_calls": [tc]}))
-                await writer.drain()
-                writer.write(_chunk({}, finish="tool_calls"))
-                await writer.drain()
-                if spec.get("usage"):
-                    writer.write(_usage_chunk())
-                    await writer.drain()
-            writer.write(b"data: [DONE]\n\n")
-            await writer.drain()
-            self.served_fully = True
-        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
-            # audit-allow(ERR-03): client abort is the outcome under test.
-            pass
-        writer.close()
+        await _serve_sse(self, writer, spec)
         await watcher
+
+
+def _content_length(head: bytes) -> int:
+    length = 0
+    for line in head.decode(errors="replace").split("\r\n"):
+        if line.lower().startswith("content-length:"):
+            length = int(line.split(":", 1)[1].strip())
+    return length
+
+
+async def _write_text_events(writer: asyncio.StreamWriter, spec: dict[str, Any]) -> None:
+    for i, part in enumerate(spec["parts"]):
+        delta: dict[str, Any] = {"content": part}
+        if i == 0:
+            delta["role"] = "assistant"
+        writer.write(_chunk(delta))
+        await writer.drain()
+        await asyncio.sleep(spec["delay_s"])
+    if spec["usage"]:
+        writer.write(_usage_chunk())
+        await writer.drain()
+
+
+async def _write_tool_events(writer: asyncio.StreamWriter, spec: dict[str, Any]) -> None:
+    tc = {
+        "index": 0,
+        "id": "call_spike_1",
+        "type": "function",
+        "function": {"name": spec["name"], "arguments": json.dumps(spec["args"])},
+    }
+    writer.write(_chunk({"role": "assistant", "tool_calls": [tc]}))
+    await writer.drain()
+    writer.write(_chunk({}, finish="tool_calls"))
+    await writer.drain()
+    if spec.get("usage"):
+        writer.write(_usage_chunk())
+        await writer.drain()
+
+
+async def _serve_sse(stub: ScriptStub, writer: asyncio.StreamWriter, spec: dict[str, Any]) -> None:
+    writer.write(
+        b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
+        b"cache-control: no-cache\r\nconnection: close\r\n\r\n"
+    )
+    await writer.drain()
+    try:
+        if spec["kind"] == "text":
+            await _write_text_events(writer, spec)
+        elif spec["kind"] == "tool_call":
+            await _write_tool_events(writer, spec)
+        writer.write(b"data: [DONE]\n\n")
+        await writer.drain()
+        stub.served_fully = True
+    except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+        # audit-allow(ERR-03): client abort is the outcome under test.
+        pass
+    writer.close()
 
 
 def _model(port: int, **kw: Any) -> ChatOpenAI:

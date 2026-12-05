@@ -6,6 +6,10 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pypdfium2 import PdfDocument
 
 
 class DocumentParseError(Exception):
@@ -83,34 +87,36 @@ def _is_separator_row(cells: list[str]) -> bool:
     return bool(filled) and all(_TABLE_SEPARATOR_CELL_RE.match(c) for c in filled)
 
 
+def _flush_md_paragraph(blocks: list[DocumentBlock], para_lines: list[str]) -> None:
+    if para_lines:
+        para_text = "\n".join(para_lines).strip()
+        if para_text:
+            blocks.append(DocumentBlock(kind="paragraph", text=para_text))
+        para_lines.clear()
+
+
+def _flush_md_table(blocks: list[DocumentBlock], table_lines: list[str]) -> None:
+    if table_lines:
+        rows: list[list[str]] = []
+        for line in table_lines:
+            cells = _table_cells(line)
+            if not _is_separator_row(cells):
+                rows.append(cells)
+        blocks.append(DocumentBlock(kind="table", text=_render_table_text(rows), rows=rows))
+        table_lines.clear()
+
+
 def _parse_markdown(text: str) -> list[DocumentBlock]:
     blocks: list[DocumentBlock] = []
     para_lines: list[str] = []
     table_lines: list[str] = []
 
-    def flush_paragraph() -> None:
-        if para_lines:
-            para_text = "\n".join(para_lines).strip()
-            if para_text:
-                blocks.append(DocumentBlock(kind="paragraph", text=para_text))
-            para_lines.clear()
-
-    def flush_table() -> None:
-        if table_lines:
-            rows = []
-            for line in table_lines:
-                cells = _table_cells(line)
-                if not _is_separator_row(cells):
-                    rows.append(cells)
-            blocks.append(DocumentBlock(kind="table", text=_render_table_text(rows), rows=rows))
-            table_lines.clear()
-
     for line in text.split("\n"):
         stripped = line.strip()
         heading = _MD_HEADING_RE.match(stripped)
         if heading:
-            flush_paragraph()
-            flush_table()
+            _flush_md_paragraph(blocks, para_lines)
+            _flush_md_table(blocks, table_lines)
             blocks.append(
                 DocumentBlock(
                     kind="heading",
@@ -120,16 +126,16 @@ def _parse_markdown(text: str) -> list[DocumentBlock]:
             )
             continue
         if stripped.startswith("|"):
-            flush_paragraph()
+            _flush_md_paragraph(blocks, para_lines)
             table_lines.append(line)
             continue
-        flush_table()
+        _flush_md_table(blocks, table_lines)
         if not stripped:
-            flush_paragraph()
+            _flush_md_paragraph(blocks, para_lines)
             continue
         para_lines.append(line)
-    flush_paragraph()
-    flush_table()
+    _flush_md_paragraph(blocks, para_lines)
+    _flush_md_table(blocks, table_lines)
     return blocks
 
 
@@ -178,15 +184,7 @@ def _reflow_pdf_text(text: str) -> str:
     return text.replace("\n", " ").replace("\x00", "\n\n")
 
 
-def _parse_pdf(data: bytes) -> list[DocumentBlock]:
-    import pypdfium2 as pdfium
-
-    try:
-        doc = pdfium.PdfDocument(data)
-    except pdfium.PdfiumError as exc:
-        raise DocumentParseError("Could not read PDF file") from exc
-
-    n_pages = len(doc)
+def _pdf_outline(doc: PdfDocument) -> dict[int, list[DocumentBlock]]:
     outline: dict[int, list[DocumentBlock]] = {}
     for bookmark in doc.get_toc():
         title = (bookmark.get_title() or "").strip()
@@ -204,21 +202,39 @@ def _parse_pdf(data: bytes) -> list[DocumentBlock]:
                 page=index + 1,
             )
         )
+    return outline
 
+
+def _pdf_page_paragraphs(doc: PdfDocument, page_index: int) -> list[DocumentBlock]:
+    page = doc[page_index]
+    textpage = page.get_textpage()
+    try:
+        text = _reflow_pdf_text(textpage.get_text_range() or "")
+    finally:
+        textpage.close()
+        page.close()
+    blocks: list[DocumentBlock] = []
+    for para in _BLANK_RUN_RE.split(text):
+        stripped = para.strip()
+        if stripped:
+            blocks.append(DocumentBlock(kind="paragraph", text=stripped, page=page_index + 1))
+    return blocks
+
+
+def _parse_pdf(data: bytes) -> list[DocumentBlock]:
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError as exc:
+        raise DocumentParseError("Could not read PDF file") from exc
+
+    n_pages = len(doc)
+    outline = _pdf_outline(doc)
     blocks: list[DocumentBlock] = []
     for i in range(n_pages):
         blocks.extend(outline.pop(i, []))
-        page = doc[i]
-        textpage = page.get_textpage()
-        try:
-            text = _reflow_pdf_text(textpage.get_text_range() or "")
-        finally:
-            textpage.close()
-            page.close()
-        for para in _BLANK_RUN_RE.split(text):
-            stripped = para.strip()
-            if stripped:
-                blocks.append(DocumentBlock(kind="paragraph", text=stripped, page=i + 1))
+        blocks.extend(_pdf_page_paragraphs(doc, i))
     for index in sorted(outline):
         blocks.extend(outline[index])
     doc.close()

@@ -140,6 +140,38 @@ def _research_tool_error(code: str) -> ResearchToolResult:
     return ResearchToolResult(reply=json.dumps({"error": code}))
 
 
+def _research_query_plan(
+    payload: dict[str, Any], parsed: QueryGenOut | None
+) -> tuple[list[str], str, str, str]:
+    queries = polish_search_queries(parsed.atomic_queries()) if parsed else []
+    if queries and parsed is not None:
+        return (
+            queries,
+            QUERY_SOURCE_LLM,
+            ingest_mod.normalize_tavily_topic(parsed.topic),
+            ingest_mod.normalize_tavily_time_range(parsed.time_range),
+        )
+    entity = str(payload.get("entity_surface") or "").strip()
+    return (
+        fallback_search_queries(entity, str(payload.get("fallback_hint") or "")),
+        QUERY_SOURCE_FALLBACK,
+        "news",
+        "week",
+    )
+
+
+async def _load_pg_signals() -> list[Any]:
+    try:
+        async with short_db() as db:
+            return await list_top_signals(db, limit=20, region="HK")
+    except Exception:
+        logger.warning(
+            "research PG signal read failed; continuing with Tavily items only",
+            exc_info=True,
+        )
+        return []
+
+
 async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
     """Query-gen sub-agent + deterministic PG∪Tavily ingest, as one tool call.
 
@@ -159,18 +191,7 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
         return _research_tool_error("research_unavailable")
 
     research = dict(payload.get("research") or {})
-    queries = polish_search_queries(parsed.atomic_queries()) if parsed else []
-    if queries and parsed is not None:
-        query_source = QUERY_SOURCE_LLM
-        topic_s = ingest_mod.normalize_tavily_topic(parsed.topic)
-        range_s = ingest_mod.normalize_tavily_time_range(parsed.time_range)
-    else:
-        query_source = QUERY_SOURCE_FALLBACK
-        topic_s, range_s = "news", "week"
-        entity = str(payload.get("entity_surface") or "").strip()
-        queries = fallback_search_queries(
-            entity, str(payload.get("fallback_hint") or "")
-        )
+    queries, query_source, topic_s, range_s = _research_query_plan(payload, parsed)
     queries = queries[: ingest_mod.MAX_QUERIES]
 
     tavily_errors: list[str] = []
@@ -184,16 +205,7 @@ async def run_research_tool(payload: dict[str, Any]) -> ResearchToolResult:
             max_results=ingest_mod.MAX_HITS_PER_QUERY,
             errors=tavily_errors,
         )
-
-    try:
-        async with short_db() as db:
-            pg_signals = await list_top_signals(db, limit=20, region="HK")
-    except Exception:
-        logger.warning(
-            "research PG signal read failed; continuing with Tavily items only",
-            exc_info=True,
-        )
-        pg_signals = []
+    pg_signals = await _load_pg_signals()
     merged = ingest_mod.merge_pg_and_tavily(
         tavily_items, ingest_mod.signal_row_dicts(pg_signals)
     )

@@ -193,6 +193,31 @@ def _snapshot_from_row(row, *, dual_write: bool, dual_target=None) -> StorageSna
     )
 
 
+def _decrypt_target_secret(encrypted: str | None) -> str:
+    if not encrypted:
+        return ""
+    try:
+        return decrypt_key(encrypted)
+    except ByokEncryptionError:
+        logger.warning("storage target secret could not be decrypted")
+        return ""
+
+
+def _with_dual_target(snap: StorageSnapshot, dual_target) -> StorageSnapshot:
+    if dual_target is None:
+        return snap
+    return replace(
+        snap,
+        dual_write=True,
+        dual_bucket=_strip(dual_target.bucket),
+        dual_endpoint_url=_strip(dual_target.endpoint_url),
+        dual_region=_strip(dual_target.region) or "us-east-1",
+        dual_public_base_url=_strip(dual_target.public_base_url),
+        dual_access_key=_strip(dual_target.access_key),
+        dual_secret_key=_decrypt_target_secret(dual_target.secret_key_encrypted),
+    )
+
+
 async def load_snapshot(db: AsyncSession) -> StorageSnapshot:
     """Read DB and publish. Call after config/migration writes and on boot."""
     active = await repos.get_active_storage_config(db)
@@ -206,23 +231,7 @@ async def load_snapshot(db: AsyncSession) -> StorageSnapshot:
             snap = replace(snapshot_from_env(), dual_write=dual)
         except RuntimeError:
             snap = StorageSnapshot(backend="local", dual_write=dual)
-        if dual_target is not None:
-            dual_secret = ""
-            if dual_target.secret_key_encrypted:
-                try:
-                    dual_secret = decrypt_key(dual_target.secret_key_encrypted)
-                except ByokEncryptionError:
-                    logger.warning("storage target secret could not be decrypted")
-            snap = replace(
-                snap,
-                dual_write=True,
-                dual_bucket=_strip(dual_target.bucket),
-                dual_endpoint_url=_strip(dual_target.endpoint_url),
-                dual_region=_strip(dual_target.region) or "us-east-1",
-                dual_public_base_url=_strip(dual_target.public_base_url),
-                dual_access_key=_strip(dual_target.access_key),
-                dual_secret_key=dual_secret,
-            )
+        snap = _with_dual_target(snap, dual_target)
     else:
         snap = _snapshot_from_row(active, dual_write=dual, dual_target=dual_target)
     publish_snapshot(snap)

@@ -220,16 +220,20 @@ def _as_uuid(raw: Any) -> uuid.UUID | None:
         return None
 
 
-def _cap_output(value: Any, *, depth: int = 0) -> Any:
-    if depth > 6:
-        return "<max_depth>"
-    if isinstance(value, str):
-        if value.startswith("data:") and ";base64," in value:
-            mime = value.split(";", 1)[0]
-            return f"{mime};base64,<{len(value)} chars>"
-        if len(value) > MAX_OUTPUT_STRING_CHARS:
-            return value[:MAX_OUTPUT_STRING_CHARS] + f"…[truncated {len(value) - MAX_OUTPUT_STRING_CHARS} chars]"
-        return value
+def _cap_string(value: str) -> str:
+    if value.startswith("data:") and ";base64," in value:
+        mime = value.split(";", 1)[0]
+        return f"{mime};base64,<{len(value)} chars>"
+    if len(value) > MAX_OUTPUT_STRING_CHARS:
+        trimmed = MAX_OUTPUT_STRING_CHARS
+        return value[:trimmed] + f"…[truncated {len(value) - trimmed} chars]"
+    return value
+
+
+_UNCAPABLE = object()
+
+
+def _cap_container(value: Any, depth: int) -> Any:
     if isinstance(value, dict):
         return {str(k): _cap_output(v, depth=depth + 1) for k, v in value.items()}
     if isinstance(value, list):
@@ -238,6 +242,17 @@ def _cap_output(value: Any, *, depth: int = 0) -> Any:
                 f"…[+{len(value) - 100} items]"
             ]
         return [_cap_output(v, depth=depth + 1) for v in value]
+    return _UNCAPABLE
+
+
+def _cap_output(value: Any, *, depth: int = 0) -> Any:
+    if depth > 6:
+        return "<max_depth>"
+    if isinstance(value, str):
+        return _cap_string(value)
+    capped = _cap_container(value, depth)
+    if capped is not _UNCAPABLE:
+        return capped
     if isinstance(value, (int, float, bool)) or value is None:
         return value
     return str(value)[:MAX_OUTPUT_STRING_CHARS]

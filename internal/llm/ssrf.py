@@ -102,14 +102,16 @@ def _resolve_addresses(hostname: str, port: int) -> tuple[ipaddress.IPv4Address 
     return tuple(addresses)
 
 
-def validate_user_url(url: str) -> PinnedTarget:
-    """Parse, resolve, and reject private/internal targets. Does not fetch."""
+def _require_user_url_text(url: str) -> str:
     raw = (url or "").strip()
     if not raw:
         raise UnsafeUrlError("URL is required.")
     if len(raw) > MAX_URL_LENGTH:
         raise UnsafeUrlError("URL is too long.")
+    return raw
 
+
+def _split_user_url(raw: str) -> tuple[str, int | None, str]:
     try:
         parts = urlsplit(raw)
         scheme = parts.scheme.lower()
@@ -123,26 +125,39 @@ def validate_user_url(url: str) -> PinnedTarget:
     hostname = (parts.hostname or "").strip().rstrip(".")
     if not hostname:
         raise UnsafeUrlError("URL must include a hostname.")
+    return scheme, port, hostname
 
+
+def _idna_hostname(hostname: str) -> str:
     try:
-        hostname = hostname.encode("idna").decode("ascii")
+        return hostname.encode("idna").decode("ascii")
     except UnicodeError as exc:
         raise UnsafeUrlError("URL hostname is invalid.") from exc
 
-    port = port or _default_port(scheme)
-    if not 1 <= port <= 65535:
-        raise UnsafeUrlError("URL port is invalid.")
 
+def _public_addresses(
+    hostname: str, port: int
+) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...]:
     literal = _literal_ip(hostname)
     if literal is not None:
         addresses: tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...] = (literal,)
     else:
         addresses = _resolve_addresses(hostname, port)
-
     blocked = [str(ip) for ip in addresses if _blocked_ip(ip)]
     if blocked:
         raise UnsafeUrlError("URL resolves to a private or internal address.")
+    return addresses
 
+
+def validate_user_url(url: str) -> PinnedTarget:
+    """Parse, resolve, and reject private/internal targets. Does not fetch."""
+    raw = _require_user_url_text(url)
+    scheme, port, hostname = _split_user_url(raw)
+    hostname = _idna_hostname(hostname)
+    port = port or _default_port(scheme)
+    if not 1 <= port <= 65535:
+        raise UnsafeUrlError("URL port is invalid.")
+    addresses = _public_addresses(hostname, port)
     parsed = httpx.URL(raw)
     pinned = _pin_url(parsed, addresses[0])
     return PinnedTarget(
@@ -164,6 +179,58 @@ async def validate_user_url_async(url: str) -> PinnedTarget:
         )
     except TimeoutError as exc:
         raise UnsafeUrlError("Timed out resolving the URL hostname.") from exc
+
+
+def _guarded_client_kwargs(
+    timeout: float,
+    transport: httpx.AsyncBaseTransport | httpx.BaseTransport | None,
+) -> dict[str, Any]:
+    client_kwargs: dict[str, Any] = {
+        "timeout": httpx.Timeout(timeout),
+        "follow_redirects": False,
+        "trust_env": False,
+        "headers": {},
+    }
+    if transport is not None:
+        client_kwargs["transport"] = transport
+    return client_kwargs
+
+
+def _redirect_target(response: httpx.Response, current: str, hop: int) -> str | None:
+    if hop == MAX_REDIRECTS:
+        raise UnsafeUrlError("Too many redirects.")
+    location = response.headers.get("location")
+    if not location:
+        return None
+    return str(httpx.URL(current).join(location))
+
+
+async def _guarded_hop(
+    client: httpx.AsyncClient,
+    method: str,
+    current: str,
+    extra: dict[str, str],
+    json: Any,
+    content: bytes | None,
+) -> httpx.Response:
+    target = await validate_user_url_async(current)
+    request_headers = {
+        **extra,
+        "Host": _host_header(target.hostname, target.scheme, target.port),
+    }
+    extensions: dict[str, Any] = {}
+    if target.scheme == "https":
+        extensions["sni_hostname"] = target.hostname
+    response = await client.request(
+        method.upper(),
+        target.pinned_url,
+        headers=request_headers,
+        json=json,
+        content=content,
+        extensions=extensions,
+    )
+    await response.aread()
+    return response
 
 
 async def guarded_request(
@@ -190,42 +257,14 @@ async def guarded_request(
     extra.pop("Host", None)
     extra.pop("host", None)
 
-    client_kwargs: dict[str, Any] = {
-        "timeout": httpx.Timeout(timeout),
-        "follow_redirects": False,
-        "trust_env": False,
-        "headers": {},
-    }
-    if transport is not None:
-        client_kwargs["transport"] = transport
-
-    async with httpx.AsyncClient(**client_kwargs) as client:
+    async with httpx.AsyncClient(**_guarded_client_kwargs(timeout, transport)) as client:
         for hop in range(MAX_REDIRECTS + 1):
-            target = await validate_user_url_async(current)
-            request_headers = {
-                **extra,
-                "Host": _host_header(target.hostname, target.scheme, target.port),
-            }
-            extensions: dict[str, Any] = {}
-            if target.scheme == "https":
-                extensions["sni_hostname"] = target.hostname
-
-            response = await client.request(
-                method.upper(),
-                target.pinned_url,
-                headers=request_headers,
-                json=json,
-                content=content,
-                extensions=extensions,
-            )
-            await response.aread()
+            response = await _guarded_hop(client, method, current, extra, json, content)
             if response.has_redirect_location:
-                if hop == MAX_REDIRECTS:
-                    raise UnsafeUrlError("Too many redirects.")
-                location = response.headers.get("location")
-                if not location:
+                nxt = _redirect_target(response, current, hop)
+                if nxt is None:
                     return response
-                current = str(httpx.URL(current).join(location))
+                current = nxt
                 json = None
                 content = None
                 continue

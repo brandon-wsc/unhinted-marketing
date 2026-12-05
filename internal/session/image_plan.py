@@ -487,12 +487,7 @@ async def update_session_image_plan(
         await session_leases.clear(None, session_id, entry=entry)
 
 
-async def regen_session_image(
-    *,
-    session_id: uuid.UUID,
-    image_id: uuid.UUID,
-) -> dict[str, Any]:
-    """Re-sample the current locked plan. Refuses a pending direction change."""
+def _load_regen_imports() -> tuple[object, ...]:
     from internal.llm.router import (
         generate_image,
         has_llm_credentials,
@@ -505,6 +500,96 @@ async def regen_session_image(
     )
     from internal.session.image_format import compose_generation_prompt
 
+    return (
+        generate_image,
+        has_llm_credentials,
+        resolve_image_model,
+        delete_key,
+        media_object_key,
+        persist_generated_image,
+        compose_generation_prompt,
+    )
+
+
+async def _render_locked_plan(
+    session_id: uuid.UUID,
+    snap: _ImageOpSnapshot,
+    plan: dict[str, Any],
+    fmt: str,
+    bundle: CompanyLlmBundle | None,
+) -> tuple[str, str | None]:
+    from internal.llm.router import (
+        generate_image,
+        has_llm_credentials,
+        resolve_image_model,
+    )
+    from internal.media.storage import media_object_key, persist_generated_image
+    from internal.session.image_format import compose_generation_prompt
+
+    prompt = compose_generation_prompt(plan)
+    if not prompt:
+        prompt = f"Clean modern social media image for Hong Kong brand, format={fmt}"
+    stored_key: str | None = None
+    with llm_bundle_scope(bundle):
+        image_model = resolve_image_model()
+        if not has_llm_credentials() or (
+            image_model and image_model.lower() == "placeholder"
+        ):
+            url = f"placeholder://local/{session_id}/regen-{secrets.token_hex(4)}.png"
+        elif not image_model:
+            raise LlmProviderError(
+                "No image model configured (set LLM_IMAGE_MODEL).",
+                kind="unsupported",
+            )
+        else:
+            raw_ref = await generate_image(prompt=prompt)
+            stored_key = media_object_key(
+                session_id=str(session_id), revision=snap.expected_revision + 1
+            )
+            url = await persist_generated_image(raw_ref, key=stored_key)
+    return url, stored_key
+
+
+async def _swap_ready_image(
+    session_id: uuid.UUID,
+    image_id: uuid.UUID,
+    snap: _ImageOpSnapshot,
+    spec: _ImageRowSpec,
+) -> dict[str, Any]:
+    async with open_session() as db:
+        session, existing = await _lock_and_verify_image_op(
+            db,
+            session_id,
+            image_id=image_id,
+            expected_revision=snap.expected_revision,
+        )
+        return await _swap_image_and_bump(
+            db,
+            session,
+            image_id=image_id,
+            media_ids=list(existing.media_ids or []),
+            spec=spec,
+        )
+
+
+async def _delete_orphan(key: str | None, message: str) -> None:
+    if key is None:
+        return
+    from internal.media.storage import delete_key
+
+    try:
+        await delete_key(key)
+    except Exception:
+        logger.warning(message, key, exc_info=True)
+
+
+async def regen_session_image(
+    *,
+    session_id: uuid.UUID,
+    image_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Re-sample the current locked plan. Refuses a pending direction change."""
+    _load_regen_imports()
     entry = await _begin_image_op(session_id)
     try:
         async with open_session() as db:
@@ -522,62 +607,23 @@ async def regen_session_image(
                 if snap.company_id is not None
                 else None
             )
-
-        prompt = compose_generation_prompt(plan)
-        if not prompt:
-            prompt = f"Clean modern social media image for Hong Kong brand, format={fmt}"
-
-        stored_key: str | None = None
-        with llm_bundle_scope(bundle):
-            image_model = resolve_image_model()
-            if not has_llm_credentials() or (
-                image_model and image_model.lower() == "placeholder"
-            ):
-                url = f"placeholder://local/{session_id}/regen-{secrets.token_hex(4)}.png"
-            elif not image_model:
-                raise LlmProviderError(
-                    "No image model configured (set LLM_IMAGE_MODEL).",
-                    kind="unsupported",
-                )
-            else:
-                raw_ref = await generate_image(prompt=prompt)
-                stored_key = media_object_key(
-                    session_id=str(session_id), revision=snap.expected_revision + 1
-                )
-                url = await persist_generated_image(raw_ref, key=stored_key)
-
+        url, stored_key = await _render_locked_plan(session_id, snap, plan, fmt, bundle)
         try:
-            async with open_session() as db:
-                session, existing = await _lock_and_verify_image_op(
-                    db,
-                    session_id,
-                    image_id=image_id,
-                    expected_revision=snap.expected_revision,
-                )
-                return await _swap_image_and_bump(
-                    db,
-                    session,
-                    image_id=image_id,
-                    media_ids=list(existing.media_ids or []),
-                    spec=_ImageRowSpec(
-                        url=url,
-                        plan=plan,
-                        fmt=fmt,
-                        role=snap.old_role,
-                        seq=snap.old_seq,
-                        status="ready",
-                    ),
-                )
+            return await _swap_ready_image(
+                session_id,
+                image_id,
+                snap,
+                _ImageRowSpec(
+                    url=url,
+                    plan=plan,
+                    fmt=fmt,
+                    role=snap.old_role,
+                    seq=snap.old_seq,
+                    status="ready",
+                ),
+            )
         except Exception:
-            if stored_key is not None:
-                try:
-                    await delete_key(stored_key)
-                except Exception:
-                    logger.warning(
-                        "orphaned regen object cleanup failed: %s",
-                        stored_key,
-                        exc_info=True,
-                    )
+            await _delete_orphan(stored_key, "orphaned regen object cleanup failed: %s")
             raise
     finally:
         await session_leases.clear(None, session_id, entry=entry)
@@ -663,6 +709,37 @@ async def remove_session_image(
     )
 
 
+def _load_upload_imports() -> tuple[object, ...]:
+    from internal.media.storage import (
+        MediaStorageError,
+        delete_key,
+        media_object_key,
+        put_bytes,
+    )
+
+    return (MediaStorageError, delete_key, media_object_key, put_bytes)
+
+
+def _checked_upload(data: bytes) -> tuple[str, str]:
+    if not data:
+        raise ValueError("Empty upload")
+    if len(data) > _UPLOAD_MAX_BYTES:
+        raise ValueError("Image too large (max 10MB)")
+    sniffed = sniff_image_bytes(data)
+    if not sniffed:
+        raise ValueError("File must be an image (jpeg, png, webp, or gif)")
+    return sniffed
+
+
+async def _put_upload(key: str, data: bytes, content_type: str) -> None:
+    from internal.media.storage import MediaStorageError, put_bytes
+
+    try:
+        await put_bytes(key=key, data=data, content_type=content_type)
+    except MediaStorageError as exc:
+        raise MediaStorageError(str(exc)) from exc
+
+
 async def upload_session_image(
     *,
     session_id: uuid.UUID,
@@ -671,13 +748,9 @@ async def upload_session_image(
     content_type: str,
 ) -> dict[str, Any]:
     """Upload user image → new preview_images row + replace slot in draft."""
-    from internal.media.storage import (
-        MediaStorageError,
-        delete_key,
-        media_object_key,
-        put_bytes,
-    )
+    from internal.media.storage import media_object_key
 
+    _load_upload_imports()
     entry = await _begin_image_op(session_id)
     try:
         async with open_session() as db:
@@ -685,55 +758,27 @@ async def upload_session_image(
             plan = dict(snap.old_plan)
             fmt = image_format_from_plan(plan, fallback=snap.old_format)
             plan["format"] = fmt
-
-        if not data:
-            raise ValueError("Empty upload")
-        if len(data) > _UPLOAD_MAX_BYTES:
-            raise ValueError("Image too large (max 10MB)")
-        sniffed = sniff_image_bytes(data)
-        if not sniffed:
-            raise ValueError("File must be an image (jpeg, png, webp, or gif)")
-        ct, ext = sniffed
-
+        ct, ext = _checked_upload(data)
         key = media_object_key(
             session_id=str(session_id), revision=snap.expected_revision + 1, ext=ext
         )
+        await _put_upload(key, data, ct)
         try:
-            await put_bytes(key=key, data=data, content_type=ct)
-        except MediaStorageError as exc:
-            raise MediaStorageError(str(exc)) from exc
-
-        try:
-            async with open_session() as db:
-                session, existing = await _lock_and_verify_image_op(
-                    db,
-                    session_id,
-                    image_id=image_id,
-                    expected_revision=snap.expected_revision,
-                )
-                return await _swap_image_and_bump(
-                    db,
-                    session,
-                    image_id=image_id,
-                    media_ids=list(existing.media_ids or []),
-                    spec=_ImageRowSpec(
-                        url=key,
-                        plan=plan,
-                        fmt=fmt,
-                        role=snap.old_role,
-                        seq=snap.old_seq,
-                        status="ready",
-                    ),
-                )
+            return await _swap_ready_image(
+                session_id,
+                image_id,
+                snap,
+                _ImageRowSpec(
+                    url=key,
+                    plan=plan,
+                    fmt=fmt,
+                    role=snap.old_role,
+                    seq=snap.old_seq,
+                    status="ready",
+                ),
+            )
         except Exception:
-            try:
-                await delete_key(key)
-            except Exception:
-                logger.warning(
-                    "orphaned upload object cleanup failed: %s",
-                    key,
-                    exc_info=True,
-                )
+            await _delete_orphan(key, "orphaned upload object cleanup failed: %s")
             raise
     finally:
         await session_leases.clear(None, session_id, entry=entry)

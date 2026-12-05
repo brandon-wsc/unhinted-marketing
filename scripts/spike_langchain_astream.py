@@ -223,19 +223,26 @@ class SseStub:
         await watcher
 
 
+async def _collect_stream_chunks(agen: Any, parts: list[str], usage: dict[str, Any]) -> None:
+    async for chunk in agen:
+        parts.append(chunk.content if isinstance(chunk.content, str) else "")
+        if chunk.usage_metadata:
+            usage.update(chunk.usage_metadata)
+
+
+async def _aclose_quiet(agen: Any) -> None:
+    try:
+        await agen.aclose()
+    except Exception as exc:  # noqa: BLE001 — best-effort close in the spike
+        print(f"aclose after cancel: {exc!r}")
+
+
 async def _consume_n_then_cancel(model: ChatOpenAI, n: int) -> tuple[list[str], bool, dict]:
     """Consume n chunks via astream, then cancel. Returns (parts, cancelled, usage)."""
     parts: list[str] = []
     usage: dict[str, Any] = {}
     agen = cast("AsyncGenerator", model.astream([HumanMessage(content="say hi")]))
-
-    async def consume() -> None:
-        async for chunk in agen:
-            parts.append(chunk.content if isinstance(chunk.content, str) else "")
-            if chunk.usage_metadata:
-                usage.update(chunk.usage_metadata)
-
-    task = asyncio.create_task(consume())
+    task = asyncio.create_task(_collect_stream_chunks(agen, parts, usage))
     while len(parts) < n:
         await asyncio.sleep(0.01)
     task.cancel()
@@ -245,10 +252,7 @@ async def _consume_n_then_cancel(model: ChatOpenAI, n: int) -> tuple[list[str], 
     except asyncio.CancelledError:
         cancelled = True
     # Explicitly aclose the outer generator — mirrors what our seam will do.
-    try:
-        await agen.aclose()
-    except Exception as exc:  # noqa: BLE001 — best-effort close in the spike
-        print(f"aclose after cancel: {exc!r}")
+    await _aclose_quiet(agen)
     return parts, cancelled, usage
 
 

@@ -107,33 +107,25 @@ def hit_to_payload(hit: ProductHit) -> dict:
 _KIND_RANK = {"exact_sku": 0, "fuzzy": 1, "vector": 2}
 
 
-def merge_lexical_and_vector(
-    lexical: list[ProductHit],
-    vector: list[ProductHit],
-) -> list[ProductHit]:
-    """RRF rank fusion, then score = max(lex, vec, scaled RRF) for pick_primary."""
-    if not vector:
-        return lexical
-    if not lexical:
-        return vector
+def _better_product_hit(prev: ProductHit | None, hit: ProductHit) -> ProductHit:
+    if prev is None:
+        return hit
+    if hit.score > prev.score or (
+        hit.score == prev.score
+        and _KIND_RANK.get(hit.match_kind, 9) < _KIND_RANK.get(prev.match_kind, 9)
+    ):
+        return hit
+    return prev
 
+
+def _fuse_rrf(lists: tuple[list[ProductHit], list[ProductHit]]) -> list[ProductHit]:
     rrf: dict[uuid.UUID, float] = {}
     best: dict[uuid.UUID, ProductHit] = {}
-
-    for lst in (lexical, vector):
+    for lst in lists:
         for rank, hit in enumerate(lst, start=1):
             pid = hit.product.id
             rrf[pid] = rrf.get(pid, 0.0) + 1.0 / (RRF_K + rank)
-            prev = best.get(pid)
-            if prev is None:
-                best[pid] = hit
-                continue
-            # Prefer stronger absolute score; break ties by match kind.
-            if hit.score > prev.score or (
-                hit.score == prev.score
-                and _KIND_RANK.get(hit.match_kind, 9) < _KIND_RANK.get(prev.match_kind, 9)
-            ):
-                best[pid] = hit
+            best[pid] = _better_product_hit(best.get(pid), hit)
 
     # Scale dual rank-1 ≈ 2/(60+1) * 30 ≈ 0.98
     scale = float(RRF_K) / 2.0
@@ -154,35 +146,58 @@ def merge_lexical_and_vector(
     return fused
 
 
+def merge_lexical_and_vector(
+    lexical: list[ProductHit],
+    vector: list[ProductHit],
+) -> list[ProductHit]:
+    """RRF rank fusion, then score = max(lex, vec, scaled RRF) for pick_primary."""
+    if not vector:
+        return lexical
+    if not lexical:
+        return vector
+    return _fuse_rrf((lexical, vector))
+
+
+def _lexical_name_doc_score(qn: str, name_l: str, doc_l: str, best: float) -> float:
+    if name_l and qn in name_l:
+        return max(best, 0.8)
+    if name_l and name_l in qn and len(name_l) >= 2:
+        return max(best, 0.72)
+    if doc_l and qn in doc_l:
+        ratio = min(len(qn) / max(len(doc_l), 1), 1.0)
+        return max(best, 0.55 + 0.25 * ratio)
+    return best
+
+
+def _lexical_query_score(
+    qn: str,
+    fields: tuple[str, str, str],
+    best: float,
+    kind: str,
+) -> tuple[float, str]:
+    sku_l, name_l, doc_l = fields
+    if not qn:
+        return best, kind
+    if qn in (sku_l, name_l):
+        return max(best, 1.0), "exact_sku"
+    if sku_l and (qn in sku_l or sku_l in qn):
+        best = max(best, 0.92)
+        return best, "exact_sku" if best >= 0.92 else kind
+    return _lexical_name_doc_score(qn, name_l, doc_l, best), kind
+
+
 def _lexical_hits(rows: list[Product], cleaned: list[str]) -> list[ProductHit]:
     hits: list[ProductHit] = []
     for row in rows:
         best = 0.0
         kind = "fuzzy"
-        sku_l = row.sku.strip().lower()
-        name_l = row.name.strip().lower()
-        doc_l = (row.search_document or "").lower()
+        fields = (
+            row.sku.strip().lower(),
+            row.name.strip().lower(),
+            (row.search_document or "").lower(),
+        )
         for q in cleaned:
-            qn = _norm(q)
-            if not qn:
-                continue
-            if qn in (sku_l, name_l):
-                best = max(best, 1.0)
-                kind = "exact_sku"
-                continue
-            if sku_l and (qn in sku_l or sku_l in qn):
-                best = max(best, 0.92)
-                kind = "exact_sku" if best >= 0.92 else kind
-                continue
-            if name_l and qn in name_l:
-                best = max(best, 0.8)
-                continue
-            if name_l and name_l in qn and len(name_l) >= 2:
-                best = max(best, 0.72)
-                continue
-            if doc_l and qn in doc_l:
-                ratio = min(len(qn) / max(len(doc_l), 1), 1.0)
-                best = max(best, 0.55 + 0.25 * ratio)
+            best, kind = _lexical_query_score(_norm(q), fields, best, kind)
         if best > 0:
             hits.append(ProductHit(product=row, score=best, match_kind=kind))
     hits.sort(key=lambda h: (-h.score, 0 if h.product.owner_scope == "org" else 1))

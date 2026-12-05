@@ -152,29 +152,32 @@ def _flags(state: QuestionGraphState, *add: str) -> list[str]:
     return [*(state.get("quality_flags") or []), *add]
 
 
-def _fingerprint_keywords(state: QuestionGraphState) -> list[str]:
-    """Company fingerprint: name tokens + profile + inferred keys + products + audience."""
-    kws: list[str] = []
+def _append_fingerprint(kws: list[str], value: Any) -> None:
+    text = str(value or "").strip()
+    if len(text) >= 2 and text not in kws:
+        kws.append(text)
 
-    def add(value: Any) -> None:
-        text = str(value or "").strip()
-        if len(text) >= 2 and text not in kws:
-            kws.append(text)
 
-    for tok in re.split(r"[\s,，/・|｜\-—()（）]+", state.get("company_name") or ""):
-        add(tok)
-    profile = state.get("profile") or {}
+def _append_profile_fingerprint(kws: list[str], profile: dict[str, Any]) -> None:
     for key in ("category", "industry", "inferred_category"):
-        add(profile.get(key))
+        _append_fingerprint(kws, profile.get(key))
     for key in ("keywords", "inferred_keywords"):
         extra = profile.get(key)
         if isinstance(extra, list):
             for item in extra[:10]:
-                add(item)
+                _append_fingerprint(kws, item)
+
+
+def _fingerprint_keywords(state: QuestionGraphState) -> list[str]:
+    """Company fingerprint: name tokens + profile + inferred keys + products + audience."""
+    kws: list[str] = []
+    for tok in re.split(r"[\s,，/・|｜\-—()（）]+", state.get("company_name") or ""):
+        _append_fingerprint(kws, tok)
+    _append_profile_fingerprint(kws, state.get("profile") or {})
     for name in (state.get("product_names") or [])[:20]:
-        add(name)
+        _append_fingerprint(kws, name)
     for row in (state.get("audience") or [])[:10]:
-        add(row.get("label"))
+        _append_fingerprint(kws, row.get("label"))
     return kws
 
 
@@ -236,6 +239,43 @@ async def ensure_signals(state: QuestionGraphState) -> dict[str, Any]:
     }
 
 
+def _inferred_profile(
+    profile: dict[str, Any], payload: dict[str, Any]
+) -> tuple[str, list[str]] | None:
+    category = str(payload.get("category") or "").strip()
+    keywords = [str(k).strip() for k in payload.get("keywords") or [] if str(k).strip()][:10]
+    if not category:
+        return None
+    profile["inferred_category"] = category
+    if keywords:
+        profile["inferred_keywords"] = keywords
+    return category, keywords
+
+
+async def _cache_inferred_category(
+    db: Any,
+    state: QuestionGraphState,
+    category: str,
+    keywords: list[str],
+) -> None:
+    try:
+        company = await get_company(db, uuid.UUID(state["company_id"]))
+        if company is not None:
+            await update_company_profile(
+                db,
+                company,
+                patch={
+                    "inferred_category": category,
+                    **({"inferred_keywords": keywords} if keywords else {}),
+                },
+            )
+            await db.commit()
+    except Exception:
+        logger.exception(
+            "Failed to cache inferred category for company %s", state.get("company_id")
+        )
+
+
 async def _infer_category_once(state: QuestionGraphState) -> dict[str, Any]:
     """Cold-start ladder step 2: one cheap infer, cached on profile.inferred_*.
 
@@ -265,28 +305,11 @@ async def _infer_category_once(state: QuestionGraphState) -> dict[str, Any]:
         mark_last_call(parse_ok=False, fallback_used=True)
         return profile
 
-    category = str(payload.get("category") or "").strip()
-    keywords = [str(k).strip() for k in payload.get("keywords") or [] if str(k).strip()][:10]
-    if not category:
+    inferred = _inferred_profile(profile, payload)
+    if inferred is None:
         return profile
-
-    profile["inferred_category"] = category
-    if keywords:
-        profile["inferred_keywords"] = keywords
-    try:
-        company = await get_company(db, uuid.UUID(state["company_id"]))
-        if company is not None:
-            await update_company_profile(
-                db,
-                company,
-                patch={
-                    "inferred_category": category,
-                    **({"inferred_keywords": keywords} if keywords else {}),
-                },
-            )
-            await db.commit()
-    except Exception:
-        logger.exception("Failed to cache inferred category for company %s", state.get("company_id"))
+    category, keywords = inferred
+    await _cache_inferred_category(db, state, category, keywords)
     return profile
 
 
@@ -345,6 +368,28 @@ def _shortlist_after_screen(
     return shortlisted, set()
 
 
+def _append_scored_topup(
+    shortlisted: list[dict[str, Any]],
+    scored: list[dict[str, Any]],
+    keywords: list[str],
+    rejected_keys: set[str],
+    kept_keys: set[str],
+) -> int:
+    added = 0
+    for s in scored:
+        key = topic_key(s["title"])
+        if key in kept_keys or key in rejected_keys:
+            continue
+        if _keyword_score(s["title"], keywords) <= 0:
+            continue
+        shortlisted.append(s)
+        kept_keys.add(key)
+        added += 1
+        if len(shortlisted) >= SHORTLIST_MIN:
+            break
+    return added
+
+
 def _top_up_shortlist(
     shortlisted: list[dict[str, Any]],
     scored: list[dict[str, Any]],
@@ -354,18 +399,9 @@ def _top_up_shortlist(
 ) -> list[dict[str, Any]]:
     kept_keys = {topic_key(s["title"]) for s in shortlisted}
     if len(shortlisted) < SHORTLIST_MIN:
-        added = 0
-        for s in scored:
-            key = topic_key(s["title"])
-            if key in kept_keys or key in rejected_keys:
-                continue
-            if _keyword_score(s["title"], keywords) <= 0:
-                continue
-            shortlisted.append(s)
-            kept_keys.add(key)
-            added += 1
-            if len(shortlisted) >= SHORTLIST_MIN:
-                break
+        added = _append_scored_topup(
+            shortlisted, scored, keywords, rejected_keys, kept_keys
+        )
         if added:
             flags.append("screen_topup")
         if len(shortlisted) < SHORTLIST_MIN:
@@ -433,34 +469,24 @@ async def cheap_screen(state: QuestionGraphState) -> dict[str, Any]:
     }
 
 
-async def shallow_research(state: QuestionGraphState) -> dict[str, Any]:
-    """One Tavily hop per shortlisted candidate; persist every hit (ADR 0009)."""
-    db = get_db()
-    candidates = (state.get("shortlisted") or [])[:RESEARCH_MAX]
+async def _research_one(
+    cand: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
+    failed = False
+    try:
+        items = await asyncio.wait_for(search_tavily(cand["title"], max_results=3), timeout=20)
+    except (TavilySearchError, TimeoutError):
+        logger.exception("shallow_research tavily failed for %s", cand.get("signal_id"))
+        items, failed = [], True
+    return cand, items, failed
 
-    if not has_tavily_credentials():
-        return {
-            "researched": candidates,
-            "quality_flags": _flags(state, "research_unavailable"),
-        }
 
+async def _store_research_pairs(
+    db: Any,
+    pairs: list[tuple[dict[str, Any], list[dict[str, Any]], bool]],
+) -> tuple[list[dict[str, Any]], bool, bool]:
     researched: list[dict[str, Any]] = []
     any_snippet = False
-
-    async def fetch(
-        cand: dict[str, Any],
-    ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
-        failed = False
-        try:
-            items = await asyncio.wait_for(
-                search_tavily(cand["title"], max_results=3), timeout=20
-            )
-        except (TavilySearchError, TimeoutError):
-            logger.exception("shallow_research tavily failed for %s", cand.get("signal_id"))
-            items, failed = [], True
-        return cand, items, failed
-
-    pairs = await asyncio.gather(*[fetch(c) for c in candidates])
     any_failed = False
     for cand, items, failed in pairs:
         any_failed = any_failed or failed
@@ -480,12 +506,92 @@ async def shallow_research(state: QuestionGraphState) -> dict[str, Any]:
                 snippets.append(excerpt[:300])
         any_snippet = any_snippet or bool(snippets)
         researched.append({**cand, "research": snippets})
+    return researched, any_snippet, any_failed
+
+
+async def shallow_research(state: QuestionGraphState) -> dict[str, Any]:
+    """One Tavily hop per shortlisted candidate; persist every hit (ADR 0009)."""
+    db = get_db()
+    candidates = (state.get("shortlisted") or [])[:RESEARCH_MAX]
+
+    if not has_tavily_credentials():
+        return {
+            "researched": candidates,
+            "quality_flags": _flags(state, "research_unavailable"),
+        }
+
+    pairs = await asyncio.gather(*[_research_one(c) for c in candidates])
+    researched, any_snippet, any_failed = await _store_research_pairs(db, pairs)
     await db.commit()
 
     flags = [] if any_snippet else ["research_empty"]
     if any_failed:
         flags.append("research_fetch_failed")
     return {"researched": researched, "quality_flags": _flags(state, *flags)}
+
+
+def _title_blocked_by_org(title: str, org_names: set[str]) -> bool:
+    low = (title or "").lower()
+    return any(len(name) >= 2 and name.lower() in low for name in org_names)
+
+
+def _drop_unbridged(
+    survivors: list[dict[str, Any]], keywords: list[str]
+) -> tuple[list[dict[str, Any]], int]:
+    bridged = []
+    dropped_ip = 0
+    for c in survivors:
+        if _looks_like_ip_or_celeb(c["title"]) and _keyword_score(c["title"], keywords) <= 0:
+            dropped_ip += 1
+            continue
+        bridged.append(c)
+    return bridged, dropped_ip
+
+
+async def _filter_llm_keep(
+    state: QuestionGraphState,
+    survivors: list[dict[str, Any]],
+    flags: list[str],
+) -> list[Any]:
+    user = "\n\n".join(
+        [
+            _fingerprint_summary(state, _fingerprint_keywords(state)),
+            "Candidates:",
+            _candidates_brief(survivors, with_research=True),
+        ]
+    )
+    try:
+        raw = await complete_json(tier=ModelTier.CHEAP, system=prompts.FILTER_SYSTEM, user=user)
+        keep = json.loads(raw).get("keep") or []
+        mark_last_call(parse_ok=True)
+    except LlmProviderError:
+        mark_last_call(fallback_used=True)
+        flags.append("filter_llm_failed")
+        return []
+    except Exception:
+        mark_last_call(parse_ok=False, fallback_used=True)
+        flags.append("filter_llm_failed")
+        return []
+    else:
+        return keep
+
+
+def _survivors_kept(
+    survivors: list[dict[str, Any]], keep: list[Any]
+) -> list[dict[str, Any]]:
+    if not keep:
+        return survivors
+    keep_ids = {row.get("signal_id") for row in keep if isinstance(row, dict)}
+    reasons = {
+        row.get("signal_id"): str(row.get("reason") or "")
+        for row in keep
+        if isinstance(row, dict)
+    }
+    return [
+        {**c, "filter_reason": reasons.get(c["signal_id"], "")}
+        for c in survivors
+        if c["signal_id"] in keep_ids
+    ]
 
 
 async def filter_candidates(state: QuestionGraphState) -> dict[str, Any]:
@@ -502,61 +608,19 @@ async def filter_candidates(state: QuestionGraphState) -> dict[str, Any]:
         if (c.name or "").strip() and (c.name or "").strip().lower() != own_name
     }
 
-    def blocked(title: str) -> bool:
-        low = (title or "").lower()
-        return any(len(name) >= 2 and name.lower() in low for name in org_names)
-
-    survivors = [c for c in candidates if not blocked(c["title"])]
+    survivors = [c for c in candidates if not _title_blocked_by_org(c["title"], org_names)]
     dropped_orgs = len(candidates) - len(survivors)
     if dropped_orgs:
         flags.append("org_mentions_blocked")
 
     keywords = _fingerprint_keywords(state)
-    bridged = []
-    dropped_ip = 0
-    for c in survivors:
-        if _looks_like_ip_or_celeb(c["title"]) and _keyword_score(c["title"], keywords) <= 0:
-            dropped_ip += 1
-            continue
-        bridged.append(c)
-    survivors = bridged
+    survivors, dropped_ip = _drop_unbridged(survivors, keywords)
     if dropped_ip:
         flags.append("no_bridge_ip_blocked")
 
     if survivors and has_llm_credentials():
-        user = "\n\n".join(
-            [
-                _fingerprint_summary(state, _fingerprint_keywords(state)),
-                "Candidates:",
-                _candidates_brief(survivors, with_research=True),
-            ]
-        )
-        try:
-            raw = await complete_json(
-                tier=ModelTier.CHEAP, system=prompts.FILTER_SYSTEM, user=user
-            )
-            keep = json.loads(raw).get("keep") or []
-            mark_last_call(parse_ok=True)
-        except LlmProviderError:
-            mark_last_call(fallback_used=True)
-            keep = []
-            flags.append("filter_llm_failed")
-        except Exception:
-            mark_last_call(parse_ok=False, fallback_used=True)
-            keep = []
-            flags.append("filter_llm_failed")
-        if keep:
-            keep_ids = {row.get("signal_id") for row in keep if isinstance(row, dict)}
-            reasons = {
-                row.get("signal_id"): str(row.get("reason") or "")
-                for row in keep
-                if isinstance(row, dict)
-            }
-            survivors = [
-                {**c, "filter_reason": reasons.get(c["signal_id"], "")}
-                for c in survivors
-                if c["signal_id"] in keep_ids
-            ]
+        keep = await _filter_llm_keep(state, survivors, flags)
+        survivors = _survivors_kept(survivors, keep)
 
     return {"filtered": survivors, "quality_flags": _flags(state, *flags)}
 
@@ -683,6 +747,18 @@ def _question_topics(refs: list[str], by_id: dict[str, dict[str, Any]]) -> set[s
     return keys
 
 
+def _composed_text_and_refs(q: Any, valid_ids: set[str]) -> tuple[str, list[str]] | None:
+    if not isinstance(q, dict):
+        return None
+    text = str(q.get("text") or "").strip()
+    if not text:
+        return None
+    refs = [sid for sid in (q.get("source_signal_ids") or []) if sid in valid_ids]
+    if not refs:
+        return None
+    return text, refs
+
+
 def _take_composed_question(
     q: Any,
     i: int,
@@ -695,14 +771,10 @@ def _take_composed_question(
     used_topics: set[str],
     used_signals: set[str],
 ) -> dict[str, Any] | None:
-    if not isinstance(q, dict):
+    parsed = _composed_text_and_refs(q, valid_ids)
+    if parsed is None:
         return None
-    text = str(q.get("text") or "").strip()
-    if not text:
-        return None
-    refs = [sid for sid in (q.get("source_signal_ids") or []) if sid in valid_ids]
-    if not refs:
-        return None
+    text, refs = parsed
     if _norm_text(text) in recent:
         return None
     if any(sid in recent_signal_ids for sid in refs):
@@ -721,43 +793,52 @@ def _take_composed_question(
     }
 
 
-async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
-    """5–7 zh-HK questions with voice; real signal refs; dedupe vs recent serves."""
-    candidates = state.get("deep") or state.get("filtered") or []
-    recent = {_norm_text(t) for t in (state.get("recent_texts") or [])}
-    flags: list[str] = []
+async def _llm_compose_questions(
+    state: QuestionGraphState,
+    candidates: list[dict[str, Any]],
+    flags: list[str],
+) -> list[Any]:
+    if not candidates or not has_llm_credentials():
+        return []
+    voice = state.get("voice") or {}
+    system = prompts.COMPOSE_SYSTEM.format(voice_block=prompts.voice_block(voice))
+    user = "\n\n".join(
+        [
+            _fingerprint_summary(state, _fingerprint_keywords(state)),
+            "Candidates (with scene/emotion/products):",
+            _candidates_brief(candidates, with_research=True),
+            "Recently served questions (do not repeat or lightly rephrase):",
+            json.dumps((state.get("recent_texts") or [])[:20], ensure_ascii=False),
+        ]
+    )
+    try:
+        raw = await complete_json(tier=ModelTier.CHEAP, system=system, user=user)
+        questions = json.loads(raw).get("questions") or []
+        mark_last_call(parse_ok=True)
+    except LlmProviderError:
+        mark_last_call(fallback_used=True)
+        flags.append("compose_llm_failed")
+        return []
+    except Exception:
+        mark_last_call(parse_ok=False, fallback_used=True)
+        flags.append("compose_llm_failed")
+        return []
+    else:
+        return questions
 
-    raw_questions: list[Any] = []
-    if candidates and has_llm_credentials():
-        voice = state.get("voice") or {}
-        system = prompts.COMPOSE_SYSTEM.format(voice_block=prompts.voice_block(voice))
-        user = "\n\n".join(
-            [
-                _fingerprint_summary(state, _fingerprint_keywords(state)),
-                "Candidates (with scene/emotion/products):",
-                _candidates_brief(candidates, with_research=True),
-                "Recently served questions (do not repeat or lightly rephrase):",
-                json.dumps((state.get("recent_texts") or [])[:20], ensure_ascii=False),
-            ]
-        )
-        try:
-            raw = await complete_json(tier=ModelTier.CHEAP, system=system, user=user)
-            raw_questions = json.loads(raw).get("questions") or []
-            mark_last_call(parse_ok=True)
-        except LlmProviderError:
-            mark_last_call(fallback_used=True)
-            flags.append("compose_llm_failed")
-        except Exception:
-            mark_last_call(parse_ok=False, fallback_used=True)
-            flags.append("compose_llm_failed")
 
-    valid_ids = {c["signal_id"] for c in candidates}
-    by_id = _candidate_by_id(candidates)
-    recent_signal_ids = {str(sid) for sid in (state.get("recent_signal_ids") or []) if sid}
-    recent_topics = {topic_key(t) for t in (state.get("recent_texts") or [])}
-    used_topics: set[str] = set()
+def _accepted_questions(
+    raw_questions: list[Any],
+    *,
+    valid_ids: set[str],
+    by_id: dict[str, dict[str, Any]],
+    recent: set[str],
+    recent_signal_ids: set[str],
+    recent_topics: set[str],
+    used_topics: set[str],
+    used_signals: set[str],
+) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
-    used_signals: set[str] = set()
     for i, q in enumerate(raw_questions[:7]):
         item = _take_composed_question(
             q,
@@ -772,7 +853,21 @@ async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
         )
         if item is not None:
             normalized.append(item)
+    return normalized
 
+
+def _extend_with_pad(
+    normalized: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
+    recent: set[str],
+    raw_questions: list[Any],
+    flags: list[str],
+    *,
+    used_topics: set[str],
+    recent_signal_ids: set[str],
+    recent_topics: set[str],
+    used_signals: set[str],
+) -> None:
     if len(normalized) < 5:
         pad = _pad_questions(
             candidates,
@@ -787,6 +882,42 @@ async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
         normalized.extend(pad)
         if pad:
             flags.append("template_only" if not raw_questions else "template_pad")
+
+
+async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
+    """5–7 zh-HK questions with voice; real signal refs; dedupe vs recent serves."""
+    candidates = state.get("deep") or state.get("filtered") or []
+    recent = {_norm_text(t) for t in (state.get("recent_texts") or [])}
+    flags: list[str] = []
+    raw_questions = await _llm_compose_questions(state, candidates, flags)
+
+    valid_ids = {c["signal_id"] for c in candidates}
+    by_id = _candidate_by_id(candidates)
+    recent_signal_ids = {str(sid) for sid in (state.get("recent_signal_ids") or []) if sid}
+    recent_topics = {topic_key(t) for t in (state.get("recent_texts") or [])}
+    used_topics: set[str] = set()
+    used_signals: set[str] = set()
+    normalized = _accepted_questions(
+        raw_questions,
+        valid_ids=valid_ids,
+        by_id=by_id,
+        recent=recent,
+        recent_signal_ids=recent_signal_ids,
+        recent_topics=recent_topics,
+        used_topics=used_topics,
+        used_signals=used_signals,
+    )
+    _extend_with_pad(
+        normalized,
+        candidates,
+        recent,
+        raw_questions,
+        flags,
+        used_topics=used_topics,
+        recent_signal_ids=recent_signal_ids,
+        recent_topics=recent_topics,
+        used_signals=used_signals,
+    )
 
     return {
         "questions": normalized[:7],

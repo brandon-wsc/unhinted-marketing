@@ -18,7 +18,11 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 from dataclasses import dataclass
-from urllib.parse import urlparse, urlsplit
+from typing import TYPE_CHECKING
+from urllib.parse import SplitResult, urlparse, urlsplit
+
+if TYPE_CHECKING:
+    import httpx
 
 MAX_METADATA_BYTES = 32 * 1024
 FETCH_TIMEOUT_SECONDS = 5.0
@@ -33,6 +37,26 @@ class ClientMetadataError(Exception):
         super().__init__(message)
 
 
+def _literal_global_ip(host: str) -> bool | None:
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return None
+    return ip.is_global
+
+
+def _addrs_are_global(infos: list) -> bool:
+    for info in infos:
+        addr = info[4][0]
+        try:
+            parsed = ipaddress.ip_address(addr)
+        except ValueError:
+            return False
+        if not parsed.is_global:
+            return False
+    return True
+
+
 async def _host_is_public(host: str) -> bool:
     """Async DNS lookup — sync getaddrinfo would block the event loop.
 
@@ -43,24 +67,14 @@ async def _host_is_public(host: str) -> bool:
     host = host.strip().lower()
     if host in {"localhost", "localhost.localdomain"}:
         return False
-    try:
-        ip = ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        pass
-    else:
-        return ip.is_global
+    literal = _literal_global_ip(host)
+    if literal is not None:
+        return literal
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None)
     except OSError:
         return False
-    for info in infos:
-        addr = info[4][0]
-        try:
-            if not ipaddress.ip_address(addr).is_global:
-                return False
-        except ValueError:
-            return False
-    return True
+    return _addrs_are_global(infos)
 
 
 async def validate_client_id(client_id: str) -> str:
@@ -110,21 +124,13 @@ def _loopback_host_key(hostname: str) -> str | None:
     return None
 
 
-def _http_loopback_key(uri: str) -> tuple[str, str, str, bool] | None:
-    """``(host, path, query, has_query_mark)`` for an http loopback redirect.
+def _loopback_uri_rejected(uri: str) -> bool:
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F or char == "\\" for char in uri):
+        return True
+    return "#" in uri
 
-    ``None`` unless the URI is one we will treat as port-flexible: scheme
-    ``http``, no userinfo, no fragment, no control characters, a syntactic
-    port, and a loopback host. ``urlsplit`` keeps ``;params`` inside the
-    path, and a bare ``?`` is not the same as no query — so path and query
-    still have to match exactly.
-    """
-    if any(
-        ord(char) <= 0x20 or ord(char) == 0x7F or char == "\\" for char in uri
-    ):
-        return None
-    if "#" in uri:
-        return None
+
+def _loopback_split(uri: str) -> SplitResult | None:
     try:
         parsed = urlsplit(uri)
         # urlsplit reports a loopback hostname even when the port is junk.
@@ -139,7 +145,27 @@ def _http_loopback_key(uri: str) -> tuple[str, str, str, bool] | None:
     # A stray "@" means userinfo the username property missed — refuse both.
     if parsed.netloc.endswith(":") or "@" in parsed.netloc or not parsed.hostname:
         return None
-    host_key = _loopback_host_key(parsed.hostname)
+    return parsed
+
+
+def _http_loopback_key(uri: str) -> tuple[str, str, str, bool] | None:
+    """``(host, path, query, has_query_mark)`` for an http loopback redirect.
+
+    ``None`` unless the URI is one we will treat as port-flexible: scheme
+    ``http``, no userinfo, no fragment, no control characters, a syntactic
+    port, and a loopback host. ``urlsplit`` keeps ``;params`` inside the
+    path, and a bare ``?`` is not the same as no query — so path and query
+    still have to match exactly.
+    """
+    if _loopback_uri_rejected(uri):
+        return None
+    parsed = _loopback_split(uri)
+    if parsed is None:
+        return None
+    host = parsed.hostname
+    if not host:
+        return None
+    host_key = _loopback_host_key(host)
     if host_key is None:
         return None
     return (host_key, parsed.path, parsed.query, "?" in uri)
@@ -167,6 +193,21 @@ def redirect_uri_allowed(doc: dict, redirect_uri: str) -> bool:
     )
 
 
+async def _read_capped_body(response: httpx.Response) -> bytes:
+    if response.status_code != 200:
+        raise ClientMetadataError(f"client metadata fetch failed ({response.status_code})")
+    chunks: list[bytes] = []
+    size = 0
+    # Stream and cap as we read — aread() would download the whole
+    # body first, so the byte cap would never actually bind.
+    async for chunk in response.aiter_bytes(8192):
+        size += len(chunk)
+        if size > MAX_METADATA_BYTES:
+            raise ClientMetadataError("client metadata too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def fetch_client_metadata(client_id: str) -> dict:
     """Fetch + validate a CIMD document. Raises ClientMetadataError."""
     import json
@@ -180,18 +221,7 @@ async def fetch_client_metadata(client_id: str) -> dict:
             httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS, follow_redirects=False) as client,
             client.stream("GET", client_id) as response,
         ):
-            if response.status_code != 200:
-                raise ClientMetadataError(f"client metadata fetch failed ({response.status_code})")
-            chunks: list[bytes] = []
-            size = 0
-            # Stream and cap as we read — aread() would download the whole
-            # body first, so the byte cap would never actually bind.
-            async for chunk in response.aiter_bytes(8192):
-                size += len(chunk)
-                if size > MAX_METADATA_BYTES:
-                    raise ClientMetadataError("client metadata too large")
-                chunks.append(chunk)
-            body = b"".join(chunks)
+            body = await _read_capped_body(response)
     except TimeoutError as exc:
         raise ClientMetadataError("client metadata fetch timed out") from exc
     except httpx.HTTPError as exc:

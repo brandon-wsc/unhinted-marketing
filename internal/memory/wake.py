@@ -224,38 +224,36 @@ async def wait_for_trigger(
     return "sweep"
 
 
+async def _kick_asgi(scope, receive, send, wake_cb: Callable[[], None]) -> None:
+    ok = scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == "/kick"
+    if ok:
+        headers = dict(scope.get("headers") or [])
+        provided = headers.get(KICK_TOKEN_HEADER.encode(), b"")
+        ok = hmac.compare_digest(provided, kick_token().encode())
+    if ok:
+        wake_cb()
+    # Drain the request body — kicks carry none, but ASGI requires
+    # consumption so the connection stays clean for keep-alive reuse.
+    if scope["type"] == "http":
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect" or not message.get("more_body"):
+                break
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 202 if ok else 404,
+            "headers": [],
+        }
+    )
+    await send({"type": "http.response.body", "body": b""})
+
+
 def make_kick_app(wake_cb: Callable[[], None]):
     """ASGI app: `POST /kick` only — no body, no params, ever (ADR 0058 §5)."""
 
     async def app(scope, receive, send):
-        ok = (
-            scope["type"] == "http"
-            and scope["method"] == "POST"
-            and scope["path"] == "/kick"
-        )
-        if ok:
-            headers = dict(scope.get("headers") or [])
-            provided = headers.get(KICK_TOKEN_HEADER.encode(), b"")
-            ok = hmac.compare_digest(provided, kick_token().encode())
-        if ok:
-            wake_cb()
-        # Drain the request body — kicks carry none, but ASGI requires
-        # consumption so the connection stays clean for keep-alive reuse.
-        if scope["type"] == "http":
-            while True:
-                message = await receive()
-                if message["type"] == "http.disconnect" or not message.get(
-                    "more_body"
-                ):
-                    break
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 202 if ok else 404,
-                "headers": [],
-            }
-        )
-        await send({"type": "http.response.body", "body": b""})
+        await _kick_asgi(scope, receive, send, wake_cb)
 
     return app
 

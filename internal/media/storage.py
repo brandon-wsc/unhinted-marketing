@@ -186,6 +186,28 @@ def _s3_peel_prefixes() -> list[str]:
     return prefixes
 
 
+def _object_key_or_none(key: str) -> str | None:
+    return key if _is_object_key(key) else None
+
+
+def _peel_http_store_key(value: str) -> str | None:
+    idx = value.find(_API_MEDIA_PREFIX)
+    if idx >= 0:
+        return _object_key_or_none(value[idx + len(_API_MEDIA_PREFIX) :].lstrip("/"))
+    for prefix in _s3_peel_prefixes():
+        if value.startswith(prefix):
+            return _object_key_or_none(value[len(prefix) :].lstrip("/"))
+    return None
+
+
+def _peel_known_store_key(value: str) -> str | None:
+    if value.startswith(_API_MEDIA_PREFIX):
+        return _object_key_or_none(value[len(_API_MEDIA_PREFIX) :].lstrip("/"))
+    if value.startswith("http://") or value.startswith("https://"):
+        return _peel_http_store_key(value)
+    return None
+
+
 def extract_store_key(stored: str | None) -> str | None:
     """Peel an object key from a stored ref; None for provider / placeholder / data."""
     if stored is None:
@@ -197,19 +219,7 @@ def extract_store_key(stored: str | None) -> str | None:
         return None
     if _is_object_key(value):
         return value
-    if value.startswith(_API_MEDIA_PREFIX):
-        key = value[len(_API_MEDIA_PREFIX) :].lstrip("/")
-        return key if _is_object_key(key) else None
-    if value.startswith("http://") or value.startswith("https://"):
-        idx = value.find(_API_MEDIA_PREFIX)
-        if idx >= 0:
-            key = value[idx + len(_API_MEDIA_PREFIX) :].lstrip("/")
-            return key if _is_object_key(key) else None
-        for prefix in _s3_peel_prefixes():
-            if value.startswith(prefix):
-                key = value[len(prefix) :].lstrip("/")
-                return key if _is_object_key(key) else None
-    return None
+    return _peel_known_store_key(value)
 
 
 def resolve_stored_url(stored: str | None) -> str | None:
@@ -401,6 +411,30 @@ class _PutOutcome:
     dual_s3_copied: bool = False
 
 
+def _dual_s3_put(
+    target: StorageSnapshot, *, key: str, data: bytes, content_type: str
+) -> bool:
+    if not _strip(target.bucket):
+        return False
+    try:
+        put_s3_sync(snap=target, key=key, data=data, content_type=content_type)
+    except Exception:
+        logger.warning("dual-write S3 put failed for key=%s", key, exc_info=True)
+        return False
+    return True
+
+
+def _best_effort_local_put(*, key: str, data: bytes) -> None:
+    try:
+        _put_local_sync(key=key, data=data)
+    except Exception:
+        # audit-allow(ERR-01): the S3 primary put already succeeded and
+        # dual_s3_copied reports that copy — the local mirror under a
+        # dual snapshot is best-effort, so a mirror failure stays a
+        # warning rather than failing the whole put.
+        logger.warning("dual-write local put failed for key=%s", key, exc_info=True)
+
+
 def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
     snap = get_snapshot()
     write_local = snap.backend == "local" or snap.dual_write
@@ -409,13 +443,10 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
 
     if snap.backend == "local" and write_local:
         _put_local_sync(key=key, data=data)
-        target = snap.dual_s3()
-        if write_s3 and _strip(target.bucket):
-            try:
-                put_s3_sync(snap=target, key=key, data=data, content_type=content_type)
-                dual_s3_copied = True
-            except Exception:
-                logger.warning("dual-write S3 put failed for key=%s", key, exc_info=True)
+        if write_s3:
+            dual_s3_copied = _dual_s3_put(
+                snap.dual_s3(), key=key, data=data, content_type=content_type
+            )
         return _PutOutcome(url=public_url_for(key, snap), dual_s3_copied=dual_s3_copied)
 
     if not write_s3:
@@ -423,14 +454,7 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
     put_s3_sync(snap=snap, key=key, data=data, content_type=content_type)
     dual_s3_copied = True
     if write_local:
-        try:
-            _put_local_sync(key=key, data=data)
-        except Exception:
-            # audit-allow(ERR-01): the S3 primary put already succeeded and
-            # dual_s3_copied reports that copy — the local mirror under a
-            # dual snapshot is best-effort, so a mirror failure stays a
-            # warning rather than failing the whole put.
-            logger.warning("dual-write local put failed for key=%s", key, exc_info=True)
+        _best_effort_local_put(key=key, data=data)
     return _PutOutcome(url=public_url_for(key, snap), dual_s3_copied=dual_s3_copied)
 
 
@@ -500,6 +524,20 @@ _PROVIDER_IMAGE_TIMEOUT = 20.0
 _PROVIDER_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 
 
+def _provider_image_bytes(response: httpx.Response) -> tuple[bytes, tuple[str, str]]:
+    if response.status_code != 200:
+        raise MediaStorageError(f"Provider image fetch returned HTTP {response.status_code}.")
+    raw = response.content
+    if not raw:
+        raise MediaStorageError("Provider image fetch returned an empty body.")
+    if len(raw) > _PROVIDER_IMAGE_MAX_BYTES:
+        raise MediaStorageError("Provider image exceeds the size limit.")
+    sniffed = sniff_image_bytes(raw)
+    if sniffed is None:
+        raise MediaStorageError("Provider image fetch did not return image bytes.")
+    return raw, sniffed
+
+
 async def _fetch_provider_image(url: str) -> tuple[bytes, tuple[str, str]]:
     """Download a provider-hosted image (ADR 0043 §2).
 
@@ -515,17 +553,7 @@ async def _fetch_provider_image(url: str) -> tuple[bytes, tuple[str, str]]:
         raise MediaStorageError("Provider image URL is not fetchable.") from exc
     except httpx.HTTPError as exc:
         raise MediaStorageError("Could not fetch the provider image.") from exc
-    if response.status_code != 200:
-        raise MediaStorageError(f"Provider image fetch returned HTTP {response.status_code}.")
-    raw = response.content
-    if not raw:
-        raise MediaStorageError("Provider image fetch returned an empty body.")
-    if len(raw) > _PROVIDER_IMAGE_MAX_BYTES:
-        raise MediaStorageError("Provider image exceeds the size limit.")
-    sniffed = sniff_image_bytes(raw)
-    if sniffed is None:
-        raise MediaStorageError("Provider image fetch did not return image bytes.")
-    return raw, sniffed
+    return _provider_image_bytes(response)
 
 
 async def persist_generated_image(image_ref: str, *, key: str) -> str:

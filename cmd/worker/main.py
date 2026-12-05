@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.roles import parse_platform_level
 from internal.config import settings
-from internal.jobs import QueuedJob, get_job_queue
+from internal.jobs import JobQueue, QueuedJob, get_job_queue
 from internal.llm.keys import ByokEncryptionError, encrypt_key, mask_key
 from internal.llm.recorder import drain as drain_llm_records
 from internal.memory.database import SessionLocal, open_session
@@ -139,6 +139,42 @@ async def _commit_wake_hints_best_effort(db: AsyncSession, job: QueuedJob) -> No
         )
 
 
+async def _nack_claimed_job(
+    db: AsyncSession, queue: JobQueue, job: QueuedJob, exc: BaseException
+) -> None:
+    logger.exception("job %s (%s) raised", job.id, job.kind)
+    await db.rollback()
+    await queue.nack(db, job, error=str(exc))
+    if queue.completion_in_db:
+        await db.commit()
+    else:
+        await _commit_wake_hints_best_effort(db, job)
+
+
+def _log_claimed_failure(job: QueuedJob) -> None:
+    if job.status == "failed":
+        logger.error("job %s (%s) failed: %s", job.id, job.kind, job.error)
+    else:
+        logger.warning(
+            "job %s (%s) retry %d/%d",
+            job.id,
+            job.kind,
+            job.attempts,
+            job.max_attempts,
+        )
+
+
+async def _ack_claimed_job(db: AsyncSession, queue: JobQueue, job: QueuedJob) -> None:
+    if queue.completion_in_db:
+        await queue.ack(db, job)
+        await db.commit()
+    else:
+        await db.commit()
+        await queue.ack(db, job)
+        await _commit_wake_hints_best_effort(db, job)
+    logger.info("job %s (%s) succeeded", job.id, job.kind)
+
+
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
     queue = get_job_queue()
     handler = _JOB_HANDLERS.get(job.kind)
@@ -147,35 +183,13 @@ async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
             raise RuntimeError(f"unknown job kind {job.kind!r}")
         await handler(db, job)
     except BaseException as exc:
-        logger.exception("job %s (%s) raised", job.id, job.kind)
-        await db.rollback()
-        await queue.nack(db, job, error=str(exc))
-        if queue.completion_in_db:
-            await db.commit()
-        else:
-            await _commit_wake_hints_best_effort(db, job)
+        await _nack_claimed_job(db, queue, job, exc)
         if isinstance(exc, asyncio.CancelledError):
             # Shutdown/cancel mid-job — back to pending, no lease left behind.
             raise
-        if job.status == "failed":
-            logger.error("job %s (%s) failed: %s", job.id, job.kind, job.error)
-        else:
-            logger.warning(
-                "job %s (%s) retry %d/%d",
-                job.id,
-                job.kind,
-                job.attempts,
-                job.max_attempts,
-            )
+        _log_claimed_failure(job)
     else:
-        if queue.completion_in_db:
-            await queue.ack(db, job)
-            await db.commit()
-        else:
-            await db.commit()
-            await queue.ack(db, job)
-            await _commit_wake_hints_best_effort(db, job)
-        logger.info("job %s (%s) succeeded", job.id, job.kind)
+        await _ack_claimed_job(db, queue, job)
 
 
 async def _claim_and_run(worker_id: str) -> tuple[bool, float | None]:
@@ -312,6 +326,67 @@ async def _stop_worker_sidecars(
                 await kick_task
 
 
+async def _claim_or_idle(
+    claim: Callable[[str], Awaitable[tuple[bool, float | None]]],
+    worker_id: str,
+) -> tuple[bool, float | None]:
+    try:
+        ran, due_in = await claim(worker_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("worker tick failed")
+        return False, None
+    else:
+        return ran, due_in
+
+
+def _idle_drain_delay(
+    lane_active: Callable[[], bool],
+    due_in: float | None,
+    sweep_seconds: int,
+    idle_streak: int,
+) -> tuple[float, int]:
+    if lane_active():
+        return _lane_delay(due_in, sweep_seconds), idle_streak
+    idle_streak += 1
+    delay = min(
+        settings.worker_poll_seconds * 2 ** min(idle_streak - 1, 3),
+        _IDLE_BACKOFF_MAX_SECONDS,
+    )
+    return delay, idle_streak
+
+
+async def _wait_drain_idle(
+    stop: asyncio.Event,
+    wake_ev: asyncio.Event,
+    delay: float,
+    wait_for_trigger: Callable[[asyncio.Event, asyncio.Event, float], Awaitable[str]],
+    *,
+    lane_active: Callable[[], bool],
+    hint_gap_seconds: float,
+    last_reclaim: float,
+    last_claim_at: float,
+    maintain_lane: Callable[[], Awaitable[None]] | None,
+    allow_reclaim: bool,
+) -> tuple[bool, float, float]:
+    reason = await wait_for_trigger(stop, wake_ev, delay)
+    if reason == "stop":
+        return True, last_reclaim, last_claim_at
+    if reason == "sweep":
+        last_reclaim = await _run_sweep(
+            maintain_lane=maintain_lane,
+            allow_reclaim=allow_reclaim,
+            lane_active=lane_active,
+            last_reclaim=last_reclaim,
+        )
+    elif lane_active():
+        gap = hint_gap_seconds - (time.monotonic() - last_claim_at)
+        if gap > 0:
+            await asyncio.sleep(gap)
+    return False, last_reclaim, time.monotonic()
+
+
 async def _drain_loop(
     worker_id: str,
     stop: asyncio.Event,
@@ -348,42 +423,28 @@ async def _drain_loop(
         # Lost-wakeup rule: clear BEFORE each claim attempt — a hint that
         # lands mid-claim must trigger one more pass.
         wake_ev.clear()
-        try:
-            ran, due_in = await claim(worker_id)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("worker tick failed")
-            ran, due_in = False, None
+        ran, due_in = await _claim_or_idle(claim, worker_id)
         if ran:
             idle_streak = 0
             continue
 
-        if lane_active():
-            delay = _lane_delay(due_in, sweep_seconds)
-        else:
-            idle_streak += 1
-            # Idle backoff: poll interval doubles on each empty tick, capped.
-            delay = min(
-                settings.worker_poll_seconds * 2 ** min(idle_streak - 1, 3),
-                _IDLE_BACKOFF_MAX_SECONDS,
-            )
-
-        reason = await wake_lib.wait_for_trigger(stop, wake_ev, delay)
-        if reason == "stop":
+        delay, idle_streak = _idle_drain_delay(
+            lane_active, due_in, sweep_seconds, idle_streak
+        )
+        stopped, last_reclaim, last_claim_at = await _wait_drain_idle(
+            stop,
+            wake_ev,
+            delay,
+            wake_lib.wait_for_trigger,
+            lane_active=lane_active,
+            hint_gap_seconds=hint_gap_seconds,
+            last_reclaim=last_reclaim,
+            last_claim_at=last_claim_at,
+            maintain_lane=maintain_lane,
+            allow_reclaim=allow_reclaim,
+        )
+        if stopped:
             break
-        if reason == "sweep":
-            last_reclaim = await _run_sweep(
-                maintain_lane=maintain_lane,
-                allow_reclaim=allow_reclaim,
-                lane_active=lane_active,
-                last_reclaim=last_reclaim,
-            )
-        elif lane_active():
-            gap = hint_gap_seconds - (time.monotonic() - last_claim_at)
-            if gap > 0:
-                await asyncio.sleep(gap)
-        last_claim_at = time.monotonic()
 
 
 async def _cmd_serve() -> int:

@@ -150,19 +150,13 @@ async def list_company_members(
     )
 
 
-@router.patch("/{company_id}/members/{user_id}", response_model=CompanyMember)
-async def patch_company_member(
-    body: CompanyMemberUpdate,
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+async def _load_patchable_member(
+    db: AsyncSession,
     user_id: uuid.UUID,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> CompanyMember:
-    """ADR 0010 role changes + ADR 0041 monthly platform-key limit.
-
-    ``monthly_token_limit`` has explicit-null semantics: ``null`` clears the
-    cap (unlimited); omitting the key leaves it unchanged.
-    """
-    fields_set = body.model_fields_set
+    company_id: uuid.UUID,
+    body: CompanyMemberUpdate,
+    fields_set: set[str],
+) -> tuple[OrganizationMember, User]:
     if not fields_set:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -185,6 +179,25 @@ async def patch_company_member(
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    return target, user
+
+
+@router.patch("/{company_id}/members/{user_id}", response_model=CompanyMember)
+async def patch_company_member(
+    body: CompanyMemberUpdate,
+    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    user_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CompanyMember:
+    """ADR 0010 role changes + ADR 0041 monthly platform-key limit.
+
+    ``monthly_token_limit`` has explicit-null semantics: ``null`` clears the
+    cap (unlimited); omitting the key leaves it unchanged.
+    """
+    fields_set = body.model_fields_set
+    target, user = await _load_patchable_member(
+        db, user_id, company_id, body, fields_set
+    )
 
     if body.role is not None:
         await update_org_member_role(db, target, body.role)
@@ -197,6 +210,30 @@ async def patch_company_member(
         db, user_id=user_id, company_id=company_id, since=period_start
     )
     return _member_item(target, user, used=used)
+
+
+async def _authorize_member_removal(
+    db: AsyncSession,
+    actor: User,
+    target: OrganizationMember,
+    user_id: uuid.UUID,
+    company_id: uuid.UUID,
+) -> None:
+    if actor.id == user_id:
+        if target.role == "owner":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The company owner cannot leave until ownership is transferred",
+            )
+        return
+    actor_membership = await get_org_membership(db, actor.id, company_id)
+    if not actor_membership or actor_membership.role not in COMPANY_SETTINGS_EDITOR_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if target.role == "owner":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove the company owner",
+        )
 
 
 @router.delete("/{company_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -213,22 +250,7 @@ async def remove_company_member(
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
 
-    is_self = actor.id == user_id
-    if is_self:
-        if target.role == "owner":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="The company owner cannot leave until ownership is transferred",
-            )
-    else:
-        actor_membership = await get_org_membership(db, actor.id, company_id)
-        if not actor_membership or actor_membership.role not in COMPANY_SETTINGS_EDITOR_ROLES:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-        if target.role == "owner":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Cannot remove the company owner",
-            )
+    await _authorize_member_removal(db, actor, target, user_id, company_id)
 
     await delete_org_member(db, target)
     await db.commit()

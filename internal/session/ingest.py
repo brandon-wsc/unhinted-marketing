@@ -51,6 +51,79 @@ def signal_slices(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return slices
 
 
+async def _collect_tavily_hits(
+    capped: list[str],
+    search_fn: SearchFn,
+    errors: list[str],
+    *,
+    max_results: int,
+    topic_s: str,
+    range_s: str,
+) -> list[dict[str, Any]]:
+    tavily_items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for query in capped:
+        try:
+            batch = await search_fn(
+                query,
+                max_results=max_results,
+                topic=topic_s,
+                time_range=range_s,
+            )
+        except TavilySearchError:
+            logger.exception("Tavily search failed for query=%r", query[:80])
+            errors.append(query)
+            continue
+        for item in batch:
+            sid = item.get("signal_id")
+            if not sid or sid in seen_ids:
+                continue
+            seen_ids.add(sid)
+            metrics = dict(item.get("metrics") or {})
+            metrics["query"] = query[:200]
+            tavily_items.append({**item, "metrics": metrics})
+    return tavily_items
+
+
+async def _upsert_tavily_items(
+    db: AsyncSession, items: list[dict[str, Any]], upsert_fn: UpsertFn
+) -> None:
+    for item in items:
+        try:
+            await upsert_fn(
+                db,
+                signal_id=item["signal_id"],
+                source=item["source"],
+                title=item["title"],
+                url=item.get("url"),
+                excerpt=item.get("excerpt"),
+                metrics=item.get("metrics") or {},
+            )
+        except Exception:
+            logger.exception(
+                "failed to upsert Tavily signal %s", item.get("signal_id")
+            )
+            item["metrics"]["upsert_failed"] = True
+    await db.flush()
+
+
+async def _commit_tavily_upserts(
+    items: list[dict[str, Any]], upsert_fn: UpsertFn
+) -> None:
+    bound = get_db_or_none()
+    if bound is not None:
+        await _upsert_tavily_items(bound, items, upsert_fn)
+        return
+    try:
+        async with open_session() as db:
+            await _upsert_tavily_items(db, items, upsert_fn)
+            await db.commit()
+    except Exception:
+        logger.exception("Tavily signal upsert transaction failed")
+        for item in items:
+            item["metrics"]["upsert_failed"] = True
+
+
 async def fetch_and_upsert_tavily(
     queries: list[str],
     *,
@@ -83,64 +156,17 @@ async def fetch_and_upsert_tavily(
         for q in queries[:MAX_QUERIES]
         if q.strip()
     ]
-
-    tavily_items: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for query in capped:
-        try:
-            batch = await search_fn(
-                query,
-                max_results=max_results,
-                topic=topic_s,
-                time_range=range_s,
-            )
-        except TavilySearchError:
-            logger.exception("Tavily search failed for query=%r", query[:80])
-            errors.append(query)
-            continue
-        for item in batch:
-            sid = item.get("signal_id")
-            if not sid or sid in seen_ids:
-                continue
-            seen_ids.add(sid)
-            metrics = dict(item.get("metrics") or {})
-            metrics["query"] = query[:200]
-            tavily_items.append({**item, "metrics": metrics})
-
+    tavily_items = await _collect_tavily_hits(
+        capped,
+        search_fn,
+        errors,
+        max_results=max_results,
+        topic_s=topic_s,
+        range_s=range_s,
+    )
     if not tavily_items:
         return tavily_items
-
-    async def _upsert_all(db: AsyncSession) -> None:
-        for item in tavily_items:
-            try:
-                await upsert_fn(
-                    db,
-                    signal_id=item["signal_id"],
-                    source=item["source"],
-                    title=item["title"],
-                    url=item.get("url"),
-                    excerpt=item.get("excerpt"),
-                    metrics=item.get("metrics") or {},
-                )
-            except Exception:
-                logger.exception(
-                    "failed to upsert Tavily signal %s", item.get("signal_id")
-                )
-                item["metrics"]["upsert_failed"] = True
-        await db.flush()
-
-    bound = get_db_or_none()
-    if bound is not None:
-        await _upsert_all(bound)
-        return tavily_items
-    try:
-        async with open_session() as db:
-            await _upsert_all(db)
-            await db.commit()
-    except Exception:
-        logger.exception("Tavily signal upsert transaction failed")
-        for item in tavily_items:
-            item["metrics"]["upsert_failed"] = True
+    await _commit_tavily_upserts(tavily_items, upsert_fn)
     return tavily_items
 
 

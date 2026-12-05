@@ -801,26 +801,8 @@ class SessionLeaseManager:
         try:
             while True:
                 await asyncio.sleep(HEARTBEAT_SECONDS)
-                try:
-                    async with self._db(None, commit=True) as s:
-                        row = await self._store.heartbeat(
-                            s, handle.session_id, handle.lease_id, LEASE_TTL_SECONDS
-                        )
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    logger.warning(
-                        "session lease heartbeat failed (session=%s)",
-                        handle.session_id,
-                        exc_info=True,
-                    )
-                    continue
-                if row is None:
-                    handle.lost = True
-                    self._apply_cancel_request(handle, None)
+                if await _heartbeat_tick(self, handle):
                     return
-                if row.cancel_requested_at is not None:
-                    self._apply_cancel_request(handle, row.cancel_mode)
         except asyncio.CancelledError:
             pass
 
@@ -859,31 +841,9 @@ class SessionLeaseManager:
         """
         handles = [h for h in self._local.values() if not h.done.is_set()]
         image_handles = [h for h in handles if h.kind == "image_op"]
-        for handle in image_handles:
-            task = self._handle_task(handle)
-            if task is None or task.done():
-                continue
-            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-                await asyncio.wait_for(asyncio.shield(task), timeout=image_op_grace)
-            if not task.done():
-                task.cancel()
-
-        for handle in handles:
-            if handle in image_handles:
-                continue
-            if handle.op is not None:
-                handle.op.forfeit = True
-            task = self._handle_task(handle)
-            if task is not None and not task.done():
-                task.cancel()
-
-        for handle in handles:
-            task = self._handle_task(handle)
-            if task is not None and not task.done():
-                with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-                    await asyncio.wait_for(asyncio.shield(task), timeout=image_op_grace)
-            await self._release_after_shutdown(handle)
-
+        await _drain_image_op_grace(image_handles, image_op_grace)
+        _cancel_non_image_handles(handles, image_handles)
+        await _release_shutdown_handles(self, handles, image_op_grace)
         try:
             async with self._db(None, commit=True) as s:
                 await self._store.release_owner(s, self.owner_id)
@@ -896,6 +856,65 @@ class SessionLeaseManager:
                 await handle.on_shutdown(handle.session_id)
         with contextlib.suppress(Exception):
             await self.release_handle(handle)
+
+
+async def _heartbeat_tick(manager: SessionLeaseManager, handle: LeaseHandle) -> bool:
+    try:
+        async with manager._db(None, commit=True) as s:
+            row = await manager._store.heartbeat(
+                s, handle.session_id, handle.lease_id, LEASE_TTL_SECONDS
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.warning(
+            "session lease heartbeat failed (session=%s)",
+            handle.session_id,
+            exc_info=True,
+        )
+        return False
+    if row is None:
+        handle.lost = True
+        manager._apply_cancel_request(handle, None)
+        return True
+    if row.cancel_requested_at is not None:
+        manager._apply_cancel_request(handle, row.cancel_mode)
+    return False
+
+
+async def _drain_image_op_grace(image_handles: list[LeaseHandle], grace: float) -> None:
+    for handle in image_handles:
+        task = SessionLeaseManager._handle_task(handle)
+        if task is None or task.done():
+            continue
+        with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+            await asyncio.wait_for(asyncio.shield(task), timeout=grace)
+        if not task.done():
+            task.cancel()
+
+
+def _cancel_non_image_handles(
+    handles: list[LeaseHandle], image_handles: list[LeaseHandle]
+) -> None:
+    for handle in handles:
+        if handle in image_handles:
+            continue
+        if handle.op is not None:
+            handle.op.forfeit = True
+        task = SessionLeaseManager._handle_task(handle)
+        if task is not None and not task.done():
+            task.cancel()
+
+
+async def _release_shutdown_handles(
+    manager: SessionLeaseManager, handles: list[LeaseHandle], grace: float
+) -> None:
+    for handle in handles:
+        task = SessionLeaseManager._handle_task(handle)
+        if task is not None and not task.done():
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                await asyncio.wait_for(asyncio.shield(task), timeout=grace)
+        await manager._release_after_shutdown(handle)
 
 
 session_leases = SessionLeaseManager()

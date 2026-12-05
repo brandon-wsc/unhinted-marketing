@@ -99,6 +99,25 @@ def gloss_cjk_search_terms(text: str) -> str:
     return " ".join(out.split())
 
 
+def _push_search_query(
+    raw: str, candidates: list[str], seen: set[str], max_len: int
+) -> None:
+    raw = (raw or "").strip()
+    if not raw:
+        return
+    q = normalize_search_query(raw)
+    if q is None:
+        stripped = " ".join(re.sub(r"[\u4e00-\u9fff]+", " ", raw).split())
+        if not stripped:
+            return
+        q = normalize_search_query(stripped) or f"{stripped} Hong Kong"
+    q = q[:max_len].strip()
+    key = q.lower()
+    if q and key not in seen:
+        seen.add(key)
+        candidates.append(q)
+
+
 def fallback_search_queries(
     entity: str,
     user: str,
@@ -117,61 +136,84 @@ def fallback_search_queries(
 
     candidates: list[str] = []
     seen: set[str] = set()
-
-    def _push(raw: str) -> None:
-        raw = (raw or "").strip()
-        if not raw:
-            return
-        q = normalize_search_query(raw)
-        if q is None:
-            stripped = " ".join(re.sub(r"[\u4e00-\u9fff]+", " ", raw).split())
-            if not stripped:
-                return
-            q = normalize_search_query(stripped) or f"{stripped} Hong Kong"
-        q = q[:max_len].strip()
-        key = q.lower()
-        if q and key not in seen:
-            seen.add(key)
-            candidates.append(q)
-
     latin = " ".join(
         dict.fromkeys(re.sub(r"[\u4e00-\u9fff]+", " ", blob).split())
     )
     if latin:
-        _push(latin)
+        _push_search_query(latin, candidates, seen, max_len)
     for zh, en in _CJK_SEARCH_GLOSS:
         if zh in blob:
-            _push(en)
+            _push_search_query(en, candidates, seen, max_len)
     return candidates[:3] or ["Hong Kong trending topics"]
+
+
+def _remember_query(q: str, polished: list[str], seen: set[str]) -> None:
+    q = (q or "").strip()[:200]
+    if not q:
+        return
+    key = q.lower()
+    if key in seen:
+        return
+    seen.add(key)
+    polished.append(q)
+
+
+def _polish_one(raw: str, polished: list[str], seen: set[str], max_n: int) -> bool:
+    q = gloss_cjk_search_terms(raw)
+    if normalize_search_query(q) is None and _has_cjk(q):
+        for fb in fallback_search_queries(q, ""):
+            _remember_query(fb, polished, seen)
+            if len(polished) >= max_n:
+                return True
+        return False
+    _remember_query(q, polished, seen)
+    return len(polished) >= max_n
 
 
 def polish_search_queries(queries: list[str], *, max_n: int = 3) -> list[str]:
     """Gloss CJK product nouns; expand mixed-script leftovers; dedupe."""
     polished: list[str] = []
     seen: set[str] = set()
-
-    def _add(q: str) -> None:
-        q = (q or "").strip()[:200]
-        if not q:
-            return
-        key = q.lower()
-        if key in seen:
-            return
-        seen.add(key)
-        polished.append(q)
-
     for raw in queries:
-        q = gloss_cjk_search_terms(raw)
-        if normalize_search_query(q) is None and _has_cjk(q):
-            for fb in fallback_search_queries(q, ""):
-                _add(fb)
-                if len(polished) >= max_n:
-                    return polished
-        else:
-            _add(q)
-            if len(polished) >= max_n:
-                return polished
+        if _polish_one(raw, polished, seen, max_n):
+            return polished
     return polished
+
+
+def _search_query_needs_llm(raw: str) -> bool:
+    return bool(
+        not raw
+        or len(raw) > 80
+        or raw.count("，") + raw.count(",") >= 2
+        or any(
+            k in raw
+            for k in (
+                "幫我",
+                "帮我",
+                "寫帖",
+                "写帖",
+                "做帖",
+                "草稿",
+                "發佈",
+                "发布",
+                # Spoken / clause markers — not atomic search terms
+                "想食",
+                "嘅",
+                "係咪",
+                "有冇",
+                "點樣",
+                "怎么",
+                "怎麼",
+                "什麼",
+                "什么",
+                "一下",
+                "幫",
+                "帮",
+            )
+        )
+        or (_has_latin_token(raw) and _has_cjk(raw))
+        or len(raw.split()) > 8
+    )
 
 
 def normalize_search_query(text: str, *, max_len: int = 160) -> str | None:
@@ -182,42 +224,7 @@ def normalize_search_query(text: str, *, max_len: int = 160) -> str | None:
     Mixed Latin+CJK entity pastes (``usagi 兔糧``) also force LLM expansion.
     """
     raw = " ".join((text or "").split())
-    if not raw:
-        return None
-    if len(raw) > 80 or raw.count("，") + raw.count(",") >= 2:
-        return None
-    if any(
-        k in raw
-        for k in (
-            "幫我",
-            "帮我",
-            "寫帖",
-            "写帖",
-            "做帖",
-            "草稿",
-            "發佈",
-            "发布",
-            # Spoken / clause markers — not atomic search terms
-            "想食",
-            "嘅",
-            "係咪",
-            "有冇",
-            "點樣",
-            "怎么",
-            "怎麼",
-            "什麼",
-            "什么",
-            "一下",
-            "幫",
-            "帮",
-        )
-    ):
-        return None
-    # Brand/IP + CJK noun needs bilingual expansion (not a ready Tavily query).
-    if _has_latin_token(raw) and _has_cjk(raw):
-        return None
-    # Require mostly keyword shape: short token count
-    if len(raw.split()) > 8:
+    if _search_query_needs_llm(raw):
         return None
     q = raw
     lower = q.lower()

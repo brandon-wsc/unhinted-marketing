@@ -119,6 +119,33 @@ def _reviewer_pending(ctx: dict[str, Any]) -> bool:
     )
 
 
+def _reject_start_handoff(deps: SessionAgentDeps) -> str | None:
+    if not deps.draft_ready:
+        return "error: call propose_angles before handoff — the pipeline needs its brief"
+    if not offered_angles((deps.draft_out or {}).get("brief")):
+        return "error: brief has no angles to pick — call draft_post directly"
+    return None
+
+
+def _reject_preview_handoff(deps: SessionAgentDeps) -> str | None:
+    if deps.draft_in.get("hold_image_park"):
+        return "error: image park is awaiting — call plan_image to write the new plan"
+    if _reviewer_pending(deps.draft_in):
+        return "error: reviewer_pending — revise_draft against the feedback first"
+    if not deps.draft_in.get("need_image"):
+        return "error: nothing awaiting a preview — reply or use a draft tool"
+    deps.image_out = {"need_image": False}
+    return None
+
+
+def _reject_handoff(deps: SessionAgentDeps, intent: str) -> str | None:
+    if intent == "start":
+        return _reject_start_handoff(deps)
+    if intent == "to_preview":
+        return _reject_preview_handoff(deps)
+    return None
+
+
 def handoff_tool(deps: SessionAgentDeps):
     """Build the ``handoff`` marker tool bound to this call's ``deps``."""
 
@@ -136,19 +163,9 @@ def handoff_tool(deps: SessionAgentDeps):
         need_image and you decide the draft genuinely needs no image. Edits
         never hand off — call revise_draft instead.
         """
-        if intent == "start":
-            if not deps.draft_ready:
-                return "error: call propose_angles before handoff — the pipeline needs its brief"
-            if not offered_angles((deps.draft_out or {}).get("brief")):
-                return "error: brief has no angles to pick — call draft_post directly"
-        if intent == "to_preview":
-            if deps.draft_in.get("hold_image_park"):
-                return "error: image park is awaiting — call plan_image to write the new plan"
-            if _reviewer_pending(deps.draft_in):
-                return "error: reviewer_pending — revise_draft against the feedback first"
-            if not deps.draft_in.get("need_image"):
-                return "error: nothing awaiting a preview — reply or use a draft tool"
-            deps.image_out = {"need_image": False}
+        blocked = _reject_handoff(deps, intent)
+        if blocked is not None:
+            return blocked
         deps.intent = intent
         deps.next = INTENT_VERTICES[intent]
         return f"handoff:{deps.next}"

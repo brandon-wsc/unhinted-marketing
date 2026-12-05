@@ -90,6 +90,20 @@ def _sentence_pieces(text: str) -> list[str]:
     return pieces
 
 
+def _budget_cut(rest: str, allowed: int, counter: Callable[[str], int]) -> int:
+    cut = 0
+    for i in range(len(rest)):
+        if counter(rest[: i + 1]) > allowed:
+            break
+        cut = i + 1
+    if cut <= 0:
+        cut = 1
+    snap = rest[:cut].rfind(" ")
+    if snap >= cut // 2:
+        cut = snap + 1
+    return cut
+
+
 def _char_slices(text: str, allowed: int, counter: Callable[[str], int]) -> list[str]:
     """Split oversized text within the budget, snapping the cut back to the
     last word boundary when one falls in the second half of the window —
@@ -99,16 +113,7 @@ def _char_slices(text: str, allowed: int, counter: Callable[[str], int]) -> list
     slices: list[str] = []
     rest = text
     while counter(rest) > allowed:
-        cut = 0
-        for i in range(len(rest)):
-            if counter(rest[: i + 1]) > allowed:
-                break
-            cut = i + 1
-        if cut <= 0:
-            cut = 1  # defensive: always make progress
-        snap = rest[:cut].rfind(" ")
-        if snap >= cut // 2:
-            cut = snap + 1
+        cut = _budget_cut(rest, allowed, counter)
         slices.append(rest[:cut])
         rest = rest[cut:].lstrip()
     if rest.strip():
@@ -116,17 +121,9 @@ def _char_slices(text: str, allowed: int, counter: Callable[[str], int]) -> list
     return [s for s in slices if s.strip()]
 
 
-def _paragraph_chunk_texts(
-    text: str,
-    allowed: int,
-    counter: Callable[[str], int],
-    overlap_sentences: int,
-) -> list[str]:
-    """Pack sentences greedily; overlap carries previous sentence(s) forward.
-
-    Carry is sentence-aligned only, never a char slice, and is dropped when it
-    leaves no room for new text within the budget.
-    """
+def _split_sentence_pieces(
+    text: str, allowed: int, counter: Callable[[str], int]
+) -> tuple[list[str], list[bool]]:
     pieces: list[str] = []
     complete: list[bool] = []
     for piece in _sentence_pieces(text):
@@ -137,7 +134,29 @@ def _paragraph_chunk_texts(
             for fragment in _char_slices(piece, allowed, counter):
                 pieces.append(fragment)
                 complete.append(False)
+    return pieces, complete
 
+
+def _next_overlap(
+    pieces: list[str],
+    complete: list[bool],
+    start: int,
+    index: int,
+    overlap_sentences: int,
+) -> str | None:
+    if overlap_sentences > 0 and index < len(pieces) and complete[index - 1]:
+        emitted = pieces[start:index]
+        return "".join(emitted[-overlap_sentences:])
+    return None
+
+
+def _pack_paragraph_chunks(
+    pieces: list[str],
+    complete: list[bool],
+    allowed: int,
+    counter: Callable[[str], int],
+    overlap_sentences: int,
+) -> list[str]:
     chunk_texts: list[str] = []
     carry: str | None = None
     index = 0
@@ -159,29 +178,31 @@ def _paragraph_chunk_texts(
         text_out = "".join(parts).strip()
         if text_out:
             chunk_texts.append(text_out)
-        if overlap_sentences > 0 and index < len(pieces) and complete[index - 1]:
-            emitted = pieces[start:index]
-            carry = "".join(emitted[-overlap_sentences:])
+        carry = _next_overlap(pieces, complete, start, index, overlap_sentences)
     return chunk_texts
 
 
-def _table_chunk_texts(
-    block: DocumentBlock, allowed: int, counter: Callable[[str], int]
+def _paragraph_chunk_texts(
+    text: str,
+    allowed: int,
+    counter: Callable[[str], int],
+    overlap_sentences: int,
 ) -> list[str]:
-    """Keep a table atomic within budget, else split by row group.
+    """Pack sentences greedily; overlap carries previous sentence(s) forward.
 
-    Every row-group chunk repeats the header row. No overlap in or out.
+    Carry is sentence-aligned only, never a char slice, and is dropped when it
+    leaves no room for new text within the budget.
     """
-    if not block.rows:
-        return _paragraph_chunk_texts(block.text, allowed, counter, overlap_sentences=0)
-    lines = ["| " + " | ".join(row) + " |" for row in block.rows]
-    if counter("\n".join(lines)) <= allowed:
-        return ["\n".join(lines)]
+    pieces, complete = _split_sentence_pieces(text, allowed, counter)
+    return _pack_paragraph_chunks(pieces, complete, allowed, counter, overlap_sentences)
 
-    header_line, row_lines = lines[0], lines[1:]
-    if not row_lines:
-        return ["\n".join(lines)]
 
+def _row_group_chunks(
+    header_line: str,
+    row_lines: list[str],
+    allowed: int,
+    counter: Callable[[str], int],
+) -> list[str]:
     chunks: list[str] = []
     current = [header_line]
     used = counter(header_line)
@@ -205,12 +226,72 @@ def _table_chunk_texts(
     return [c for c in chunks if c.strip()]
 
 
+def _table_chunk_texts(
+    block: DocumentBlock, allowed: int, counter: Callable[[str], int]
+) -> list[str]:
+    """Keep a table atomic within budget, else split by row group.
+
+    Every row-group chunk repeats the header row. No overlap in or out.
+    """
+    if not block.rows:
+        return _paragraph_chunk_texts(block.text, allowed, counter, overlap_sentences=0)
+    lines = ["| " + " | ".join(row) + " |" for row in block.rows]
+    if counter("\n".join(lines)) <= allowed:
+        return ["\n".join(lines)]
+
+    header_line, row_lines = lines[0], lines[1:]
+    if not row_lines:
+        return ["\n".join(lines)]
+    return _row_group_chunks(header_line, row_lines, allowed, counter)
+
+
 def _heading_path_update(stack: list[tuple[int, str]], block: DocumentBlock) -> str:
     level = block.level or 1
     while stack and stack[-1][0] >= level:
         stack.pop()
     stack.append((level, block.text))
     return " > ".join(title for _, title in stack)
+
+
+@dataclass
+class _ChunkEmit:
+    chunks: list[Chunk]
+    max_chunks: int
+
+
+def _emit_chunk(
+    ctx: _ChunkEmit, text: str, kind: str, block: DocumentBlock, path: str
+) -> bool:
+    if len(ctx.chunks) >= ctx.max_chunks:
+        return False
+    ctx.chunks.append(
+        Chunk(
+            index=len(ctx.chunks),
+            text=text,
+            kind=kind,
+            heading_path=path,
+            page_start=block.page,
+            page_end=block.page,
+        )
+    )
+    return True
+
+
+def _texts_for_block(
+    block: DocumentBlock,
+    path: str,
+    budget: int,
+    counter: Callable[[str], int],
+    overlap_sentences: int,
+) -> tuple[list[str], str]:
+    prefix = f"[{path}] " if path else ""
+    allowed = max(1, budget - counter(prefix))
+    if block.kind == "table":
+        return _table_chunk_texts(block, allowed, counter), "table"
+    return (
+        _paragraph_chunk_texts(block.text, allowed, counter, overlap_sentences),
+        "text",
+    )
 
 
 def chunk_blocks(blocks: Sequence[DocumentBlock], config: ChunkConfig | None = None) -> ChunkResult:
@@ -220,36 +301,17 @@ def chunk_blocks(blocks: Sequence[DocumentBlock], config: ChunkConfig | None = N
     truncated = False
     stack: list[tuple[int, str]] = []
     path = ""
-
-    def emit(text: str, kind: str, block: DocumentBlock) -> bool:
-        if len(chunks) >= config.max_chunks:
-            return False
-        chunks.append(
-            Chunk(
-                index=len(chunks),
-                text=text,
-                kind=kind,
-                heading_path=path,
-                page_start=block.page,
-                page_end=block.page,
-            )
-        )
-        return True
+    ctx = _ChunkEmit(chunks, config.max_chunks)
 
     for block in blocks:
         if block.kind == "heading":
             path = _heading_path_update(stack, block)
             continue
-        prefix = f"[{path}] " if path else ""
-        allowed = max(1, config.budget - counter(prefix))
-        if block.kind == "table":
-            texts = _table_chunk_texts(block, allowed, counter)
-            kind = "table"
-        else:
-            texts = _paragraph_chunk_texts(block.text, allowed, counter, config.overlap_sentences)
-            kind = "text"
+        texts, kind = _texts_for_block(
+            block, path, config.budget, counter, config.overlap_sentences
+        )
         for text_out in texts:
-            if not emit(text_out, kind, block):
+            if not _emit_chunk(ctx, text_out, kind, block, path):
                 truncated = True
                 break
         if truncated:

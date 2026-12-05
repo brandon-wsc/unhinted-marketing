@@ -140,6 +140,30 @@ async def list_company_products(
     )
 
 
+async def _product_import_owner(
+    company_id: uuid.UUID,
+    user: User,
+    db: AsyncSession,
+    scope: str,
+) -> tuple[Literal["org", "user"], uuid.UUID | None]:
+    owner_scope = _parse_scope(scope)
+    if owner_scope == "org":
+        await require_company_settings_editor(company_id, user, db)
+        return owner_scope, None
+    await require_company_access(company_id, user, db)
+    return owner_scope, user.id
+
+
+async def _read_product_file(file: UploadFile) -> tuple[str, bytes]:
+    filename = file.filename or "upload.csv"
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="File is empty")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+    return filename, data
+
+
 @router.post("/{company_id}/products/import", response_model=ProductImportResponse)
 async def import_company_products(
     company_id: uuid.UUID,
@@ -148,20 +172,8 @@ async def import_company_products(
     file: Annotated[UploadFile, File()],
     scope: Annotated[str, Query()] = "org",
 ) -> ProductImportResponse:
-    owner_scope = _parse_scope(scope)
-    if owner_scope == "org":
-        await require_company_settings_editor(company_id, user, db)
-        user_id = None
-    else:
-        await require_company_access(company_id, user, db)
-        user_id = user.id
-
-    filename = file.filename or "upload.csv"
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="File is empty")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+    owner_scope, user_id = await _product_import_owner(company_id, user, db, scope)
+    filename, data = await _read_product_file(file)
 
     parsed, parse_errors = await asyncio.to_thread(
         parse_product_upload, filename, data

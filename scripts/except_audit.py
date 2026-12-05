@@ -282,34 +282,11 @@ async def _finish(head: str, *, conclusion: str, title: str, summary: str, annot
     )
 
 
-async def run(base: str, head: str) -> None:
-    if os.environ.get("AUDIT_EXEMPT"):
-        await _finish(head, conclusion="success", title="except-audit: exempt",
-                      summary="Skipped via the `audit-exempt` label.")
-        return
-    if not (
-        os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("OPENROUTER_API_KEY")
-        or os.environ.get("ANTHROPIC_API_KEY")
-        or os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("LITELLM_PROXY_API_KEY")
-    ):
-        await _finish(head, conclusion="neutral", title="except-audit: skipped",
-                      summary="No LLM key available (fork PR or missing secret). Nothing was audited.")
-        return
-
-    findings = []
-    errors = []
-    files = _changed_files(base, head)
-    candidates = [
-        cand
-        for f in files
-        for cand in find_candidates(
-            (ROOT / f).read_text(encoding="utf-8"), f, _hunk_ranges(base, head, f)
-        )
-    ]
-    print(f"{len(candidates)} except candidates in {len(files)} changed files")
-
+async def _score_except_candidates(
+    candidates: list[Candidate],
+) -> tuple[list[dict[str, object]], list[str]]:
+    findings: list[dict[str, object]] = []
+    errors: list[str] = []
     for cand in candidates:
         try:
             answers = await _judge(cand)
@@ -327,7 +304,15 @@ async def run(base: str, head: str) -> None:
                     "title": f"except-audit {rid}",
                     "message": f"{rid} (p={p:.2f}): {RULES[rid]}",
                 })
+    return findings, errors
 
+
+async def _finish_except_audit(
+    head: str,
+    candidates: list[Candidate],
+    findings: list[dict[str, object]],
+    errors: list[str],
+) -> None:
     if errors:
         await _finish(head, conclusion="neutral", title="except-audit: unavailable",
                       summary=f"{len(errors)} candidate(s) could not be scored:\n\n"
@@ -342,6 +327,35 @@ async def run(base: str, head: str) -> None:
         return
     await _finish(head, conclusion="success", title="except-audit: clean",
                   summary=f"{len(candidates)} except candidate(s) audited, no rule hits.")
+
+
+async def run(base: str, head: str) -> None:
+    if os.environ.get("AUDIT_EXEMPT"):
+        await _finish(head, conclusion="success", title="except-audit: exempt",
+                      summary="Skipped via the `audit-exempt` label.")
+        return
+    if not (
+        os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("OPENROUTER_API_KEY")
+        or os.environ.get("ANTHROPIC_API_KEY")
+        or os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("LITELLM_PROXY_API_KEY")
+    ):
+        await _finish(head, conclusion="neutral", title="except-audit: skipped",
+                      summary="No LLM key available (fork PR or missing secret). Nothing was audited.")
+        return
+
+    files = _changed_files(base, head)
+    candidates = [
+        cand
+        for f in files
+        for cand in find_candidates(
+            (ROOT / f).read_text(encoding="utf-8"), f, _hunk_ranges(base, head, f)
+        )
+    ]
+    print(f"{len(candidates)} except candidates in {len(files)} changed files")
+    findings, errors = await _score_except_candidates(candidates)
+    await _finish_except_audit(head, candidates, findings, errors)
 
 
 def main() -> int:

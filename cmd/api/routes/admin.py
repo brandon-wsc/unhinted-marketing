@@ -1,11 +1,12 @@
 """Admin read APIs (ADR 0005 / Trace viewer) — gated by platform level, never tenant RBAC."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import asc, desc, func, select
+from sqlalchemy import Select, asc, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.auth.roles import PlatformLevel, require_platform_level
@@ -47,6 +48,45 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 AdminUser = Annotated[User, Depends(require_platform_level(PlatformLevel.ADMIN))]
 
 
+def _apply_llm_call_identity_filters(
+    stmt: Select[LlmCallRecord],
+    node: str | None,
+    caller: str | None,
+    kind: str | None,
+    status_filter: str | None,
+) -> Select[LlmCallRecord]:
+    if node:
+        stmt = stmt.where(LlmCallRecord.node == node)
+    if caller:
+        stmt = stmt.where(LlmCallRecord.caller == caller)
+    if kind:
+        stmt = stmt.where(LlmCallRecord.kind == kind)
+    if status_filter:
+        stmt = stmt.where(LlmCallRecord.status == status_filter)
+    return stmt
+
+
+def _apply_llm_call_scope_filters(
+    stmt: Select[LlmCallRecord],
+    session_id: uuid.UUID | None,
+    turn_id: uuid.UUID | None,
+    fallback_used: bool | None,
+    since: datetime | None,
+    until: datetime | None,
+) -> Select[LlmCallRecord]:
+    if session_id:
+        stmt = stmt.where(LlmCallRecord.session_id == session_id)
+    if turn_id:
+        stmt = stmt.where(LlmCallRecord.turn_id == turn_id)
+    if fallback_used is not None:
+        stmt = stmt.where(LlmCallRecord.fallback_used == fallback_used)
+    if since:
+        stmt = stmt.where(LlmCallRecord.created_at >= since)
+    if until:
+        stmt = stmt.where(LlmCallRecord.created_at <= until)
+    return stmt
+
+
 @router.get("/llm-calls", response_model=LlmCallRecordList)
 async def list_llm_calls(
     _admin: AdminUser,
@@ -63,25 +103,12 @@ async def list_llm_calls(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> LlmCallRecordList:
-    stmt = select(LlmCallRecord)
-    if node:
-        stmt = stmt.where(LlmCallRecord.node == node)
-    if caller:
-        stmt = stmt.where(LlmCallRecord.caller == caller)
-    if kind:
-        stmt = stmt.where(LlmCallRecord.kind == kind)
-    if status_filter:
-        stmt = stmt.where(LlmCallRecord.status == status_filter)
-    if session_id:
-        stmt = stmt.where(LlmCallRecord.session_id == session_id)
-    if turn_id:
-        stmt = stmt.where(LlmCallRecord.turn_id == turn_id)
-    if fallback_used is not None:
-        stmt = stmt.where(LlmCallRecord.fallback_used == fallback_used)
-    if since:
-        stmt = stmt.where(LlmCallRecord.created_at >= since)
-    if until:
-        stmt = stmt.where(LlmCallRecord.created_at <= until)
+    stmt = _apply_llm_call_identity_filters(
+        select(LlmCallRecord), node, caller, kind, status_filter
+    )
+    stmt = _apply_llm_call_scope_filters(
+        stmt, session_id, turn_id, fallback_used, since, until
+    )
     stmt = stmt.order_by(desc(LlmCallRecord.created_at)).limit(limit).offset(offset)
 
     rows = (await db.scalars(stmt)).all()
@@ -175,21 +202,27 @@ async def get_node_step(
     return detail
 
 
+def _append_unseen_signal_ids(
+    signal_ids: list[str], seen: set[str], raw_ids: Sequence[object]
+) -> None:
+    for sid in raw_ids:
+        key = str(sid)
+        if key not in seen:
+            seen.add(key)
+            signal_ids.append(key)
+
+
 def _trace_signal_ids(drafts: list[PreviewDraft], steps: list[SessionNodeStep]) -> list[str]:
     signal_ids: list[str] = []
     seen: set[str] = set()
     for draft in drafts:
-        for sid in draft.source_signal_ids or []:
-            key = str(sid)
-            if key not in seen:
-                seen.add(key)
-                signal_ids.append(key)
+        _append_unseen_signal_ids(signal_ids, seen, draft.source_signal_ids or [])
     for step in steps:
-        for sid in list(step.source_signal_ids_in or []) + list(step.source_signal_ids_out or []):
-            key = str(sid)
-            if key not in seen:
-                seen.add(key)
-                signal_ids.append(key)
+        _append_unseen_signal_ids(
+            signal_ids,
+            seen,
+            list(step.source_signal_ids_in or []) + list(step.source_signal_ids_out or []),
+        )
     return signal_ids
 
 
@@ -254,16 +287,20 @@ def _apply_fast_rule(turn: ResearchTurn, out: dict) -> None:
         turn.semantic_route = str(research.get("semantic_route"))
 
 
-def _apply_route_intent(turn: ResearchTurn, out: dict) -> None:
-    research = _research_dict(out)
-    if "research_rule_pass" in out:
-        turn.research_rule_pass = bool(out.get("research_rule_pass"))
+def _apply_route_clarify_flags(turn: ResearchTurn, research: dict) -> None:
     if "need_facts" in research:
         turn.need_facts = bool(research.get("need_facts"))
     if "ambiguous" in research:
         turn.ambiguous = bool(research.get("ambiguous"))
     if "ask_clarify" in research:
         turn.ask_clarify = bool(research.get("ask_clarify"))
+
+
+def _apply_route_intent(turn: ResearchTurn, out: dict) -> None:
+    research = _research_dict(out)
+    if "research_rule_pass" in out:
+        turn.research_rule_pass = bool(out.get("research_rule_pass"))
+    _apply_route_clarify_flags(turn, research)
     if research.get("entity_surface"):
         turn.entity_surface = str(research.get("entity_surface"))
     if research.get("semantic_route") is not None:
@@ -281,6 +318,14 @@ def _apply_query_generator(turn: ResearchTurn, out: dict) -> None:
         turn.search_queries = [turn.search_query]
 
 
+def _apply_search_query_fields(turn: ResearchTurn, out: dict, research: dict) -> None:
+    if out.get("search_query"):
+        turn.search_query = str(out.get("search_query"))
+    qs = research.get("search_queries") or out.get("search_queries")
+    if isinstance(qs, list) and qs:
+        turn.search_queries = [str(q) for q in qs if q]
+
+
 def _apply_research_fields(
     turn: ResearchTurn, out: dict, research: dict, *, require_queries: bool
 ) -> None:
@@ -289,11 +334,7 @@ def _apply_research_fields(
             turn.ran_research_ingest = True
     else:
         turn.ran_research_ingest = True
-    if out.get("search_query"):
-        turn.search_query = str(out.get("search_query"))
-    qs = research.get("search_queries") or out.get("search_queries")
-    if isinstance(qs, list) and qs:
-        turn.search_queries = [str(q) for q in qs if q]
+    _apply_search_query_fields(turn, out, research)
     if research.get("query_source"):
         turn.query_source = str(research.get("query_source"))
     if "signals_trusted" in research:

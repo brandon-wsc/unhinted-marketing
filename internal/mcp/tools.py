@@ -189,6 +189,61 @@ async def _run_session_turn_bg(
         await session_leases.release_handle(handle)
 
 
+async def _auto_drive_step(
+    session_id: uuid.UUID,
+    answered: set[str],
+    picks: dict[str, Any],
+    user_id: uuid.UUID,
+    scopes: set[str],
+    persona: str | None,
+    image_format: str | None,
+) -> str:
+    async with open_session() as db:
+        session = await repos.get_session(db, session_id)
+        if session is None:
+            return "stop"
+        kind = await service.session_park_kind(session)
+        if kind == GATE_ANGLE and GATE_ANGLE not in answered:
+            answered.add(GATE_ANGLE)
+            # ADR 0041 — every turn re-checks the member cap, same as REST.
+            await enforce_member_token_limit(db, session, user_id)
+            payload = angle_pick_payload(session.state or {})
+            offered = payload.get("angles") or []
+            index = payload.get("recommended_angle_index")
+            if not isinstance(index, int) or not (0 <= index < len(offered)):
+                index = 0
+            # Record the *effective* picks — caller values win, then
+            # the park's own recommendations (§10).
+            eff_persona = persona or payload.get("recommended_persona")
+            eff_format = image_format or payload.get("recommended_image_format")
+            picks.update(
+                {
+                    "angle_index": index,
+                    "persona": eff_persona,
+                    "image_format": eff_format,
+                }
+            )
+            await service.choose_angle_turn(
+                db,
+                session,
+                angle_index=index,
+                persona=eff_persona,
+                image_format=eff_format,
+            )
+            await db.commit()
+            return "continue"
+        if kind == GATE_IMAGE and GATE_IMAGE not in answered:
+            if "images:generate" not in scopes:
+                return "stop"
+            answered.add(GATE_IMAGE)
+            await enforce_member_token_limit(db, session, user_id)
+            picks["image_approved"] = True
+            await service.resume_image_turn(db, session)
+            await db.commit()
+            return "continue"
+        return "stop"
+
+
 async def _auto_drive(
     handle: LeaseHandle,
     session_id: uuid.UUID,
@@ -207,49 +262,12 @@ async def _auto_drive(
     try:
         await _run_session_turn_inner(session_id, user_content=content)
         while True:
-            async with open_session() as db:
-                session = await repos.get_session(db, session_id)
-                if session is None:
-                    return
-                kind = await service.session_park_kind(session)
-                if kind == GATE_ANGLE and GATE_ANGLE not in answered:
-                    answered.add(GATE_ANGLE)
-                    # ADR 0041 — every turn re-checks the member cap, same as REST.
-                    await enforce_member_token_limit(db, session, user_id)
-                    payload = angle_pick_payload(session.state or {})
-                    offered = payload.get("angles") or []
-                    index = payload.get("recommended_angle_index")
-                    if not isinstance(index, int) or not (0 <= index < len(offered)):
-                        index = 0
-                    # Record the *effective* picks — caller values win, then
-                    # the park's own recommendations (§10).
-                    eff_persona = persona or payload.get("recommended_persona")
-                    eff_format = image_format or payload.get("recommended_image_format")
-                    picks.update(
-                        {
-                            "angle_index": index,
-                            "persona": eff_persona,
-                            "image_format": eff_format,
-                        }
-                    )
-                    await service.choose_angle_turn(
-                        db,
-                        session,
-                        angle_index=index,
-                        persona=eff_persona,
-                        image_format=eff_format,
-                    )
-                    await db.commit()
-                    continue
-                if kind == GATE_IMAGE and GATE_IMAGE not in answered:
-                    if "images:generate" not in scopes:
-                        break
-                    answered.add(GATE_IMAGE)
-                    await enforce_member_token_limit(db, session, user_id)
-                    picks["image_approved"] = True
-                    await service.resume_image_turn(db, session)
-                    await db.commit()
-                    continue
+            if (
+                await _auto_drive_step(
+                    session_id, answered, picks, user_id, scopes, persona, image_format
+                )
+                == "stop"
+            ):
                 break
     finally:
         await _record_auto_picks(session_id, picks)
