@@ -18,6 +18,8 @@ from scripts.check_contract_drift import check_changed
         "internal/mcp/tools.py",
         "internal/mcp/server.py",
         "internal/session/service.py",
+        "internal/session/service/__init__.py",
+        "internal/session/service/park.py",
     ],
 )
 def test_surface_files_require_docs(surface):

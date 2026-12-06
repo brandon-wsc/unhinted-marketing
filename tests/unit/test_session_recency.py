@@ -86,7 +86,7 @@ async def test_persist_bumps_updated_at_when_state_is_unchanged() -> None:
     }
 
     with patch(
-        "internal.session.service.session_event_bus.publish_many",
+        "internal.session.events.session_event_bus.publish_many",
         AsyncMock(),
     ):
         await _persist_after_invoke(
@@ -121,18 +121,18 @@ async def test_run_session_turn_touches_before_graph() -> None:
         return {}, False, None, None, [], 1
 
     with (
-        patch("internal.session.service.session_is_parked", AsyncMock(return_value=False)),
+        patch("internal.session.service.park.session_is_parked", AsyncMock(return_value=False)),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={}),
         ) as persist,
     ):
