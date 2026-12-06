@@ -72,7 +72,11 @@ def _install_handler(
         if handler_error is not None:
             raise handler_error
 
+    async def noop_refresh(_db: AsyncSession) -> None:
+        return None
+
     monkeypatch.setattr(worker_main, "get_job_queue", lambda: queue)
+    monkeypatch.setattr(worker_main, "_refresh_worker_snapshots", noop_refresh)
     monkeypatch.setitem(worker_main._JOB_HANDLERS, "test_kind", handler)
 
 
@@ -94,7 +98,9 @@ async def test_dispatch_refreshes_runtime_snapshots_before_handler(
 ) -> None:
     events: list[str] = []
     queue = _FakeQueue(events)
+    real_refresh = worker_main._refresh_worker_snapshots
     _install_handler(monkeypatch, events, queue)
+    monkeypatch.setattr(worker_main, "_refresh_worker_snapshots", real_refresh)
 
     async def fake_instance_refresh(db: AsyncSession) -> None:
         events.append("refresh_instance")

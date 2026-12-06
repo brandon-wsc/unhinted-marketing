@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from cmd.api.routes.admin import router as admin_router
 from cmd.api.routes.attachments import router as attachments_router
@@ -114,9 +115,7 @@ async def _refresh_stale_snapshots() -> None:
                 await instance_config.refresh_if_stale(db)
             if media_stale:
                 await media_config.refresh_if_stale(db)
-    except Exception:
-        # audit-allow(ERR-03): best-effort cache refresh keeps serving last
-        # known snapshot when DB is transiently unavailable.
+    except SQLAlchemyError:
         logging.getLogger(__name__).warning("stale snapshot refresh failed", exc_info=True)
 
 
@@ -133,8 +132,7 @@ def create_app(*, lifespan_fn: Any = lifespan) -> FastAPI:
 
     @application.middleware("http")
     async def refresh_stale_snapshots_middleware(request: Request, call_next: Any):
-        path = request.url.path
-        if path.startswith("/api/") and path != "/api/health":
+        if request.url.path != "/api/health":
             await _refresh_stale_snapshots()
         return await call_next(request)
 

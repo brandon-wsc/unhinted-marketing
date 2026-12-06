@@ -1750,7 +1750,7 @@ export function useSession(
           idempotency_key,
           platform,
         });
-        if (receipt.status === "failed") {
+        if (receipt.status === "failed" && confirmKeyRef.current?.scope === confirmScope) {
           confirmKeyRef.current = null;
         }
         if (!stillOn(boundId)) return receipt;

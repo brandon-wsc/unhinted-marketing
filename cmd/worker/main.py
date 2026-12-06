@@ -179,13 +179,8 @@ async def _refresh_worker_snapshots(db: AsyncSession) -> None:
     from internal.instance import config as instance_config
     from internal.media import config as media_config
 
-    try:
-        await instance_config.refresh_if_stale(db)
-        await media_config.refresh_if_stale(db)
-    except Exception:
-        # audit-allow(ERR-03): best-effort cache refresh keeps serving last
-        # known snapshot or env fallback if DB settings tables are absent.
-        logger.warning("worker snapshot refresh failed", exc_info=True)
+    await instance_config.refresh_if_stale(db)
+    await media_config.refresh_if_stale(db)
 
 
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
