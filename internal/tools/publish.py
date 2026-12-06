@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -130,10 +131,16 @@ async def publish_social_post(
     req: PublishSocialPostRequest,
     *,
     company_id: uuid.UUID,
+    before_external_call: Callable[[], Awaitable[None]] | None = None,
 ) -> PublishOutcome:
     adapter = (settings.publish_adapter or "stub").strip().lower()
     if adapter == "instagram":
-        return await _publish_instagram(db, req, company_id=company_id)
+        return await _publish_instagram(
+            db,
+            req,
+            company_id=company_id,
+            before_external_call=before_external_call,
+        )
     if adapter not in {"stub", ""}:
         # Fail closed: a mistyped adapter must not silently stub a real Confirm.
         logger.error("Unknown PUBLISH_ADAPTER %r; refusing to publish", adapter)
@@ -190,7 +197,18 @@ async def execute_publish(
     requesting member's ``user_id`` and the original ``idempotency_key`` never
     change, so approve stays idempotent end to end.
     """
-    outcome = await publish_social_post(db, req, company_id=session.company_id)
+    async def _commit_inflight() -> None:
+        if receipt is None:
+            return
+        receipt.status = repos.PUBLISH_INFLIGHT
+        await db.commit()
+
+    outcome = await publish_social_post(
+        db,
+        req,
+        company_id=session.company_id,
+        before_external_call=_commit_inflight if receipt is not None else None,
+    )
     response = {
         "message": outcome.message,
         "platform": outcome.platform,
@@ -238,14 +256,14 @@ def _expired_instagram(account: SocialAccount) -> PublishOutcome | None:
 
 async def _instagram_container_publish(
     client: httpx.AsyncClient,
-    account: SocialAccount,
+    ig_user_id: str,
     token: str,
     image_url: str,
     caption: str,
 ) -> tuple[str, str | None, PublishOutcome | None]:
     container, err = await _graph_post(
         client,
-        f"{_graph_base()}/{account.ig_user_id}/media",
+        f"{_graph_base()}/{ig_user_id}/media",
         data={
             "image_url": image_url,
             "caption": caption,
@@ -267,7 +285,7 @@ async def _instagram_container_publish(
         return "", None, err
     published, err = await _graph_post(
         client,
-        f"{_graph_base()}/{account.ig_user_id}/media_publish",
+        f"{_graph_base()}/{ig_user_id}/media_publish",
         data={"creation_id": creation_id, "access_token": token},
     )
     if err is not None:
@@ -279,12 +297,11 @@ async def _instagram_container_publish(
     return media_id, permalink, None
 
 
-async def _publish_instagram(
+async def _prepare_instagram_publish(
     db: AsyncSession,
     req: PublishSocialPostRequest,
-    *,
     company_id: uuid.UUID,
-) -> PublishOutcome:
+) -> tuple[SocialAccount, str, str] | PublishOutcome:
     account = await repos.get_social_account(db, company_id, "instagram")
     if account is None or not repos.social_account_is_connected(account):
         raise PublishPreconditionError("social_account_not_connected")
@@ -306,19 +323,50 @@ async def _publish_instagram(
             error_kind=ERROR_PLATFORM,
             message="Could not decrypt the stored Instagram token",
         )
+    return account, token, image_url
 
-    caption = compose_caption(req.draft_copy)
-    timeout = httpx.Timeout(30.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        media_id, permalink, err = await _instagram_container_publish(
-            client, account, token, image_url, caption
-        )
-        if err is not None:
-            account.last_error_kind = err.error_kind
-            return err
 
+def _record_instagram_account_state(
+    account: SocialAccount | None, err: PublishOutcome | None
+) -> None:
+    if account is None:
+        return
+    if err is not None:
+        account.last_error_kind = err.error_kind
+        return
     account.last_error_kind = None
     account.last_verified_at = datetime.now(UTC)
+
+
+async def _publish_instagram(
+    db: AsyncSession,
+    req: PublishSocialPostRequest,
+    *,
+    company_id: uuid.UUID,
+    before_external_call: Callable[[], Awaitable[None]] | None = None,
+) -> PublishOutcome:
+    prepared = await _prepare_instagram_publish(db, req, company_id)
+    if isinstance(prepared, PublishOutcome):
+        return prepared
+    account, token, image_url = prepared
+    ig_user_id = account.ig_user_id
+    if before_external_call is not None:
+        await before_external_call()
+
+    caption = compose_caption(req.draft_copy)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+        media_id, permalink, err = await _instagram_container_publish(
+            client, ig_user_id, token, image_url, caption
+        )
+
+    target_account = (
+        await repos.get_social_account(db, company_id, "instagram")
+        if before_external_call is not None
+        else account
+    )
+    _record_instagram_account_state(target_account, err)
+    if err is not None:
+        return err
     return PublishOutcome(
         status=PUBLISHED_STATUS,
         platform="instagram",
