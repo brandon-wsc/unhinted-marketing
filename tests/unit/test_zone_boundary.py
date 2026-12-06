@@ -253,4 +253,8 @@ def test_r2_repos_submodules_also_checked():
     assert rules(src) == ["R2"]
     src_import = "import internal.memory.repos.products as p\np.upsert_product_row(db)"
     assert rules(src_import) == ["R2"]
+    src_attr = "from internal.memory import repos\nrepos.products.upsert_product_row(db)"
+    assert rules(src_attr) == ["R2"]
+    src_fqn = "import internal.memory.repos\ninternal.memory.repos.products.upsert_product_row(db)"
+    assert rules(src_fqn) == ["R2"]
     assert findings("from internal.memory.repos.signals import upsert_signal") == []

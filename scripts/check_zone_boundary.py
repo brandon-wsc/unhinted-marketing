@@ -284,13 +284,24 @@ class _Checker:
 
     # --- R2/R4 at call sites, R3 raw writes ---------------------------------
 
+    def _bound_module(self, receiver: str | None) -> str | None:
+        if not receiver:
+            return None
+        if receiver in self.module_bindings:
+            return self.module_bindings[receiver]
+        for alias, target in self.module_bindings.items():
+            if target == REPOS and receiver.startswith(alias + "."):
+                return REPOS
+        return None
+
     def check_call(self, node: ast.Call) -> None:
         func = node.func
         if not isinstance(func, ast.Attribute):
             return
         receiver = _dotted(func.value)
-        if receiver and receiver in self.module_bindings:
-            self._check_module_call(node, self.module_bindings[receiver], receiver, func.attr)
+        bound = self._bound_module(receiver)
+        if bound and receiver:
+            self._check_module_call(node, bound, receiver, func.attr)
             return
         self._check_db_call(node, receiver, func)
 
