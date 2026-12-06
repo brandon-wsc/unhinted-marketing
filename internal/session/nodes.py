@@ -534,7 +534,6 @@ async def session_agent(state: SessionState) -> dict[str, Any]:
     out = _session_agent_out(state, deps, reply, chinese=chinese)
     if llm_error:
         out["error"] = llm_error
-    record_node_step("session_agent", dict(state), out)
     return out
 
 def _agent_next(deps: Any) -> str | None:
