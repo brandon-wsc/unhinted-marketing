@@ -473,7 +473,7 @@ class StubSessionGraph:
     values with ``next=()`` (never parked, never interrupted). ``last_input``
     records the exact ``graph_input`` for assertions.
 
-    Matches the seam ``internal.session.service._invoke_graph`` /
+    Matches the seam ``internal.session.service.invoke._invoke_graph`` /
     ``session_park_kind`` use: ``await graph.ainvoke(input, config)`` → dict,
     ``await graph.aget_state(config)`` → snapshot with ``.values`` and
     ``.next``. The conftest ``clean_db`` fixture resets it per test.

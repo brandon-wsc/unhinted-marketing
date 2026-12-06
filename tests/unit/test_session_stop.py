@@ -53,7 +53,7 @@ async def test_run_session_turn_image_park_starts_regret_revise() -> None:
     session = _session(awaiting=True)
     db = AsyncMock()
     with patch(
-        "internal.session.service.revise_while_image_parked",
+        "internal.session.service.turns.revise_while_image_parked",
         AsyncMock(return_value={"ok": True}),
     ) as revise:
         result = await run_session_turn(
@@ -87,9 +87,9 @@ async def test_repark_at_image_interrupt_seats_executor_image_gen() -> None:
     config = {"configurable": {"thread_id": str(session.id)}}
 
     with (
-        patch("internal.session.service.get_session_graph", return_value=graph),
+        patch("internal.session.graph.get_session_graph", return_value=graph),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
     ):
@@ -124,20 +124,20 @@ async def test_revise_turn_reparks_when_agent_ends_unparked() -> None:
 
     with (
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[user_msg]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             AsyncMock(return_value=({}, False, None, None, [], 5)),
         ),
-        patch("internal.session.service._persist_after_invoke", fake_persist),
+        patch("internal.session.service.persist._persist_after_invoke", fake_persist),
         patch(
-            "internal.session.service._repark_graph",
+            "internal.session.service.park._repark_graph",
             AsyncMock(),
         ) as repark,
     ):
@@ -169,23 +169,23 @@ async def test_revise_turn_skips_repark_when_graph_parked() -> None:
 
     with (
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[user_msg]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             AsyncMock(return_value=({}, True, "executor_image_gen", None, [], 5)),
         ),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": True}),
         ),
         patch(
-            "internal.session.service._repark_graph",
+            "internal.session.service.park._repark_graph",
             AsyncMock(),
         ) as repark,
     ):
@@ -211,23 +211,23 @@ async def test_normal_turn_unparked_never_reparks() -> None:
 
     with (
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[user_msg]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             AsyncMock(return_value=({}, False, None, None, [], 5)),
         ),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False}),
         ),
         patch(
-            "internal.session.service._repark_graph",
+            "internal.session.service.park._repark_graph",
             AsyncMock(),
         ) as repark,
     ):
@@ -242,7 +242,7 @@ async def test_run_session_turn_rejects_unknown_park() -> None:
     db = AsyncMock()
     with (
         patch(
-            "internal.session.service.session_park_kind",
+            "internal.session.service.park.session_park_kind",
             AsyncMock(return_value="unknown"),
         ),
         pytest.raises(SessionTurnConflict) as exc,
@@ -286,7 +286,7 @@ async def test_resume_image_rejects_when_not_parked() -> None:
     session = _session(awaiting=False)
     db = AsyncMock()
     with (
-        patch("internal.session.service.graph_is_parked", AsyncMock(return_value=False)),
+        patch("internal.session.service.park.graph_is_parked", AsyncMock(return_value=False)),
         pytest.raises(SessionTurnConflict) as exc,
     ):
         await resume_image_turn(db, session)
@@ -297,7 +297,7 @@ async def test_resume_image_rejects_when_not_parked() -> None:
 async def test_stop_idle_is_noop() -> None:
     session = _session(awaiting=False)
     db = AsyncMock()
-    with patch("internal.session.service.session_is_parked", AsyncMock(return_value=False)):
+    with patch("internal.session.service.park.session_is_parked", AsyncMock(return_value=False)):
         result = await stop_session_turn(db, session)
     assert result == {
         "status": "idle",
@@ -321,17 +321,17 @@ async def test_stop_parked_discards_messages_and_state() -> None:
     db = AsyncMock()
 
     with (
-        patch("internal.session.service.session_is_parked", AsyncMock(return_value=True)),
+        patch("internal.session.service.park.session_is_parked", AsyncMock(return_value=True)),
         patch(
-            "internal.session.service.repos.delete_session_messages_by_ids",
+            "internal.memory.repos.delete_session_messages_by_ids",
             AsyncMock(return_value=1),
         ) as delete_msgs,
         patch(
-            "internal.session.service._adelete_graph_thread",
+            "internal.session.service.park._adelete_graph_thread",
             AsyncMock(),
         ) as delete_thread,
         patch(
-            "internal.session.service.session_event_bus.publish_many",
+            "internal.session.events.session_event_bus.publish_many",
             AsyncMock(),
         ) as publish,
     ):
@@ -393,21 +393,21 @@ async def test_stop_parked_discards_pending_revision_and_returns_accepted_previe
     db = AsyncMock()
 
     with (
-        patch("internal.session.service.session_is_parked", AsyncMock(return_value=True)),
+        patch("internal.session.service.park.session_is_parked", AsyncMock(return_value=True)),
         patch(
-            "internal.session.service.repos.delete_preview_drafts_above",
+            "internal.memory.repos.delete_preview_drafts_above",
             AsyncMock(return_value=1),
         ) as delete_drafts,
         patch(
-            "internal.session.service.repos.get_latest_preview_draft",
+            "internal.memory.repos.get_latest_preview_draft",
             AsyncMock(return_value=accepted),
         ),
         patch(
-            "internal.session.service.repos.get_preview_images_by_ids",
+            "internal.memory.repos.get_preview_images_by_ids",
             AsyncMock(return_value=[image]),
         ),
-        patch("internal.session.service._adelete_graph_thread", AsyncMock()),
-        patch("internal.session.service.session_event_bus.publish_many", AsyncMock()),
+        patch("internal.session.service.park._adelete_graph_thread", AsyncMock()),
+        patch("internal.session.events.session_event_bus.publish_many", AsyncMock()),
     ):
         result = await stop_session_turn(db, session)
 
@@ -454,29 +454,29 @@ async def test_stop_interrupt_keeps_messages_and_salvages_partial() -> None:
 
     with (
         patch(
-            "internal.session.service.graph_parked_node",
+            "internal.session.service.park.graph_parked_node",
             AsyncMock(return_value=None),
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(side_effect=[user_msg, salvaged]),
         ) as add_msg,
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[user_msg]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=_slow_invoke),
-        patch("internal.session.service.get_session_graph", return_value=graph),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=_slow_invoke),
+        patch("internal.session.graph.get_session_graph", return_value=graph),
         patch(
-            "internal.session.service._adelete_graph_thread",
+            "internal.session.service.park._adelete_graph_thread",
             AsyncMock(),
         ) as delete_thread,
         patch(
-            "internal.session.service.repos.delete_session_messages_by_ids",
+            "internal.memory.repos.delete_session_messages_by_ids",
             AsyncMock(),
         ) as delete_msgs,
         patch(
-            "internal.session.service.session_event_bus.publish_many",
+            "internal.session.events.session_event_bus.publish_many",
             AsyncMock(),
         ) as publish,
     ):
@@ -519,28 +519,28 @@ async def test_stop_discard_still_wipes_in_flight_turn() -> None:
 
     with (
         patch(
-            "internal.session.service.graph_parked_node",
+            "internal.session.service.park.graph_parked_node",
             AsyncMock(return_value=None),
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[user_msg]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=_slow_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=_slow_invoke),
         patch(
-            "internal.session.service.repos.delete_session_messages_by_ids",
+            "internal.memory.repos.delete_session_messages_by_ids",
             AsyncMock(return_value=1),
         ) as delete_msgs,
         patch(
-            "internal.session.service._adelete_graph_thread",
+            "internal.session.service.park._adelete_graph_thread",
             AsyncMock(),
         ) as delete_thread,
         patch(
-            "internal.session.service.session_event_bus.publish_many",
+            "internal.session.events.session_event_bus.publish_many",
             AsyncMock(),
         ) as publish,
     ):
@@ -590,21 +590,21 @@ async def test_stop_mid_resume_image_reparks() -> None:
         return {}, False, None, None, [], 0
 
     with (
-        patch("internal.session.service.session_is_parked", AsyncMock(return_value=True)),
+        patch("internal.session.service.park.session_is_parked", AsyncMock(return_value=True)),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             side_effect=_slow_invoke,
         ),
         patch(
-            "internal.session.service._restore_parked_after_resume_cancel",
+            "internal.session.service.park._restore_parked_after_resume_cancel",
             AsyncMock(),
         ) as restore,
         patch(
-            "internal.session.service._adelete_graph_thread",
+            "internal.session.service.park._adelete_graph_thread",
             AsyncMock(),
         ),
     ):
@@ -655,18 +655,18 @@ async def test_resume_image_provider_error_keeps_parked() -> None:
         }
 
     with (
-        patch("internal.session.service.session_is_parked", AsyncMock(return_value=True)),
+        patch("internal.session.service.park.session_is_parked", AsyncMock(return_value=True)),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             AsyncMock(return_value=({}, False, None, err, [], 10)),
         ),
-        patch("internal.session.service._persist_after_invoke", fake_persist),
+        patch("internal.session.service.persist._persist_after_invoke", fake_persist),
         patch(
-            "internal.session.service._repark_graph_at_image_interrupt",
+            "internal.session.service.park._repark_graph_at_image_interrupt",
             AsyncMock(),
         ) as repark,
     ):
@@ -696,7 +696,7 @@ async def test_persist_resume_keeps_turn_discard_and_emits_parked_on_llm_error()
     published: list = []
 
     with patch(
-        "internal.session.service.session_event_bus.publish_many",
+        "internal.session.events.session_event_bus.publish_many",
         AsyncMock(side_effect=lambda _sid, evs: published.extend(evs)),
     ):
         await _persist_after_invoke(
@@ -743,15 +743,15 @@ async def test_restore_parked_after_resume_cancel_sets_flag() -> None:
     db = AsyncMock()
     with (
         patch(
-            "internal.session.service.repos.delete_session_messages_by_ids",
+            "internal.memory.repos.delete_session_messages_by_ids",
             AsyncMock(return_value=0),
         ),
         patch(
-            "internal.session.service._repark_graph_at_image_interrupt",
+            "internal.session.service.park._repark_graph_at_image_interrupt",
             AsyncMock(),
         ) as repark,
         patch(
-            "internal.session.service.session_event_bus.publish_many",
+            "internal.session.events.session_event_bus.publish_many",
             AsyncMock(),
         ) as publish,
     ):
@@ -800,7 +800,7 @@ async def test_run_session_turn_parked_at_angle_is_the_pick() -> None:
     db = AsyncMock()
     with (
         patch(
-            "internal.session.service.choose_angle_turn",
+            "internal.session.service.resume.choose_angle_turn",
             AsyncMock(return_value={"ok": True}),
         ) as choose,
     ):
@@ -847,16 +847,16 @@ async def test_choose_angle_updates_state_and_resumes() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": True, "events": [], "values": {}}),
         ) as persist,
     ):
@@ -881,16 +881,16 @@ async def test_choose_angle_persona_updates_state() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False, "events": [], "values": {}}),
         ),
     ):
@@ -923,20 +923,20 @@ async def test_choose_angle_free_text_creates_user_row() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ) as add_msg,
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False, "events": [], "values": {}}),
         ),
     ):
@@ -963,20 +963,20 @@ async def test_choose_angle_retry_does_not_duplicate_user_row() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(),
         ) as add_msg,
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[pick_row]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False, "events": [], "values": {}}),
         ),
     ):
@@ -1007,20 +1007,20 @@ async def test_choose_angle_provider_error_reparks() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             AsyncMock(return_value=({}, False, None, err, [], 10)),
         ),
-        patch("internal.session.service._persist_after_invoke", fake_persist),
+        patch("internal.session.service.persist._persist_after_invoke", fake_persist),
         patch(
-            "internal.session.service._repark_graph_at_angle_gate",
+            "internal.session.service.park._repark_graph_at_angle_gate",
             AsyncMock(),
         ) as repark,
     ):
@@ -1053,20 +1053,20 @@ async def test_stop_mid_choose_angle_reparks() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=_slow_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=_slow_invoke),
         patch(
-            "internal.session.service._restore_parked_after_resume_cancel",
+            "internal.session.service.park._restore_parked_after_resume_cancel",
             AsyncMock(),
         ) as restore,
         patch(
-            "internal.session.service._adelete_graph_thread",
+            "internal.session.service.park._adelete_graph_thread",
             AsyncMock(),
         ),
     ):
@@ -1096,7 +1096,7 @@ async def test_persist_emits_awaiting_angle_pick_event() -> None:
     published: list = []
 
     with patch(
-        "internal.session.service.session_event_bus.publish_many",
+        "internal.session.events.session_event_bus.publish_many",
         AsyncMock(side_effect=lambda _sid, evs: published.extend(evs)),
     ):
         await _persist_after_invoke(
@@ -1143,16 +1143,16 @@ async def test_choose_angle_image_format_updates_state() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False, "events": [], "values": {}}),
         ),
     ):
@@ -1175,16 +1175,16 @@ async def test_choose_angle_omitted_format_not_in_update() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False, "events": [], "values": {}}),
         ),
     ):
@@ -1206,16 +1206,16 @@ async def test_choose_angle_junk_format_normalized() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=fake_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=fake_invoke),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"interrupted": False, "events": [], "values": {}}),
         ),
     ):
@@ -1244,20 +1244,20 @@ async def test_choose_angle_provider_error_keeps_format_sticky() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
         patch(
-            "internal.session.service._invoke_graph",
+            "internal.session.service.invoke._invoke_graph",
             AsyncMock(return_value=({}, False, None, err, [], 10)),
         ),
-        patch("internal.session.service._persist_after_invoke", fake_persist),
+        patch("internal.session.service.persist._persist_after_invoke", fake_persist),
         patch(
-            "internal.session.service._repark_graph_at_angle_gate",
+            "internal.session.service.park._repark_graph_at_angle_gate",
             AsyncMock(),
         ) as repark,
     ):
@@ -1292,20 +1292,20 @@ async def test_stop_mid_choose_angle_restores_format_pick() -> None:
 
     with (
         patch(
-            "internal.session.service.get_session_graph",
+            "internal.session.graph.get_session_graph",
             return_value=graph,
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", side_effect=_slow_invoke),
+        patch("internal.session.service.invoke._invoke_graph", side_effect=_slow_invoke),
         patch(
-            "internal.session.service._restore_parked_after_resume_cancel",
+            "internal.session.service.park._restore_parked_after_resume_cancel",
             AsyncMock(),
         ) as restore,
         patch(
-            "internal.session.service._adelete_graph_thread",
+            "internal.session.service.park._adelete_graph_thread",
             AsyncMock(),
         ),
     ):
@@ -1332,7 +1332,7 @@ async def test_persist_after_invoke_keeps_image_format_in_state() -> None:
     db = AsyncMock()
 
     with patch(
-        "internal.session.service.session_event_bus.publish_many",
+        "internal.session.events.session_event_bus.publish_many",
         AsyncMock(),
     ):
         await _persist_after_invoke(
@@ -1367,7 +1367,7 @@ async def test_persist_emits_angle_pick_event_with_image_format() -> None:
     published: list = []
 
     with patch(
-        "internal.session.service.session_event_bus.publish_many",
+        "internal.session.events.session_event_bus.publish_many",
         AsyncMock(side_effect=lambda _sid, evs: published.extend(evs)),
     ):
         await _persist_after_invoke(

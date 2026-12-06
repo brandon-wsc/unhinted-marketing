@@ -116,7 +116,7 @@ async def test_invoke_graph_node_error_does_not_touch_expired_session() -> None:
 
     graph = SimpleNamespace(ainvoke=boom_ainvoke, aget_state=AsyncMock())
 
-    with patch("internal.session.service.get_session_graph", return_value=graph):
+    with patch("internal.session.graph.get_session_graph", return_value=graph):
         (
             values,
             interrupted,
@@ -161,7 +161,7 @@ async def test_invoke_graph_llm_error_still_surfaces_provider_copy() -> None:
         ),
     )
 
-    with patch("internal.session.service.get_session_graph", return_value=graph):
+    with patch("internal.session.graph.get_session_graph", return_value=graph):
         (
             values,
             interrupted,
@@ -196,20 +196,20 @@ async def test_run_session_turn_graph_error_persists_and_clears_registry() -> No
 
     with (
         patch(
-            "internal.session.service.session_park_kind",
+            "internal.session.service.park.session_park_kind",
             AsyncMock(return_value=None),
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service.get_session_graph", return_value=graph),
+        patch("internal.session.graph.get_session_graph", return_value=graph),
         patch(
-            "internal.session.service._persist_after_invoke",
+            "internal.session.service.persist._persist_after_invoke",
             AsyncMock(return_value={"ok": True}),
         ) as persist,
     ):
@@ -236,18 +236,18 @@ async def test_run_session_turn_clears_registry_when_session_id_expires() -> Non
 
     with (
         patch(
-            "internal.session.service.session_park_kind",
+            "internal.session.service.park.session_park_kind",
             AsyncMock(return_value=None),
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
-        patch("internal.session.service._invoke_graph", boom_invoke),
+        patch("internal.session.service.invoke._invoke_graph", boom_invoke),
         pytest.raises(RuntimeError, match="persist path never reached"),
     ):
         await run_session_turn(db, session, user_content="hi")
@@ -284,15 +284,15 @@ async def test_run_session_turn_begin_race_is_busy_conflict() -> None:
 
     with (
         patch(
-            "internal.session.service.session_park_kind",
+            "internal.session.service.park.session_park_kind",
             AsyncMock(return_value=None),
         ),
         patch(
-            "internal.session.service.repos.add_session_message",
+            "internal.memory.repos.add_session_message",
             AsyncMock(return_value=user_msg),
         ),
         patch(
-            "internal.session.service.repos.list_session_messages",
+            "internal.memory.repos.list_session_messages",
             AsyncMock(return_value=[]),
         ),
         patch.object(session_leases, "is_busy", AsyncMock(return_value=False)),
@@ -329,11 +329,11 @@ async def test_run_detached_turn_survives_outer_cancel() -> None:
 
     with (
         patch(
-            "internal.session.service.open_session",
+            "internal.session.service.turns.open_session",
             lambda: _fake_open_session(holder),
         ),
         patch(
-            "internal.session.service.repos.get_session",
+            "internal.memory.repos.get_session",
             AsyncMock(return_value=session),
         ),
     ):
@@ -362,11 +362,11 @@ async def test_run_detached_turn_propagates_turn_cancel() -> None:
 
     with (
         patch(
-            "internal.session.service.open_session",
+            "internal.session.service.turns.open_session",
             lambda: _fake_open_session(holder),
         ),
         patch(
-            "internal.session.service.repos.get_session",
+            "internal.memory.repos.get_session",
             AsyncMock(return_value=session),
         ),
     ):
@@ -384,11 +384,11 @@ async def test_run_detached_turn_deleted_session_conflicts() -> None:
 
     with (
         patch(
-            "internal.session.service.open_session",
+            "internal.session.service.turns.open_session",
             lambda: _fake_open_session(holder),
         ),
         patch(
-            "internal.session.service.repos.get_session",
+            "internal.memory.repos.get_session",
             AsyncMock(return_value=None),
         ),
         pytest.raises(SessionTurnConflict) as exc,

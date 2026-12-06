@@ -4,7 +4,7 @@ Zone (LangGraph / LLM code): ``internal/session/**`` minus the HTTP-side
 siblings, ``internal/perception/**``, ``internal/llm/**``. Commit paths are
 HTTP-only: publishing via ``POST /confirm`` (ADR 0003), org-catalog upserts
 via the proposals/approvals routes (ADR 0011), preview persist + confirm in
-``internal/session/service.py`` (ADR 0005). Nothing in the zone may reach
+``internal/session/service/`` (ADR 0005). Nothing in the zone may reach
 them — today this holds by convention and code review; this check is the gate.
 
 Rules (all file-scoped to zone files):
@@ -53,7 +53,7 @@ ZONE_DIRS = ("internal/session", "internal/perception", "internal/llm")
 # HTTP-side siblings living inside the zone packages — callers import them,
 # they are not graph code and this gate does not constrain them.
 ZONE_EXCLUDE = {
-    "internal/session/service.py",  # confirm / preview persist / park-resume bridge
+    "internal/session/service",
     "internal/session/previews.py",  # preview/draft payload persist
     "internal/session/image_plan.py",  # pending image plan staging
     "internal/session/graph_state.py",  # graph invoke/state helpers shared by the HTTP-side modules
@@ -403,7 +403,11 @@ def zone_files() -> list[Path]:
     files: list[Path] = []
     for zone_dir in ZONE_DIRS:
         for path in sorted((ROOT / zone_dir).rglob("*.py")):
-            if path.relative_to(ROOT).as_posix() not in ZONE_EXCLUDE:
+            rel = path.relative_to(ROOT).as_posix()
+            excluded = rel in ZONE_EXCLUDE or any(
+                rel.startswith(entry + "/") for entry in ZONE_EXCLUDE
+            )
+            if not excluded:
                 files.append(path)
     return files
 

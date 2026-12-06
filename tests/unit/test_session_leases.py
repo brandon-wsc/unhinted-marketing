@@ -204,7 +204,7 @@ async def test_cross_replica_stop_waits_for_release() -> None:
     releaser = asyncio.create_task(_release())
     db = AsyncMock()
     with patch(
-        "internal.session.service.previews.latest_preview_payload",
+        "internal.session.previews.latest_preview_payload",
         AsyncMock(return_value=None),
     ):
         result = await service.stop_session_turn(db, session, mode="discard")
@@ -237,15 +237,15 @@ async def test_cross_replica_stop_takeover_compensates(monkeypatch) -> None:
         ttl_seconds=45.0,
         compensation=anchor,
     )
-    monkeypatch.setattr(service, "STOP_HARD_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr("internal.session.service.stop.STOP_HARD_WAIT_SECONDS", 0.3)
     db = AsyncMock()
     with (
         patch(
-            "internal.session.service._discard_turn_state",
+            "internal.session.service.park._discard_turn_state",
             AsyncMock(return_value=None),
         ) as discard,
         patch(
-            "internal.session.service.previews.latest_preview_payload",
+            "internal.session.previews.latest_preview_payload",
             AsyncMock(return_value=None),
         ),
     ):
@@ -277,11 +277,11 @@ async def test_expired_foreign_lease_reaped_not_compensated() -> None:
     db = AsyncMock()
     with (
         patch(
-            "internal.session.service.session_is_parked",
+            "internal.session.service.park.session_is_parked",
             AsyncMock(return_value=False),
         ),
         patch(
-            "internal.session.service.previews.latest_preview_payload",
+            "internal.session.previews.latest_preview_payload",
             AsyncMock(return_value=None),
         ),
     ):

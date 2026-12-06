@@ -61,7 +61,7 @@ async def test_invoke_graph_does_not_bind_session_db(
         async def aget_state(self, config: dict) -> object:
             return SimpleNamespace(values={"ok": True}, next=None)
 
-    monkeypatch.setattr(service, "get_session_graph", _FakeGraph)
+    monkeypatch.setattr("internal.session.graph.get_session_graph", _FakeGraph)
     session = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), company_id=None)
     values, still, parked, perr, _progress, _dur = await service._invoke_graph(
         session,

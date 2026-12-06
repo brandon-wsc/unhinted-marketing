@@ -26,11 +26,11 @@ Targets are **line coverage** unless noted. CI should enforce **per-path** (or p
 
 | Tier | Paths | Target | Gate |
 |------|-------|--------|------|
-| **1 — Utils** | `internal/auth/jwt.py` · `schemas/**` · pure helpers in `internal/session/service.py` (`normalize_draft_copy`, `preview_updated_payload`, …) · `internal/session/checkpointer.py` (`checkpoint_conninfo`) · `internal/session/tiers.py` · `internal/session/io.py` / `state.py` (pure bits) | **85–95%** | **Fail** |
+| **1 — Utils** | `internal/auth/jwt.py` · `schemas/**` · pure helpers in `internal/session/previews.py` (`normalize_draft_copy`, `preview_updated_payload`) and `internal/session/service/` (`user_turn_metadata`, …) · `internal/session/checkpointer.py` (`checkpoint_conninfo`) · `internal/session/tiers.py` · `internal/session/io.py` / `state.py` (pure bits) | **85–95%** | **Fail** |
 | **1b — Session nodes (mock LLM)** | `internal/session/nodes.py` · `internal/session/trace.py` · `internal/session/harness.py` · `internal/session/research_harness.py` · `internal/session/execute_harness.py` · `internal/session/ingest.py` | **≥70%** | **Fail** — no live LLM; monkeypatch `complete_json` / repos / `TestModel` |
 | **2 — API** | `cmd/api/routes/**` | **70–80%** | **Fail** — happy path per public endpoint + 401/403 + confirm invalid token / idempotency |
-| **3 — Domain** | `internal/auth/service.py` · `deps.py` · `org.py` · non-LLM parts of `internal/session/service.py` | **60–75%** | Soft / follow API tests |
-| **4 — Memory glue** | `internal/memory/repos.py` | Covered via API integration | Soft |
+| **3 — Domain** | `internal/auth/service.py` · `deps.py` · `org.py` · non-LLM parts of `internal/session/service/` | **60–75%** | Soft / follow API tests |
+| **4 — Memory glue** | `internal/memory/repos/` | Covered via API integration | Soft |
 | **5 — Omit / smoke** | `internal/session/graph.py` · `prompts.py` · `internal/llm/**` (except focused unit tests) · `internal/perception/**` · `cmd/worker/**` · `cmd/scheduler/**` · `migrations/**` · `internal/config.py` | **Not in gate** | Live LLM eval = on-demand CLI (`python -m scripts.eval_agent`); never a PR required check. Focused (no live network): `tests/unit/test_llm_router.py` (provider wrap + stream `aclose` / streamed `complete_json`; Vertex Express skips LiteLLM), `tests/unit/test_llm_resolve.py` (env vs org, Gemini vs Express keys), `tests/unit/test_llm_probes.py` (catalog parse/merge, format probe, Express `generateContent` ping). Graders: `tests/unit/test_eval_graders.py` · `tests/unit/test_eval_voice_judge.py` |
 
 **API test priorities (behavior, not %)**:
