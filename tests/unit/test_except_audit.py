@@ -6,7 +6,12 @@ half: candidate extraction, hunk filtering, rule selection, suppression.
 
 from __future__ import annotations
 
-from scripts.except_audit import find_candidates
+from unittest.mock import AsyncMock
+
+import pytest
+
+from scripts import except_audit
+from scripts.except_audit import RULES, Candidate, find_candidates
 
 SRC = '''
 async def check_token(db, tok):
@@ -136,3 +141,45 @@ except ImportError:
 """
     cands = find_candidates(src, "internal/x.py", None)
     assert cands and cands[0].fn_name == "<module>"
+
+
+@pytest.mark.asyncio
+async def test_score_except_candidates_uses_judge_reason_with_rule_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cand = Candidate(
+        file="internal/x.py",
+        line=10,
+        annot_line=10,
+        fn_name="save",
+        fn_source="def save(): pass",
+        handler_source="except Exception:\n    return {'ok': True}",
+        rules=["ERR-01", "ERR-03"],
+    )
+    monkeypatch.setattr(
+        except_audit,
+        "_judge",
+        AsyncMock(
+            return_value={
+                "ERR-01": {
+                    "verdict": True,
+                    "confidence": 0.9,
+                    "reason": "Returns ok=True after swallowing DB write failure.",
+                },
+                "ERR-03": {
+                    "verdict": True,
+                    "confidence": 0.85,
+                    "reason": "   ",
+                },
+            }
+        ),
+    )
+
+    findings, errors = await except_audit._score_except_candidates([cand])
+
+    assert errors == []
+    assert len(findings) == 2
+    assert findings[0]["message"] == (
+        "ERR-01 (p=0.90): Returns ok=True after swallowing DB write failure."
+    )
+    assert findings[1]["message"] == f"ERR-03 (p=0.85): {RULES['ERR-03']}"

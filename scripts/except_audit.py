@@ -296,13 +296,14 @@ async def _score_except_candidates(
         for rid, ans in answers.items():
             p = float(ans.get("confidence", 0)) if ans.get("verdict") else 0.0
             if p >= NOTICE_AT:
+                reason = str(ans.get("reason") or "").strip() or RULES[rid]
                 findings.append({
                     "path": cand.file,
                     "start_line": cand.annot_line,
                     "end_line": cand.annot_line,
                     "annotation_level": "warning" if p >= WARN_AT else "notice",
                     "title": f"except-audit {rid}",
-                    "message": f"{rid} (p={p:.2f}): {RULES[rid]}",
+                    "message": f"{rid} (p={p:.2f}): {reason}",
                 })
     return findings, errors
 
