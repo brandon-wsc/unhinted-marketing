@@ -125,3 +125,15 @@ async def test_persist_steps_safely_swallows_errors(monkeypatch: pytest.MonkeyPa
         company_id=None,
         steps=[trace.NodeStepRecord(node="chat", output={"x": 1})],
     )
+
+
+@pytest.mark.asyncio
+async def test_session_agent_records_single_node_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    from internal.session import nodes
+
+    monkeypatch.setattr(nodes, "has_llm_credentials", lambda: False)
+    with trace.node_trace_recording() as steps:
+        await nodes.session_agent({"messages": [{"role": "user", "content": "hello"}]})
+
+    agent_steps = [step for step in steps if step.node == "session_agent"]
+    assert len(agent_steps) == 1

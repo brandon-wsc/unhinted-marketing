@@ -214,7 +214,9 @@ export function applyTurnEvent(
   }
   if (type === "draft.updated") {
     const imageUrl = typeof data.image_url === "string" ? data.image_url : null;
+    awaitingImageOkRef.current = false;
     setAwaitingImageOk(false);
+    awaitingAnglePickRef.current = false;
     setAwaitingAnglePick(false);
     setDraft((prev) => mergePreviewDraft(prev, { image_url: imageUrl }));
     return;
