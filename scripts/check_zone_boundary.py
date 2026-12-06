@@ -51,10 +51,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 ZONE_DIRS = ("internal/session", "internal/perception", "internal/llm")
 # HTTP-side siblings living inside the zone packages — callers import them,
-# they are not graph code and this gate does not constrain them. An entry
-# without a .py suffix excludes the whole directory tree below it.
+# they are not graph code and this gate does not constrain them.
 ZONE_EXCLUDE = {
-    "internal/session/service",  # confirm / preview persist / park-resume bridge (package)
+    "internal/session/service",  # confirm / preview persist / park-resume bridge
     "internal/session/previews.py",  # preview/draft payload persist
     "internal/session/image_plan.py",  # pending image plan staging
     "internal/session/graph_state.py",  # graph invoke/state helpers shared by the HTTP-side modules
