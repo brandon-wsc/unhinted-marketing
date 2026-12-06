@@ -1,4 +1,3 @@
-# pyright: reportUnusedFunction=false
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -23,11 +22,6 @@ async def _drain_text_stream(
     *,
     strip: bool = False,
 ) -> str:
-    """Drain a text stream into ``rec``; stash partial text before re-raise.
-
-    ADR 0060 §3 — a cancelled/erroring stream still records what it managed
-    to return; an empty completion is an ``empty_response`` failure.
-    """
     parts: list[str] = []
     try:
         async for piece in stream:
@@ -55,7 +49,6 @@ async def complete_json(
     user: str,
     temperature: float = 0.4,
 ) -> str:
-    """JSON completion via streaming so Stop can aclose mid-response."""
     from internal.llm import router as R
 
     resolved = R.resolve_llm_model(tier)
@@ -78,7 +71,6 @@ async def complete_json(
         ]
         kwargs["response_format"] = {"type": "json_object"}
         kwargs["stream"] = True
-        # Ask for a final usage chunk (dropped for providers that don't support it).
         kwargs["stream_options"] = {"include_usage": True}
     with track(
         kind="chat_json",
@@ -262,7 +254,6 @@ async def astream_text(
     user: str,
     temperature: float = 0.5,
 ) -> AsyncIterator[str]:
-    """Yield assistant text pieces as the model streams them; aclose on cancel."""
     from internal.llm import router as R
 
     resolved = R.resolve_llm_model(tier)

@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 
 
 def _lc_model_id(resolved: Any) -> str:
-    """API model id for the LangChain path (mirrors ``live_harness_model``)."""
     api_base = effective_api_base(resolved.provider_type, resolved.api_base)
     if resolved.provider_type == "openai_compatible" or api_base:
         return openai_compat_model_id(resolved.model_id)
@@ -35,14 +34,6 @@ def _lc_model_id(resolved: Any) -> str:
 def _lc_chat_model(
     resolved: Any, *, temperature: float | None, json_mode: bool = False
 ) -> tuple[Any, str] | None:
-    """``(ChatModel, model_label)`` for the LangChain path, else ``None``.
-
-    Deliberately narrow (ADR 0060 §5): only ``openai``/``openai_compatible``
-    (any api_base) run on LangChain here. ``anthropic`` + AI-Studio ``gemini``
-    stay on litellm and ``vertex_ai`` keeps the hand-rolled api_key-only path
-    (ADR 0021 §4) — the full provider map lives in ``lc_harness_model`` for
-    the session harnesses.
-    """
     if resolved.provider_type not in ("openai", "openai_compatible"):
         return None
     try:
@@ -124,14 +115,6 @@ def _lc_openai_harness(resolved: Any) -> tuple[Any, str]:
 
 
 def lc_harness_model(resolved: Any) -> tuple[Any, str]:
-    """``(ChatModel, model_label)`` for the session harnesses — full provider coverage.
-
-    Mirrors the retired ``live_harness_model`` branch order: gemini/vertex
-    first, compat/api_base second, claude-by-name third, plain openai last.
-    ``vertex_ai`` rides the genai SDK's Express mode (``vertexai=True`` +
-    api_key — ADR 0021 §4). Raises ``LlmProviderError`` when the matching
-    langchain package is absent.
-    """
     lowered = resolved.model_id.lower()
     if resolved.provider_type in ("gemini", "vertex_ai"):
         return _lc_gemini_harness(resolved)
@@ -176,7 +159,7 @@ def _anthropic_mapped_request(
 def _anthropic_mapped(exc: BaseException, model: str) -> LlmProviderError | None:
     try:
         import anthropic
-    except ImportError:  # pragma: no cover — optional provider extra
+    except ImportError:  # pragma: no cover
         return None
     if isinstance(exc, anthropic.APITimeoutError):
         return LlmProviderError(
@@ -253,7 +236,7 @@ def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
         return mapped
     try:
         from google.genai.errors import APIError as GoogleAPIError
-    except ImportError:  # pragma: no cover — optional provider extra
+    except ImportError:  # pragma: no cover
         GoogleAPIError = None
     if GoogleAPIError is not None and isinstance(exc, GoogleAPIError):
         return _wrap_google_genai_error(exc, model=model)
@@ -261,12 +244,6 @@ def wrap_lc_error(exc: BaseException, *, model: str) -> LlmProviderError:
 
 
 def map_lc_error(exc: BaseException, *, model: str) -> BaseException:
-    """Map a LangChain-seam exception — ADR 0060 §3 error contract.
-
-    Framework cancellation (``concurrent.futures.CancelledError`` from a
-    wrapped ``run_in_executor`` call) maps to ``CancelledError``; everything
-    else wraps to ``LlmProviderError``.
-    """
     if isinstance(exc, concurrent.futures.CancelledError):
         return asyncio.CancelledError()
     return wrap_lc_error(exc, model=model)
@@ -309,11 +286,11 @@ def _lc_token_count(
     """
     try:
         return _lc_direct_token_count(chat, messages, text)
-    except Exception:
+    except NotImplementedError:
         logger.debug("lc message token count failed; per-content fallback", exc_info=True)
     try:
         return _lc_content_token_count(chat, messages, text)
-    except Exception:  # noqa: BLE001 — best-effort estimate
+    except NotImplementedError:
         return None
 
 
@@ -324,14 +301,6 @@ def estimate_lc_usage(
     completion_messages: Sequence[Any] = (),
     completion_text: str = "",
 ) -> dict[str, int] | None:
-    """Client-side usage estimate when a provider returns no usage.
-
-    LiteLLM used to fill usage client-side when a stream carried no usage
-    chunk; LangChain only reports what the provider sends, so providers that
-    ignore ``include_usage`` record NULL token counts — under-counting
-    llm_call_records and under-enforcing the ADR 0041 member cap. Returns
-    ``None`` when the model cannot count tokens locally.
-    """
     prompt = _lc_token_count(chat, prompt_messages)
     if prompt is None:
         return None
@@ -379,13 +348,6 @@ async def _lc_astream_text(
     usage_sink: Any = None,
     on_first_token: Any = None,
 ) -> AsyncIterator[str]:
-    """Yield text deltas from a LangChain chat model; aclose on cancel.
-
-    ``_astream_completion`` equivalent on ``BaseChatModel.astream``: usage
-    rides trailing chunks (``usage_metadata`` as input_/output_/total_tokens),
-    the first non-empty delta marks first token, and closing the generator
-    aborts the HTTP stream (``astream`` holds it inside ``async with``).
-    """
     from langchain_core.messages import HumanMessage, SystemMessage
 
     messages = [SystemMessage(content=system), HumanMessage(content=user)]

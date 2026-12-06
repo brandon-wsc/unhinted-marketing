@@ -80,7 +80,6 @@ async def _astream_completion(
     usage_sink: Any = None,
     on_first_token: Any = None,
 ) -> AsyncIterator[str]:
-    """Stream chat completion deltas; always aclose on exit (including CancelledError)."""
     response: Any = None
     first = [True]
     try:

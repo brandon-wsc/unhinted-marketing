@@ -1,9 +1,6 @@
 # pyright: reportUnusedFunction=false
 from __future__ import annotations
 
-# Import before litellm: some litellm builds hit KeyError on pydantic.root_model
-# during RootModel generic construction if that module is not loaded yet.
-import pydantic.root_model  # noqa: F401  # pyright: ignore[reportUnusedImport]
 import litellm
 
 from internal.config import settings
@@ -45,10 +42,6 @@ def _litellm_model(
     api_base: str | None = None,
     provider_type: str = "openai",
 ) -> str:
-    """LiteLLM id: native ``gemini/`` for AI Studio; ``openai/`` when a compat base is set.
-
-    ``vertex_ai`` is not LiteLLM — use ``express_client`` instead.
-    """
     return litellm_model_id(model, provider_type, api_base)
 
 

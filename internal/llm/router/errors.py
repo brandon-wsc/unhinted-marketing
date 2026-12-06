@@ -152,7 +152,6 @@ def _wrap_request_provider_error(
 
 
 def _wrap_message_provider_error(text: str, model: str) -> LlmProviderError:
-    # LiteLLM sometimes nests provider names in a generic Exception message.
     lower = text.lower()
     if "timeout" in lower:
         return LlmProviderError(

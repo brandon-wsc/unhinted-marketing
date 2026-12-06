@@ -1,14 +1,7 @@
-"""LiteLLM routing — credentials from the per-turn resolver (ADR 0020).
-
-Package split of the former ``router.py`` god file; this module re-exports
-the historical surface so callers keep importing ``internal.llm.router``.
-"""
+"""LiteLLM routing — credentials from the per-turn resolver (ADR 0020)."""
 
 from __future__ import annotations
 
-# Import before litellm: some litellm builds hit KeyError on pydantic.root_model
-# during RootModel generic construction if that module is not loaded yet.
-import pydantic.root_model  # noqa: F401  # pyright: ignore[reportUnusedImport]
 import litellm
 
 from internal.config import settings
