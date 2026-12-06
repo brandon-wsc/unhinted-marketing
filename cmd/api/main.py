@@ -115,7 +115,7 @@ async def _refresh_stale_snapshots() -> None:
                 await instance_config.refresh_if_stale(db)
             if media_stale:
                 await media_config.refresh_if_stale(db)
-    except SQLAlchemyError:
+    except (SQLAlchemyError, OSError):
         logging.getLogger(__name__).warning("stale snapshot refresh failed", exc_info=True)
 
 

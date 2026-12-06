@@ -7,6 +7,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,9 @@ from schemas.contracts import DraftCopy
 from schemas.tools import PublishSocialPostRequest
 
 logger = logging.getLogger(__name__)
+_before_external_publish: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
+    "_before_external_publish", default=None
+)
 
 STUB_STATUS = "stubbed"
 PUBLISHED_STATUS = "published"
@@ -131,16 +135,10 @@ async def publish_social_post(
     req: PublishSocialPostRequest,
     *,
     company_id: uuid.UUID,
-    before_external_call: Callable[[], Awaitable[None]] | None = None,
 ) -> PublishOutcome:
     adapter = (settings.publish_adapter or "stub").strip().lower()
     if adapter == "instagram":
-        return await _publish_instagram(
-            db,
-            req,
-            company_id=company_id,
-            before_external_call=before_external_call,
-        )
+        return await _publish_instagram(db, req, company_id=company_id)
     if adapter not in {"stub", ""}:
         # Fail closed: a mistyped adapter must not silently stub a real Confirm.
         logger.error("Unknown PUBLISH_ADAPTER %r; refusing to publish", adapter)
@@ -203,12 +201,11 @@ async def execute_publish(
         receipt.status = repos.PUBLISH_INFLIGHT
         await db.commit()
 
-    outcome = await publish_social_post(
-        db,
-        req,
-        company_id=session.company_id,
-        before_external_call=_commit_inflight if receipt is not None else None,
-    )
+    hook_token = _before_external_publish.set(_commit_inflight if receipt is not None else None)
+    try:
+        outcome = await publish_social_post(db, req, company_id=session.company_id)
+    finally:
+        _before_external_publish.reset(hook_token)
     response = {
         "message": outcome.message,
         "platform": outcome.platform,
@@ -343,13 +340,13 @@ async def _publish_instagram(
     req: PublishSocialPostRequest,
     *,
     company_id: uuid.UUID,
-    before_external_call: Callable[[], Awaitable[None]] | None = None,
 ) -> PublishOutcome:
     prepared = await _prepare_instagram_publish(db, req, company_id)
     if isinstance(prepared, PublishOutcome):
         return prepared
     account, token, image_url = prepared
     ig_user_id = account.ig_user_id
+    before_external_call = _before_external_publish.get()
     if before_external_call is not None:
         await before_external_call()
 
