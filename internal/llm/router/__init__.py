@@ -1,0 +1,192 @@
+"""LiteLLM routing — credentials from the per-turn resolver (ADR 0020).
+
+Package split of the former ``router.py`` god file; this module re-exports
+the historical surface so callers keep importing ``internal.llm.router``.
+"""
+
+from __future__ import annotations
+
+# Import before litellm: some litellm builds hit KeyError on pydantic.root_model
+# during RootModel generic construction if that module is not loaded yet.
+import pydantic.root_model  # noqa: F401  # pyright: ignore[reportUnusedImport]
+import litellm
+
+from internal.config import settings
+from internal.llm.image_api import post_dedicated_image, resolve_compat_image_api
+from internal.llm.resolve import resolve_image, resolve_llm_model
+from internal.llm.vertex_express import express_client
+
+from .types import (
+    ModelTier,
+    LlmProviderError,
+)
+from .errors import (
+    _google_status_error,
+    _wrap_google_genai_error,
+    _looks_like_unsupported_image,
+    _wrap_typed_provider_error,
+    _unsupported_image_error,
+    _wrap_request_provider_error,
+    _wrap_message_provider_error,
+    _wrap_provider_error,
+    _wrap_http_image_error,
+    _wrap_compat_http_exc,
+    _is_provider_failure,
+)
+from .streaming import (
+    _note_first_token,
+    aclose_stream,
+    _delta_text,
+    _sink_completion_usage,
+    _completion_piece,
+    _reraise_completion,
+    _astream_completion,
+)
+from .routing import (
+    configure_litellm,
+    has_llm_credentials,
+    resolve_model,
+    resolve_image_model,
+    _litellm_model,
+    _base_kwargs,
+)
+from .vertex import (
+    _vertex_timeout_ms,
+    _sink_vertex_usage,
+    _vertex_stream_pieces,
+    _vertex_stream_config,
+    _reraise_vertex_failure,
+    _vertex_astream_text,
+    _vertex_complete_text,
+    _vertex_generate_image,
+)
+from .langchain import (
+    _lc_model_id,
+    _lc_chat_model,
+    _lc_gemini_harness,
+    _require_lc_pair,
+    _lc_anthropic_harness,
+    _lc_openai_harness,
+    lc_harness_model,
+    _anthropic_mapped_request,
+    _anthropic_mapped,
+    _openai_mapped_rest,
+    _openai_mapped,
+    wrap_lc_error,
+    map_lc_error,
+    _lc_direct_token_count,
+    _lc_content_token_count,
+    _lc_token_count,
+    estimate_lc_usage,
+    _lc_chunk_text,
+    _lc_backfill_usage,
+    _lc_astream_text,
+)
+from .complete import (
+    _drain_text_stream,
+    complete_json,
+    _complete_vertex_text,
+    complete_text,
+    _astream_text_plan,
+    astream_text,
+)
+from .images import (
+    _b64_data_url,
+    _dict_inline_b64,
+    _attr_inline_b64,
+    _inline_b64,
+    _field_or_key,
+    _candidate_inline_b64,
+    _gemini_inline_b64,
+    _data_item_url,
+    image_result_to_url,
+    _vertex_image_url,
+    _reraise_dedicated_image,
+    _dedicated_image_url,
+    _litellm_image_url,
+    generate_image,
+)
+
+__all__ = [
+    "LlmProviderError",
+    "ModelTier",
+    "_anthropic_mapped",
+    "_anthropic_mapped_request",
+    "_astream_completion",
+    "_astream_text_plan",
+    "_attr_inline_b64",
+    "_b64_data_url",
+    "_base_kwargs",
+    "_candidate_inline_b64",
+    "_complete_vertex_text",
+    "_completion_piece",
+    "_data_item_url",
+    "_dedicated_image_url",
+    "_delta_text",
+    "_dict_inline_b64",
+    "_drain_text_stream",
+    "_field_or_key",
+    "_gemini_inline_b64",
+    "_google_status_error",
+    "_inline_b64",
+    "_is_provider_failure",
+    "_lc_anthropic_harness",
+    "_lc_astream_text",
+    "_lc_backfill_usage",
+    "_lc_chat_model",
+    "_lc_chunk_text",
+    "_lc_content_token_count",
+    "_lc_direct_token_count",
+    "_lc_gemini_harness",
+    "_lc_model_id",
+    "_lc_openai_harness",
+    "_lc_token_count",
+    "_litellm_image_url",
+    "_litellm_model",
+    "_looks_like_unsupported_image",
+    "_note_first_token",
+    "_openai_mapped",
+    "_openai_mapped_rest",
+    "_require_lc_pair",
+    "_reraise_completion",
+    "_reraise_dedicated_image",
+    "_reraise_vertex_failure",
+    "_sink_completion_usage",
+    "_sink_vertex_usage",
+    "_unsupported_image_error",
+    "_vertex_astream_text",
+    "_vertex_complete_text",
+    "_vertex_generate_image",
+    "_vertex_image_url",
+    "_vertex_stream_config",
+    "_vertex_stream_pieces",
+    "_vertex_timeout_ms",
+    "_wrap_compat_http_exc",
+    "_wrap_google_genai_error",
+    "_wrap_http_image_error",
+    "_wrap_message_provider_error",
+    "_wrap_provider_error",
+    "_wrap_request_provider_error",
+    "_wrap_typed_provider_error",
+    "aclose_stream",
+    "astream_text",
+    "complete_json",
+    "complete_text",
+    "configure_litellm",
+    "estimate_lc_usage",
+    "express_client",
+    "generate_image",
+    "has_llm_credentials",
+    "image_result_to_url",
+    "lc_harness_model",
+    "litellm",
+    "map_lc_error",
+    "post_dedicated_image",
+    "resolve_compat_image_api",
+    "resolve_image",
+    "resolve_image_model",
+    "resolve_llm_model",
+    "resolve_model",
+    "settings",
+    "wrap_lc_error",
+]
