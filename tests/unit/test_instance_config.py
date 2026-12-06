@@ -273,3 +273,70 @@ async def test_snapshot_ingest_schedule_env_fallback(
     assert snap.news_promote_trends_rank_max == 3
     # An explicit False must survive — env fallback only applies to NULL.
     assert snap.scheduler_hot_search_enabled is False
+
+
+async def test_instance_refresh_if_stale_reloads_after_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from internal.instance import config as mod
+
+    _configure(monkeypatch)
+    now = 100.0
+    monkeypatch.setattr(mod.time, "monotonic", lambda: now)
+
+    row = InstanceSettings(id=1, web_base_url="https://first.example")
+    _mock_repos(monkeypatch, row)
+    db = AsyncMock()
+
+    first = await mod.refresh_if_stale(db)
+    assert first.web_base_url == "https://first.example"
+
+    row.web_base_url = "https://second.example"
+    now = 100.0 + mod.TTL_SECONDS - 1.0
+    still_cached = await mod.refresh_if_stale(db)
+    assert still_cached.web_base_url == "https://first.example"
+
+    now = 100.0 + mod.TTL_SECONDS + 1.0
+    refreshed = await mod.refresh_if_stale(db)
+    assert refreshed.web_base_url == "https://second.example"
+
+
+async def test_media_refresh_if_stale_reloads_after_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from internal.media import config as mod
+    from internal.memory.models import StorageConfig
+
+    mod.reset_snapshot_cache()
+    now = 200.0
+    monkeypatch.setattr(mod.time, "monotonic", lambda: now)
+
+    active = StorageConfig(backend="local", active=True)
+
+    async def fake_active(_db):
+        return active
+
+    async def fake_migration(_db):
+        return None
+
+    monkeypatch.setattr(mod.repos, "get_active_storage_config", fake_active)
+    monkeypatch.setattr(mod.repos, "get_open_storage_migration", fake_migration)
+    db = AsyncMock()
+
+    first = await mod.refresh_if_stale(db)
+    assert first.backend == "local"
+
+    active = StorageConfig(
+        backend="s3",
+        bucket="media-bucket",
+        endpoint_url="https://s3.example",
+        region="ap-east-1",
+        active=True,
+    )
+    now = 200.0 + mod.TTL_SECONDS - 1.0
+    assert (await mod.refresh_if_stale(db)).backend == "local"
+
+    now = 200.0 + mod.TTL_SECONDS + 1.0
+    refreshed = await mod.refresh_if_stale(db)
+    assert refreshed.backend == "s3"
+    assert refreshed.bucket == "media-bucket"

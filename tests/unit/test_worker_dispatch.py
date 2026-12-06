@@ -89,6 +89,30 @@ async def test_broker_ack_follows_domain_commit(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.asyncio
+async def test_dispatch_refreshes_runtime_snapshots_before_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    queue = _FakeQueue(events)
+    _install_handler(monkeypatch, events, queue)
+
+    async def fake_instance_refresh(db: AsyncSession) -> None:
+        events.append("refresh_instance")
+
+    async def fake_media_refresh(db: AsyncSession) -> None:
+        events.append("refresh_media")
+
+    monkeypatch.setattr("internal.instance.config.refresh_if_stale", fake_instance_refresh)
+    monkeypatch.setattr("internal.media.config.refresh_if_stale", fake_media_refresh)
+    db = _FakeDb(events)
+
+    await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events.index("refresh_instance") < events.index("handler")
+    assert events.index("refresh_media") < events.index("handler")
+
+
+@pytest.mark.asyncio
 async def test_db_completion_ack_joins_domain_commit(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
     queue = _FakeQueue(events, completion_in_db=True)
