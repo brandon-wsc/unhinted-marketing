@@ -16,7 +16,7 @@ Settings UI. Env keys stay as the platform-level fallback.
 
 | Piece | File | Notes |
 |-------|------|-------|
-| LiteLLM router | `internal/llm/router.py` | `complete_json` / `complete_text` / `astream_text` / `generate_image`; tiers `cheap/medium/strong`; `LlmProviderError` taxonomy (timeout/auth/rate_limit/unsupported/…) |
+| LiteLLM router | `internal/llm/router/` | `complete_json` / `complete_text` / `astream_text` / `generate_image`; tiers `cheap/medium/strong`; `LlmProviderError` taxonomy (timeout/auth/rate_limit/unsupported/…) |
 | Pydantic AI harness | `internal/session/harness.py` | `live_harness_model(tier)` builds `OpenAIChatModel` / `AnthropicModel`; shared by chat / research / execute harnesses (ADR 0019) |
 | Env config | `internal/config.py` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `VERTEX_AI_API_KEY`, `GOOGLE_API_KEY` + `GOOGLE_GENAI_USE_VERTEXAI`, `LLM_API_BASE`, `LLM_*_MODEL`, `LLM_IMAGE_MODEL` |
 | Call records | `internal/llm/recorder.py` | `llm_call_records` already carry `company_id` (ADR 0005) — cost attribution per org is free |
