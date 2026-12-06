@@ -1,5 +1,3 @@
-"""Hot search ingest unit tests — verifies blocking pytrends runs off the event loop."""
-
 from __future__ import annotations
 
 import threading
