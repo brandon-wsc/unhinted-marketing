@@ -147,11 +147,11 @@ async def test_create_product_persists_embedding(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """asyncpg vector codec rejects the stock SQLAlchemy string form."""
-    from internal.memory import repos
     from internal.memory.embeddings import EMBEDDING_DIM
+    from internal.memory.repos import products as products_repo
 
     dummy = [0.01] * EMBEDDING_DIM
-    monkeypatch.setattr(repos, "embed_texts", lambda texts: [dummy for _ in texts])
+    monkeypatch.setattr(products_repo, "embed_texts", lambda texts: [dummy for _ in texts])
 
     data = await register_user(client)
     company_id = data["user"]["organizations"][0]["id"]
