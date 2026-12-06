@@ -177,7 +177,28 @@ jobs:
       # image string produces no new ACA revision, so `onprem` would not
       # re-pull. A later manual `azd up` returns apps to `onprem` — the
       # same image — so the drift is cosmetic.
-      - name: Point apps + jobs at the release images
+      - name: Run DB migrations on the new image
+        run: |
+          set -euo pipefail
+          rg=rg-unhinted-demo
+          job=unhinted-demo-migrate
+          api="ghcr.io/${{ github.repository_owner }}/unhinted-api:${RELEASE_TAG}"
+          az containerapp job update -g "$rg" -n "$job" --image "$api" -o none
+          exec_name="$(az containerapp job start -g "$rg" -n "$job" --query name -o tsv)"
+          status=""
+          for i in $(seq 1 90); do
+            status="$(az containerapp job execution show -g "$rg" -n "$job" \
+              --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || true)"
+            case "$status" in
+              Succeeded) echo "==> migrate ($exec_name): succeeded"; break ;;
+              Failed|Degraded)
+                echo "!! migrate job ($exec_name) status: $status"
+                exit 1 ;;
+            esac
+            sleep 10
+          done
+          [ "$status" = "Succeeded" ] || { echo "!! migrate job ($exec_name) timed out (status: $status)"; exit 1; }
+      - name: Point apps + scheduler at the release images
         run: |
           set -euo pipefail
           rg=rg-unhinted-demo
@@ -187,6 +208,3 @@ jobs:
           az containerapp update     -g "$rg" -n unhinted-demo-web       --image "$web"
           az containerapp update     -g "$rg" -n unhinted-demo-worker    --image "$api"
           az containerapp job update -g "$rg" -n unhinted-demo-scheduler --image "$api"
-          az containerapp job update -g "$rg" -n unhinted-demo-migrate   --image "$api"
-      - name: Run DB migrations on the new image
-        run: az containerapp job start -g rg-unhinted-demo -n unhinted-demo-migrate

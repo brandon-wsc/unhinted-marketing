@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass, replace
@@ -76,6 +77,14 @@ class StorageSnapshot:
 
 _cache: StorageSnapshot | None = None
 _cache_at: float = 0.0
+_refresh_lock: asyncio.Lock | None = None
+
+
+def _get_refresh_lock() -> asyncio.Lock:
+    global _refresh_lock
+    if _refresh_lock is None:
+        _refresh_lock = asyncio.Lock()
+    return _refresh_lock
 
 
 def _strip(value: str | None) -> str:
@@ -149,9 +158,19 @@ def cache_is_stale() -> bool:
 
 def reset_snapshot_cache() -> None:
     """Tests: forget any published snapshot so env fallback applies."""
-    global _cache, _cache_at
+    global _cache, _cache_at, _refresh_lock
     _cache = None
     _cache_at = 0.0
+    _refresh_lock = None
+
+
+async def refresh_if_stale(db: AsyncSession) -> StorageSnapshot:
+    if not cache_is_stale():
+        return get_snapshot()
+    async with _get_refresh_lock():
+        if not cache_is_stale():
+            return get_snapshot()
+        return await load_snapshot(db)
 
 
 def _snapshot_from_row(row, *, dual_write: bool, dual_target=None) -> StorageSnapshot:

@@ -72,7 +72,11 @@ def _install_handler(
         if handler_error is not None:
             raise handler_error
 
+    async def noop_refresh(_db: AsyncSession) -> None:
+        return None
+
     monkeypatch.setattr(worker_main, "get_job_queue", lambda: queue)
+    monkeypatch.setattr(worker_main, "_refresh_worker_snapshots", noop_refresh)
     monkeypatch.setitem(worker_main._JOB_HANDLERS, "test_kind", handler)
 
 
@@ -86,6 +90,32 @@ async def test_broker_ack_follows_domain_commit(monkeypatch: pytest.MonkeyPatch)
     await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
 
     assert events.index("commit") < events.index("ack")
+
+
+@pytest.mark.asyncio
+async def test_dispatch_refreshes_runtime_snapshots_before_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    queue = _FakeQueue(events)
+    real_refresh = worker_main._refresh_worker_snapshots
+    _install_handler(monkeypatch, events, queue)
+    monkeypatch.setattr(worker_main, "_refresh_worker_snapshots", real_refresh)
+
+    async def fake_instance_refresh(db: AsyncSession) -> None:
+        events.append("refresh_instance")
+
+    async def fake_media_refresh(db: AsyncSession) -> None:
+        events.append("refresh_media")
+
+    monkeypatch.setattr("internal.instance.config.refresh_if_stale", fake_instance_refresh)
+    monkeypatch.setattr("internal.media.config.refresh_if_stale", fake_media_refresh)
+    db = _FakeDb(events)
+
+    await worker_main._dispatch_claimed(cast(AsyncSession, db), _job())
+
+    assert events.index("refresh_instance") < events.index("handler")
+    assert events.index("refresh_media") < events.index("handler")
 
 
 @pytest.mark.asyncio

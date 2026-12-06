@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from cmd.api.routes.admin import router as admin_router
 from cmd.api.routes.attachments import router as attachments_router
@@ -99,6 +100,25 @@ async def lifespan(app: FastAPI):
         await close_postgres_checkpointer(pool)
 
 
+async def _refresh_stale_snapshots() -> None:
+    from internal.instance import config as instance_config
+    from internal.media import config as media_config
+    from internal.memory.database import open_session
+
+    instance_stale = instance_config.cache_is_stale()
+    media_stale = media_config.cache_is_stale()
+    if not (instance_stale or media_stale):
+        return
+    try:
+        async with open_session() as db:
+            if instance_stale:
+                await instance_config.refresh_if_stale(db)
+            if media_stale:
+                await media_config.refresh_if_stale(db)
+    except (SQLAlchemyError, OSError):
+        logging.getLogger(__name__).warning("stale snapshot refresh failed", exc_info=True)
+
+
 def create_app(*, lifespan_fn: Any = lifespan) -> FastAPI:
     """Build the API app. Tests pass a noop lifespan to skip Postgres checkpointer."""
     assert_jwt_secret_safe()
@@ -109,6 +129,12 @@ def create_app(*, lifespan_fn: Any = lifespan) -> FastAPI:
         version="1.0.0-beta",
         lifespan=lifespan_fn,
     )
+
+    @application.middleware("http")
+    async def refresh_stale_snapshots_middleware(request: Request, call_next: Any):
+        if request.url.path != "/api/health":
+            await _refresh_stale_snapshots()
+        return await call_next(request)
 
     application.add_middleware(
         CORSMiddleware,

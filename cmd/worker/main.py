@@ -175,12 +175,21 @@ async def _ack_claimed_job(db: AsyncSession, queue: JobQueue, job: QueuedJob) ->
     logger.info("job %s (%s) succeeded", job.id, job.kind)
 
 
+async def _refresh_worker_snapshots(db: AsyncSession) -> None:
+    from internal.instance import config as instance_config
+    from internal.media import config as media_config
+
+    await instance_config.refresh_if_stale(db)
+    await media_config.refresh_if_stale(db)
+
+
 async def _dispatch_claimed(db: AsyncSession, job: QueuedJob) -> None:
     queue = get_job_queue()
     handler = _JOB_HANDLERS.get(job.kind)
     try:
         if handler is None:
             raise RuntimeError(f"unknown job kind {job.kind!r}")
+        await _refresh_worker_snapshots(db)
         await handler(db, job)
     except BaseException as exc:
         await _nack_claimed_job(db, queue, job, exc)

@@ -981,6 +981,63 @@ describe("useSession", () => {
     expect(result.current.session?.status).toBe("confirmed");
   });
 
+  it("confirmPost reuses idempotency_key after timeout and rotates after failed receipt", async () => {
+    getRememberedSessionId.mockReturnValue("sess-1");
+    apiGetSessionMessages.mockResolvedValue({
+      session: { ...sessionFixture, mode: "PREVIEW" },
+      messages: [],
+    });
+    apiUpdateSessionDraft.mockResolvedValue({
+      revision: 3,
+      approval_token: "tok-stable",
+      copy: { caption: "ready", hashtags: [], cta: "" },
+      image_url: null,
+      platform: "instagram",
+      mode: "PREVIEW",
+    });
+    apiConfirmSession
+      .mockRejectedValueOnce(new Error("network timeout"))
+      .mockResolvedValueOnce({
+        receipt_id: "r-fail",
+        status: "failed",
+        tool_name: "publish_social_post",
+        idempotency_key: "ignored-in-mock",
+      })
+      .mockResolvedValueOnce({
+        receipt_id: "r-ok",
+        status: "published",
+        tool_name: "publish_social_post",
+        idempotency_key: "ignored-in-mock",
+      });
+
+    const { result } = renderHook(() => useSession("co-1"));
+    await waitFor(() => expect(result.current.session?.id).toBe("sess-1"));
+
+    await act(async () => {
+      await result.current.updateDraft({ caption: "ready", hashtags: [], cta: "" });
+    });
+
+    await act(async () => {
+      await expect(result.current.confirmPost()).rejects.toThrow("network timeout");
+    });
+
+    await act(async () => {
+      await result.current.confirmPost();
+    });
+
+    await act(async () => {
+      await result.current.confirmPost();
+    });
+
+    const firstKey = apiConfirmSession.mock.calls[0]?.[2]?.idempotency_key;
+    const secondKey = apiConfirmSession.mock.calls[1]?.[2]?.idempotency_key;
+    const thirdKey = apiConfirmSession.mock.calls[2]?.[2]?.idempotency_key;
+    expect(firstKey).toBeTruthy();
+    expect(secondKey).toBe(firstKey);
+    expect(thirdKey).toBeTruthy();
+    expect(thirdKey).not.toBe(firstKey);
+  });
+
   it("does not mark the session confirmed when confirm returns failed", async () => {
     getRememberedSessionId.mockReturnValue("sess-1");
     apiGetSessionMessages.mockResolvedValue({

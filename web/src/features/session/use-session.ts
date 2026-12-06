@@ -211,6 +211,7 @@ export function useSession(
   // resyncCurrentSession is defined after the SSE effect; same ref pattern
   // as drainQueueRef so onOpen can call it on a post-failure reconnect.
   const resyncRef = useRef<() => void>(() => {});
+  const confirmKeyRef = useRef<{ scope: string; key: string } | null>(null);
 
   const { history, historyLoading, setHistory, refreshHistory, bumpHistoryRecency, searchHistory } =
     useSessionHistory(accessToken, companyId);
@@ -1717,6 +1718,7 @@ export function useSession(
       try {
         let token = draft?.approval_token ?? null;
         let platform = draft?.platform ?? "instagram";
+        let revision = draft?.revision ?? 0;
         const dirty =
           !!localCopy &&
           !!draft &&
@@ -1729,20 +1731,28 @@ export function useSession(
           const saved = await apiUpdateSessionDraft(accessToken, boundId, localCopy);
           token = saved.approval_token;
           platform = saved.platform;
+          revision = saved.revision;
           applyMediaMutation({ ...saved, awaiting_image_ok: awaitingImageOkRef.current }, boundId);
         }
         if (!token) throw new Error("Missing approval_token");
 
+        const confirmScope = `${boundId}:${revision}:${token}`;
         const idempotency_key =
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          confirmKeyRef.current?.scope === confirmScope
+            ? confirmKeyRef.current.key
+            : typeof crypto !== "undefined" && "randomUUID" in crypto
+              ? crypto.randomUUID()
+              : `confirm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        confirmKeyRef.current = { scope: confirmScope, key: idempotency_key };
 
         const receipt = await apiConfirmSession(accessToken, boundId, {
           approval_token: token,
           idempotency_key,
           platform,
         });
+        if (receipt.status === "failed" && confirmKeyRef.current?.scope === confirmScope) {
+          confirmKeyRef.current = null;
+        }
         if (!stillOn(boundId)) return receipt;
         setConfirmReceipt(receipt);
         if (isConfirmSuccessStatus(receipt.status)) {

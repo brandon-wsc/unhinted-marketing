@@ -1,4 +1,12 @@
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useAsyncData } from "@/hooks/use-async-data";
 import {
   apiLogin,
@@ -36,6 +44,8 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+let onTokenRefreshed: ((data: TokenResponse) => void) | null = null;
+
 function applySession(
   setAccessToken: (t: string | null) => void,
   setUser: (u: User | null) => void,
@@ -49,6 +59,18 @@ function applySession(
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncRefreshed = (data: TokenResponse) => {
+      applySession(setAccessToken, setUser, data);
+    };
+    onTokenRefreshed = syncRefreshed;
+    return () => {
+      if (onTokenRefreshed === syncRefreshed) {
+        onTokenRefreshed = null;
+      }
+    };
+  }, []);
 
   const { loading } = useAsyncData(
     apiRefresh,
@@ -168,6 +190,7 @@ export async function fetchWithAuth(
   if (res.status === 401 && accessToken) {
     try {
       const refreshed = await apiRefresh();
+      onTokenRefreshed?.(refreshed);
       headers.set("Authorization", `Bearer ${refreshed.access_token}`);
       return fetch(input, { ...init, headers, credentials: "include" });
     } catch {

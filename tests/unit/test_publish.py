@@ -11,7 +11,8 @@ import pytest
 from cryptography.fernet import Fernet
 
 from internal.llm.keys import encrypt_key
-from internal.memory.models import SocialAccount
+from internal.memory import repos
+from internal.memory.models import Session, SocialAccount, ToolReceipt
 from internal.tools.publish import (
     ERROR_PERMISSION,
     ERROR_PLATFORM,
@@ -22,6 +23,7 @@ from internal.tools.publish import (
     PublishPreconditionError,
     classify_graph_error,
     compose_caption,
+    execute_publish,
     publish_social_post,
 )
 from schemas.contracts import DraftCopy
@@ -470,3 +472,95 @@ async def test_instagram_graph_http_5xx(monkeypatch: pytest.MonkeyPatch) -> None
     assert outcome.error_kind == ERROR_PLATFORM
     assert account.last_error_kind == ERROR_PLATFORM
     assert TOKEN not in (outcome.message or "")
+
+
+@pytest.mark.asyncio
+async def test_execute_publish_commits_inflight_before_meta_http(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = _account(monkeypatch)
+    _patch_account(monkeypatch, account)
+    events: list[str] = []
+    session = Session(id=uuid.uuid4(), company_id=account.company_id, status="active")
+    receipt = ToolReceipt(
+        id=uuid.uuid4(),
+        session_id=session.id,
+        user_id=uuid.uuid4(),
+        tool_name=repos.PUBLISH_TOOL_NAME,
+        idempotency_key="idem-commit-order",
+        status=repos.PUBLISH_PENDING_APPROVAL,
+        request={},
+        response={},
+    )
+    db = AsyncMock()
+
+    async def record_commit() -> None:
+        events.append(f"commit:{receipt.status}")
+
+    db.commit.side_effect = record_commit
+
+    class RecordingClient(ScriptedClient):
+        async def post(self, url: str, data: dict | None = None) -> httpx.Response:
+            events.append("http:post")
+            return await super().post(url, data=data)
+
+    client = RecordingClient(
+        posts=[
+            (200, {"id": "container-1"}),
+            (200, {"id": "media-99"}),
+        ],
+        gets=[
+            (200, {"status_code": "FINISHED"}),
+            (200, {"permalink": "https://www.instagram.com/p/OK/"}),
+        ],
+    )
+    monkeypatch.setattr(
+        "internal.tools.publish.httpx.AsyncClient",
+        lambda *a, **k: client,
+    )
+
+    outcome, updated = await execute_publish(
+        db,
+        session=session,
+        user_id=receipt.user_id,
+        req=_req(session_id=session.id, idempotency_key=receipt.idempotency_key),
+        receipt=receipt,
+    )
+
+    assert outcome.status == PUBLISHED_STATUS
+    assert updated.status == PUBLISHED_STATUS
+    assert session.status == "confirmed"
+    assert events[0] == f"commit:{repos.PUBLISH_INFLIGHT}"
+    assert events[1] == "http:post"
+
+
+@pytest.mark.asyncio
+async def test_execute_publish_precondition_error_does_not_commit_inflight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account = _account(monkeypatch)
+    _patch_account(monkeypatch, None)
+    session = Session(id=uuid.uuid4(), company_id=account.company_id, status="active")
+    receipt = ToolReceipt(
+        id=uuid.uuid4(),
+        session_id=session.id,
+        user_id=uuid.uuid4(),
+        tool_name=repos.PUBLISH_TOOL_NAME,
+        idempotency_key="idem-precond",
+        status=repos.PUBLISH_PENDING_APPROVAL,
+        request={},
+        response={},
+    )
+    db = AsyncMock()
+
+    with pytest.raises(PublishPreconditionError, match="social_account_not_connected"):
+        await execute_publish(
+            db,
+            session=session,
+            user_id=receipt.user_id,
+            req=_req(session_id=session.id, idempotency_key=receipt.idempotency_key),
+            receipt=receipt,
+        )
+
+    assert receipt.status == repos.PUBLISH_PENDING_APPROVAL
+    db.commit.assert_not_awaited()
