@@ -1,11 +1,3 @@
-"""Session service: persist rows + invoke LangGraph with DB context.
-
-Package split of the former ``service.py`` god file — submodules by concern
-(park / persist / invoke / turns / resume / stop); this module re-exports the
-full historical surface so callers keep importing from
-``internal.session.service``.
-"""
-
 from internal.session.service.attachments import (
     _ATTACHMENT_PROFILE_FIELDS,
     _attachment_digest,

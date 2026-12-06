@@ -1,5 +1,3 @@
-"""Session service resume flows: image OK + angle pick (ADR 0004 / 0028 / 0030)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,9 +18,10 @@ from internal.session.leases import (
     session_leases,
 )
 from internal.session.nodes import offered_angles, offered_personas
-from internal.session.service import attachments, invoke, park, persist
-from internal.session.service.errors import SessionTurnConflict
-from internal.session.service.park import (
+
+from . import attachments, invoke, park, persist
+from .errors import SessionTurnConflict
+from .park import (
     _PARK_ENTRY_KIND,
     _PARK_NODE,
     ParkKind,
@@ -60,8 +59,6 @@ async def _resume_pick_messages(
                 ),
             )
         elif attachment_ids and last is not None:
-            # Idempotent retry carrying NEW refs — merge them onto the
-            # already-persisted row or its chips/digests silently drop.
             meta = dict(last.metadata_ or {})
             existing_ids = [str(i) for i in (meta.get("attachment_ids") or [])]
             merged = existing_ids + [
@@ -119,8 +116,6 @@ async def _begin_resume_lease(
     entry.pre_state = graph_state.strip_discard_meta(parked_restore)
     entry.user_message_id = user_msg.id if user_msg else uuid.uuid4()
     entry.parked_restore = parked_restore
-    # A typed pick joins the original draft turn's discard scope (persisted via
-    # entry.message_ids merge); a bare resume deletes no prior user rows.
     entry.message_ids = [user_msg.id] if user_msg else []
     entry.prior_message_count = len(message_dicts)
     entry.pre_mode = session.mode
@@ -159,9 +154,6 @@ async def _invoke_resume_turn(
         message_dicts=message_dicts,
     )
     if provider_error:
-        # Keep the parked card so Retry can resume — a failed downstream
-        # node's checkpoint may have no interrupt; re-seat like Stop
-        # mid-resume.
         still_interrupted = True
         parked_node = _PARK_NODE[kind]
         values = {
@@ -174,8 +166,6 @@ async def _invoke_resume_turn(
     result = await persist._persist_after_invoke(
         db,
         session,
-        # user_msg stays None: a pick joins the original draft turn's
-        # discard anchor instead of starting a fresh one.
         user_msg=None,
         message_dicts=message_dicts,
         values=values,

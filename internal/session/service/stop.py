@@ -1,5 +1,3 @@
-"""Session service Stop: local/foreign takeover + discard/interrupt compensation."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +16,9 @@ from internal.session.leases import (
     LeaseRowSnapshot,
     session_leases,
 )
-from internal.session.service import park
-from internal.session.service.errors import SessionTurnConflict
+
+from . import park
+from .errors import SessionTurnConflict
 
 if TYPE_CHECKING:
     from internal.memory.models import Session
@@ -28,14 +27,12 @@ logger = logging.getLogger(__name__)
 
 
 async def _stop_response(db: AsyncSession, session: Session, **fields: Any) -> dict[str, Any]:
-    """Attach the latest preview so the Stop body can repaint the pane."""
     if "preview" not in fields:
         fields["preview"] = await previews.latest_preview_payload(db, session)
     return fields
 
 
 def _anchor_message_ids(compensation: dict[str, Any]) -> list[uuid.UUID]:
-    """message_ids from a persisted lease compensation anchor."""
     ids: list[uuid.UUID] = []
     raw = compensation.get("message_ids")
     if isinstance(raw, list):
@@ -52,12 +49,6 @@ async def _compensate_from_anchor(
     *,
     mode: str,
 ) -> None:
-    """Finish Stop compensation on behalf of a dead lease owner (ADR 0067 §2).
-
-    The anchor persisted at Tx1 carries everything the owner's own cancel
-    path would have used, keyed on the inner op kind — the same three
-    branches the local timeout fallback runs.
-    """
     if not compensation:
         return
     op_kind = compensation.get("kind")
@@ -102,10 +93,6 @@ async def _stop_foreign_owned(
     row: LeaseRowSnapshot,
     mode: str,
 ) -> dict[str, Any]:
-    """Stamp the cancel, wake the owner over the event transport, then wait
-    for release — taking over only after the row goes dead or the hard cap
-    hits (ADR 0067 §2). The stamp commits on its own session so the owner's
-    heartbeat sees it even when the pubsub wakeup is dropped."""
     sid = session.id
     await session_leases.request_cancel(None, sid, row.lease_id, mode)
     await db.rollback()
@@ -135,8 +122,6 @@ async def _cancel_run_driver(
     *,
     mode: str,
 ) -> dict[str, Any]:
-    """MCP Run holding the lease between inner turns — cancel the driver task
-    and wait for its release path (60s cap, then finish cleanup ourselves)."""
     sid = session.id
     owner_task = handle.task
     assert owner_task is not None
@@ -282,9 +267,6 @@ async def _reap_expired_lease(
     db: AsyncSession, sid: uuid.UUID, row: LeaseRowSnapshot | None
 ) -> LeaseRowSnapshot | None:
     if row is not None and row.expired:
-        # Dead lease — ADR 0066 crash semantics already left user_msg and
-        # parked flags consistent. Reap the row and follow the ordinary
-        # idle/parked path.
         await session_leases.takeover(db, sid, row.lease_id)
         return None
     return row

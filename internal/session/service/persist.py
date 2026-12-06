@@ -1,5 +1,4 @@
 # pyright: reportUnusedFunction=false
-"""Session service post-invoke persistence + SSE event assembly."""
 
 from __future__ import annotations
 
@@ -132,10 +131,7 @@ def _session_state_from_values(
         "chosen_persona": values.get("chosen_persona"),
         "image_format": values.get("image_format"),
         "chosen_image_format": values.get("chosen_image_format"),
-        # ADR 0047 — digest list hydrated this turn; resume paths without a
-        # fresh hydration fall back to the persisted digests.
         "attachments": values.get("attachments") or (session.state or {}).get("attachments") or [],
-        # ADR 0057 — rolling recap pair; folds older turns for agent context.
         "thread_summary": values.get("thread_summary") or "",
         "summary_upto": values.get("summary_upto") or 0,
         "awaiting_image_ok": parked_node == IMAGE_PARK_NODE,

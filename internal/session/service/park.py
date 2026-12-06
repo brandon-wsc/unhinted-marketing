@@ -1,5 +1,4 @@
 # pyright: reportUnusedFunction=false
-"""Session service park state: queries + LangGraph checkpoint re-park surgery."""
 
 from __future__ import annotations
 
@@ -38,7 +37,6 @@ async def graph_is_parked(session_id: uuid.UUID) -> bool:
 
 
 async def graph_parked_node(session_id: uuid.UUID) -> str | None:
-    """First node name the graph is parked before, or None."""
     session_graph = graph.get_session_graph()
     snapshot = await session_graph.aget_state(graph_state.session_config(session_id))
     nxt = snapshot.next or ()
@@ -46,10 +44,8 @@ async def graph_parked_node(session_id: uuid.UUID) -> str | None:
 
 
 ParkKind = Literal["image", "angle"]
-"""User-facing interrupt_before parks (ADR 0004 image OK, ADR 0028 angle pick)."""
 
 ParkState = Literal["image", "angle", "unknown"]
-"""session_park_kind result — 'unknown' = parked at a node we do not model."""
 
 _PARK_FLAG: dict[ParkKind, str] = {
     "image": "awaiting_image_ok",
@@ -70,7 +66,6 @@ _PARK_NOT_PARKED: dict[ParkKind, str] = {
 
 
 async def session_park_kind(session: Session) -> ParkState | None:
-    """Which interrupt the session waits on, or None when not parked."""
     state = session.state or {}
     if state.get("awaiting_image_ok"):
         return "image"
@@ -93,7 +88,6 @@ async def session_is_parked(session: Session) -> bool:
 
 
 async def _require_parked(session: Session, kind: ParkKind) -> None:
-    """Busy/parked guard shared by resume turn entry points."""
     if await session_leases.is_busy(session.id):
         raise SessionTurnConflict("busy", "Session turn already in progress")
     if await session_park_kind(session) != kind:
@@ -125,9 +119,7 @@ async def _repark_graph_at_interrupt(
     as_node: str,
     extra_values: dict[str, Any],
 ) -> None:
-    """After cancelling a resume, wipe the mid-run checkpoint and re-seat the park.
-
-    ``aupdate_state(..., as_node=...)`` re-runs the router that schedules the
+    """``aupdate_state(..., as_node=...)`` re-runs the router that schedules the
     interrupt node, which pauses again via ``interrupt_before``.
     """
     await _adelete_graph_thread(session.id)
@@ -140,10 +132,6 @@ async def _repark_graph_at_interrupt(
     try:
         await session_graph.aupdate_state(config, values, as_node=as_node)
     except Exception:
-        # audit-allow(ERR-03): the checkpoint was already deleted and the
-        # caller restores park flags in session.state — resume paths rebuild
-        # graph values from the DB regardless, so raising here would only
-        # roll back the cancel that already committed.
         logger.warning(
             "Failed to re-park graph at %s (session=%s)",
             as_node,
@@ -156,12 +144,6 @@ async def _repark_graph_at_image_interrupt(
     db: AsyncSession,
     session: Session,
 ) -> None:
-    """as_node=session_agent + agent_next=executor_image_gen re-seats the park.
-
-    ADR 0064: the image-plan vertex is gone — the whitelist router schedules
-    executor_image_gen from the agent's own conditional edge, which pauses
-    again via ``interrupt_before``. The plan is already in session state.
-    """
     await _repark_graph_at_interrupt(
         db,
         session,
@@ -178,13 +160,6 @@ async def _repark_graph_at_angle_gate(
     db: AsyncSession,
     session: Session,
 ) -> None:
-    """as_node="session_agent" with agent_next=angle_gate re-seats the park.
-
-    ADR 0064: the brainstormer vertex is gone — the whitelist router
-    schedules ``angle_gate`` from the agent's conditional edge, which pauses
-    again via ``interrupt_before``. Clearing the pick is still required so a
-    leftover match does not read as chosen on Retry.
-    """
     await _repark_graph_at_interrupt(
         db,
         session,
@@ -202,12 +177,6 @@ async def _discard_turn_state(
     pre_mode: str | None = None,
     accepted_revision: int | None = None,
 ) -> dict[str, Any] | None:
-    """Restore pre-turn session.state, delete turn messages, wipe graph thread.
-
-    Pending preview revisions written for an unexecuted image version are
-    removed so Discard shows the last accepted caption (ADR 0036). Returns
-    the surviving preview payload (or None when no draft row remains).
-    """
     session_event_bus.end_turn_progress(session.id)
     restored = graph_state.strip_discard_meta(pre_state)
     restored.update(_park_flag_data(None))
@@ -246,15 +215,6 @@ async def _interrupt_turn_state(
     entry: LeaseOp,
     user_msg: Any | None = None,
 ) -> None:
-    """Interrupt-mode cancel: keep the turn's messages (ADR 0035).
-
-    Unlike discard, nothing is deleted and ``session.state`` is left alone —
-    it is only written at end-of-turn, so it still holds pre-turn values.
-    Assistant output from completed graph nodes is salvaged via the last
-    checkpoint; mid-node streamed tokens are SSE-only and lost either way.
-    The graph thread is still wiped — the next turn rebuilds context from the
-    persisted transcript.
-    """
     session_event_bus.end_turn_progress(session.id)
     try:
         snapshot = await graph.get_session_graph().aget_state(graph_state.session_config(session.id))
@@ -294,7 +254,6 @@ async def _interrupt_turn_state(
 
 
 async def _repark_graph(db: AsyncSession, session: Session, kind: ParkKind) -> None:
-    """Re-seat the interrupt for `kind` (module-level fns stay patch points)."""
     if kind == "angle":
         await _repark_graph_at_angle_gate(db, session)
     elif kind == "image":
@@ -304,12 +263,10 @@ async def _repark_graph(db: AsyncSession, session: Session, kind: ParkKind) -> N
 
 
 def _park_flag_data(kind: ParkKind | None) -> dict[str, bool]:
-    """awaiting_* payload for turn.cancelled / stop responses."""
     return {flag: k == kind for k, flag in _PARK_FLAG.items()}
 
 
 def _session_park_flags(session: Session) -> dict[str, bool]:
-    """awaiting_* flags from session.state — for stop/cancelled responses."""
     state = session.state or {}
     return {flag: bool(state.get(flag)) for flag in _PARK_FLAG.values()}
 
@@ -322,7 +279,6 @@ async def _restore_parked_after_resume_cancel(
     message_ids: list[uuid.UUID],
     kind: ParkKind = "image",
 ) -> None:
-    """Cancel in-flight resume: keep draft/brief and re-show the parked CTA."""
     session_event_bus.end_turn_progress(session.id)
     restored = copy.deepcopy(parked_state)
     restored.update(_park_flag_data(kind))

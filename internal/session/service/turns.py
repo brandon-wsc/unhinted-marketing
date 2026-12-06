@@ -1,5 +1,3 @@
-"""Session service turn execution: message turns + image-park revise (ADR 0036)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,8 +18,9 @@ from internal.session.leases import (
     LeaseOp,
     session_leases,
 )
-from internal.session.service import attachments, invoke, park, persist, resume
-from internal.session.service.errors import SessionTurnConflict
+
+from . import attachments, invoke, park, persist, resume
+from .errors import SessionTurnConflict
 
 if TYPE_CHECKING:
     from internal.memory.models import Session, SessionMessage
@@ -188,8 +187,6 @@ async def _stage_message_turn(
     message_dicts = [{"role": m.role, "content": m.content} for m in existing]
     graph_input = graph_state.graph_values(session, message_dicts)
     if attachment_ids is not None:
-        # ADR 0047 §5/§13 — message turns hydrate digests fresh from the
-        # attachment_sessions join; this message's refs land join rows first.
         graph_input["attachments"] = await attachments._hydrate_session_attachments(
             db, session_id, referenced_ids=attachment_ids
         )
@@ -258,12 +255,6 @@ async def _finish_message_turn(
         message_dicts=message_dicts,
     )
     if hold_image_park and parked_node != IMAGE_PARK_NODE:
-        # ADR 0036: a typed send while image-parked must end back on the
-        # Discard | Execute park. A caption-only revise re-parks via
-        # reviewer → hold_locked_plan, but the agent can legitimately
-        # exit elsewhere (inline reply, ack_confirm), so the service —
-        # which owns the park — re-seats the interrupt rather than
-        # trusting the model.
         await park._repark_graph(db, session, "image")
         still_interrupted = True
         parked_node = IMAGE_PARK_NODE

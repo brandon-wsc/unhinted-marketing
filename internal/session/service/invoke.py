@@ -1,5 +1,4 @@
 # pyright: reportUnusedFunction=false
-"""Session service graph invoke: bundle scope, progress, provider-error salvage."""
 
 from __future__ import annotations
 
@@ -39,7 +38,6 @@ def _uses_cjk(text: str) -> bool:
 
 
 def _turn_failure_reply(user_content: str) -> str:
-    """User-facing copy when the graph dies for a non-LLM reason."""
     if _uses_cjk(user_content):
         return "呢輪處理失敗，請再試一次。"
     return "This turn failed. Please try again."
