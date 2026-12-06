@@ -244,3 +244,17 @@ def test_zone_tree_stays_clean():
         rel = path.relative_to(ROOT).as_posix()
         found.extend(check_source(path.read_text(encoding="utf-8"), rel))
     assert found == []
+
+
+def test_r2_repos_submodules_also_checked():
+    assert rules("from internal.memory.repos.products import upsert_product_row") == ["R2"]
+    assert rules("from internal.memory.repos.products import *") == ["R2"]
+    src = "from internal.memory.repos import products\nproducts.upsert_product_row(db)"
+    assert rules(src) == ["R2"]
+    src_import = "import internal.memory.repos.products as p\np.upsert_product_row(db)"
+    assert rules(src_import) == ["R2"]
+    src_attr = "from internal.memory import repos\nrepos.products.upsert_product_row(db)"
+    assert rules(src_attr) == ["R2"]
+    src_fqn = "import internal.memory.repos\ninternal.memory.repos.products.upsert_product_row(db)"
+    assert rules(src_fqn) == ["R2"]
+    assert findings("from internal.memory.repos.signals import upsert_signal") == []

@@ -160,6 +160,10 @@ def _is_banned_module(module: str) -> str | None:
     return None
 
 
+def _is_repos_module(module: str) -> bool:
+    return module == REPOS or module.startswith(REPOS + ".")
+
+
 def _dotted(node: ast.expr | None) -> str | None:
     """Dotted path of a Name/Attribute chain (``repos`` → 'repos',
     ``internal.memory.repos`` → 'internal.memory.repos')."""
@@ -223,8 +227,8 @@ class _Checker:
             banned = _is_banned_module(alias.name)
             if banned and not self.allowed(node.lineno):
                 self.add(node.lineno, "R1", f"import {alias.name} — {BANNED_MODULES[banned]}")
-            if alias.name == REPOS:
-                self.module_bindings[alias.asname or REPOS] = REPOS
+            if _is_repos_module(alias.name):
+                self.module_bindings[alias.asname or alias.name] = REPOS
             elif alias.name == SCHEMAS_TOOLS:
                 self.module_bindings[alias.asname or SCHEMAS_TOOLS] = SCHEMAS_TOOLS
 
@@ -252,7 +256,7 @@ class _Checker:
                     f"from {module or '<pkg>'} import {alias.name} — {BANNED_MODULES[banned]}",
                 )
             return
-        if module == REPOS:
+        if _is_repos_module(module):
             self._check_repos_name(node, alias, "repos")
         elif module == SCHEMAS_TOOLS:
             self._check_schema_name(node, alias, "schemas.tools")
@@ -280,13 +284,24 @@ class _Checker:
 
     # --- R2/R4 at call sites, R3 raw writes ---------------------------------
 
+    def _bound_module(self, receiver: str | None) -> str | None:
+        if not receiver:
+            return None
+        if receiver in self.module_bindings:
+            return self.module_bindings[receiver]
+        for alias, target in self.module_bindings.items():
+            if target == REPOS and receiver.startswith(alias + "."):
+                return REPOS
+        return None
+
     def check_call(self, node: ast.Call) -> None:
         func = node.func
         if not isinstance(func, ast.Attribute):
             return
         receiver = _dotted(func.value)
-        if receiver and receiver in self.module_bindings:
-            self._check_module_call(node, self.module_bindings[receiver], receiver, func.attr)
+        bound = self._bound_module(receiver)
+        if bound and receiver:
+            self._check_module_call(node, bound, receiver, func.attr)
             return
         self._check_db_call(node, receiver, func)
 
@@ -347,7 +362,7 @@ def _marked_above(lines: list[str], line_no: int, marked: Callable[[int], bool])
 
 
 def _flag_star_import(checker: _Checker, node: ast.ImportFrom, module: str) -> None:
-    if module in (REPOS, SCHEMAS_TOOLS) and not checker.allowed(node.lineno):
+    if (_is_repos_module(module) or module == SCHEMAS_TOOLS) and not checker.allowed(node.lineno):
         checker.add(
             node.lineno,
             "R2",
@@ -358,6 +373,8 @@ def _flag_star_import(checker: _Checker, node: ast.ImportFrom, module: str) -> N
 def _record_module_binding(bindings: dict[str, str], module: str, alias: ast.alias) -> None:
     if module == "internal.memory" and alias.name == "repos":
         bindings[alias.asname or "repos"] = REPOS
+    elif module == REPOS:
+        bindings[alias.asname or alias.name] = REPOS
     elif module == "schemas" and alias.name == "tools":
         bindings[alias.asname or "tools"] = SCHEMAS_TOOLS
 
