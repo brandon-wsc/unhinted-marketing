@@ -160,6 +160,10 @@ def _is_banned_module(module: str) -> str | None:
     return None
 
 
+def _is_repos_module(module: str) -> bool:
+    return module == REPOS or module.startswith(REPOS + ".")
+
+
 def _dotted(node: ast.expr | None) -> str | None:
     """Dotted path of a Name/Attribute chain (``repos`` → 'repos',
     ``internal.memory.repos`` → 'internal.memory.repos')."""
@@ -223,8 +227,8 @@ class _Checker:
             banned = _is_banned_module(alias.name)
             if banned and not self.allowed(node.lineno):
                 self.add(node.lineno, "R1", f"import {alias.name} — {BANNED_MODULES[banned]}")
-            if alias.name == REPOS:
-                self.module_bindings[alias.asname or REPOS] = REPOS
+            if _is_repos_module(alias.name):
+                self.module_bindings[alias.asname or alias.name] = REPOS
             elif alias.name == SCHEMAS_TOOLS:
                 self.module_bindings[alias.asname or SCHEMAS_TOOLS] = SCHEMAS_TOOLS
 
@@ -252,7 +256,7 @@ class _Checker:
                     f"from {module or '<pkg>'} import {alias.name} — {BANNED_MODULES[banned]}",
                 )
             return
-        if module == REPOS:
+        if _is_repos_module(module):
             self._check_repos_name(node, alias, "repos")
         elif module == SCHEMAS_TOOLS:
             self._check_schema_name(node, alias, "schemas.tools")
@@ -347,7 +351,7 @@ def _marked_above(lines: list[str], line_no: int, marked: Callable[[int], bool])
 
 
 def _flag_star_import(checker: _Checker, node: ast.ImportFrom, module: str) -> None:
-    if module in (REPOS, SCHEMAS_TOOLS) and not checker.allowed(node.lineno):
+    if (_is_repos_module(module) or module == SCHEMAS_TOOLS) and not checker.allowed(node.lineno):
         checker.add(
             node.lineno,
             "R2",
@@ -358,6 +362,8 @@ def _flag_star_import(checker: _Checker, node: ast.ImportFrom, module: str) -> N
 def _record_module_binding(bindings: dict[str, str], module: str, alias: ast.alias) -> None:
     if module == "internal.memory" and alias.name == "repos":
         bindings[alias.asname or "repos"] = REPOS
+    elif module == REPOS:
+        bindings[alias.asname or alias.name] = REPOS
     elif module == "schemas" and alias.name == "tools":
         bindings[alias.asname or "tools"] = SCHEMAS_TOOLS
 
