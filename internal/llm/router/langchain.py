@@ -286,11 +286,11 @@ def _lc_token_count(
     """
     try:
         return _lc_direct_token_count(chat, messages, text)
-    except NotImplementedError:
+    except (NotImplementedError, ImportError):
         logger.debug("lc message token count failed; per-content fallback", exc_info=True)
     try:
         return _lc_content_token_count(chat, messages, text)
-    except NotImplementedError:
+    except (NotImplementedError, ImportError):
         return None
 
 
