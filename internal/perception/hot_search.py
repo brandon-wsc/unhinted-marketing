@@ -1,5 +1,6 @@
 """Ingest HK hot search signals from Google Trends."""
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -46,14 +47,18 @@ def _trend_titles(pytrends: "TrendReq") -> list[str]:
     return titles
 
 
-async def fetch_google_trends_hk() -> list[dict]:
+def _fetch_hk_titles() -> list[str]:
     try:
         from pytrends.request import TrendReq
     except ImportError as exc:
         raise RuntimeError("pytrends is not installed") from exc
 
     pytrends = TrendReq(hl="zh-HK", tz=480, timeout=(10, 25))
-    titles = _trend_titles(pytrends)
+    return _trend_titles(pytrends)
+
+
+async def fetch_google_trends_hk() -> list[dict]:
+    titles = await asyncio.to_thread(_fetch_hk_titles)
     if not titles:
         raise RuntimeError("All Google Trends HK fetch methods failed")
 
