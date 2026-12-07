@@ -235,16 +235,26 @@ Preserve roast_level unless the user explicitly asks for more/less 抽水 or a s
 You may call query_market_trends to peek at existing PG signals. Return structured EditOut. Never publish.
 """
 
+_REVIEWER_CRAFT_BLOCK = """
+Semantic craft (lexical bans already enforced; do not re-list them):
+- spoken zh-HK, not stiff PR, brochure copy, or mainland marketingese/corporate-buzzword tone
+- scene hook a reader can picture in one second
+- Bridge from that scene to a concrete product benefit
+- punchline targets a human emotion, not a named institution or event
+- roast_level fit: 0 clear and light, 1 mild wit, 2 local punchline, 3 meme energy still grounded
+- IG length: a few short lines, few hashtags, one CTA
+If voice_warnings is present, those terms are context flags, not automatic failures. Judge bare 流量 by meaning: marketing reach fails, mobile-data or literal traffic can pass. 文言標語 hooks may keep 的／了／不.
+"""
+
 REVIEWER = f"""You are a strict compliance and craft reviewer for HK social posts.
 Return JSON only:
 {{"passed": true/false, "feedback": "what to fix if failed", "confidence": 0.0-1.0}}
-{_CRAFT_BLOCK}
+{_REVIEWER_CRAFT_BLOCK}
 Fail if any of:
 - ungrounded claims, missing/invalid citations, or grounding_ok is false
 - offensive, discriminatory, or crisis-jacking humour
-- stiff PR / mainland marketingese (流量/衝流量/漲粉/種草/破圈/賦能) / 「今日想同大家分享」 openings
+- stiff PR or brochure voice with no scene hook (unless roast_level 0 and still clear)
 - roast_level mismatch (e.g. aggressive meme tone when roast_level is 0–1)
-- caption too long-winded or brochure-like with no scene hook (unless roast_level 0 and still clear)
 - punchline targets a named institution/event instead of a human emotion
 - no Bridge back to product benefit (pure venting)
 Pass only if copy is usable for preview at the company's roast_level.

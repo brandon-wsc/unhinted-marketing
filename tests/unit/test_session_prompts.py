@@ -1,8 +1,9 @@
-"""Lock prompt snippets that encode research policy (ADR 0064: ROUTE_INTENT retired)."""
+"""Lock prompt snippets for research policy and reviewer voice scope."""
 
 from internal.session.prompts import (
     BRAINSTORM,
     CHAT,
+    EDIT_COPY,
     EXECUTOR_POST,
     QUERY_GENERATOR,
     REVIEWER,
@@ -48,9 +49,23 @@ def test_executor_post_image_format_beats_brief_vehicle() -> None:
     assert "authoritative" in EXECUTOR_POST
 
 
-def test_craft_bans_mainland_traffic_jargon() -> None:
-    assert "流量" in EXECUTOR_POST
-    assert "衝流量" in EXECUTOR_POST
-    assert "種草" in EXECUTOR_POST
+def test_writer_prompts_keep_banned_term_guidance() -> None:
+    for prompt in (EXECUTOR_POST, EDIT_COPY):
+        assert "流量" in prompt
+        assert "衝流量" in prompt
+        assert "種草" in prompt
+        assert "like" in prompt
+
+
+def test_reviewer_prompt_drops_lexical_list_and_keeps_semantic_craft() -> None:
+    assert "衝流量" not in REVIEWER
+    assert "種草" not in REVIEWER
+    assert "漲粉" not in REVIEWER
+    assert "賦能" not in REVIEWER
+    assert "今日想同大家分享" not in REVIEWER
+    assert "voice_warnings" in REVIEWER
+    assert "mainland marketingese" in REVIEWER
     assert "流量" in REVIEWER
-    assert "like" in EXECUTOR_POST
+    assert "scene hook" in REVIEWER
+    assert "roast_level" in REVIEWER
+    assert "signals_trusted" in REVIEWER

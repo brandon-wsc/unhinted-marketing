@@ -51,6 +51,8 @@ Must write in authentic **Hong Kong Traditional Chinese**, defaulting to the spo
 
 > **流量:** 大陸互聯網用語（曝光／reach）。HK 講 **like、follow、曝光、人氣、有人睇**. 實體擠擁用「人流」OK；唔好寫「衝流量」「做流量」「漲粉」.
 
+> **Machine enforcement:** unambiguous terms and company `forbidden_phrases` are hard-failed before the reviewer LLM ([ADR 0074](./adr/0074-deterministic-voice-lint-before-reviewer.md)). Context-sensitive items in this list (bare `流量`, `生態`/`沉浸式`/`拿捏`/`賽道`/`人設`/`吸粉`/`引流`/`粉絲`/`運營`, Mandarin syntax markers) stay warnings for reviewer judgment. This doc remains the craft source; the executable subset lives in `internal/session/voice.py`.
+
 > 註：以上**文言標語字**（行人止步、嚴禁、非禮勿視、小心地滑…）喺「地層 ③」用法唔受上述禁令限制——佢哋係**效果性標題／反差**，唔係公務書面語正文。禁令針對嘅係當正文用嘅硬梆梆公務腔。
 
 ### Preferred HK Phrasing

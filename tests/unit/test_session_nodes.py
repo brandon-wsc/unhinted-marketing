@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -192,6 +193,181 @@ async def test_reviewer_parse_miss_fails_closed(no_llm: None) -> None:
     assert "JSON" not in out["reviewer_feedback"]
     assert "parse" not in out["reviewer_feedback"].lower()
     assert out["reviewer_feedback"] == N.REVIEWER_PARSE_MISS_FEEDBACK
+
+
+def _capture_reviewer_llm(monkeypatch: pytest.MonkeyPatch):
+    calls: list[dict] = []
+
+    async def fake_complete_json(**kwargs):
+        calls.append(kwargs)
+        return ReviewOut(passed=True, feedback="", confidence=0.9).model_dump_json()
+
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    monkeypatch.setattr(N, "complete_json", fake_complete_json)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_reviewer_hard_banned_phrase_skips_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            review_attempts=1,
+            draft={
+                "caption": "幫品牌衝流量，種草破圈",
+                "hashtags": ["#曝光"],
+                "cta": "留言講吓",
+            },
+        )
+    )
+    assert calls == []
+    assert out["reviewer_passed"] is False
+    assert out["review_attempts"] == 1
+    assert set(out) == {"reviewer_passed", "reviewer_feedback", "review_attempts"}
+    assert "衝流量" in out["reviewer_feedback"]
+    assert "種草" in out["reviewer_feedback"]
+    assert "破圈" in out["reviewer_feedback"]
+    lowered = out["reviewer_feedback"].lower()
+    assert "lint" not in lowered
+    assert "reviewer" not in lowered
+
+
+@pytest.mark.asyncio
+async def test_reviewer_company_forbidden_phrase_skips_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            review_attempts=0,
+            voice_pack={"forbidden_phrases": ["獨家優惠"]},
+            draft={"caption": "今期獨家優惠", "hashtags": [], "cta": "撳 link"},
+        )
+    )
+    assert calls == []
+    assert out["reviewer_passed"] is False
+    assert out["review_attempts"] == 0
+    assert "獨家優惠" in out["reviewer_feedback"]
+
+
+@pytest.mark.asyncio
+async def test_reviewer_bare_traffic_warning_still_calls_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            draft={"caption": "用好多流量先睇到條片", "hashtags": [], "cta": ""},
+        )
+    )
+    assert len(calls) == 1
+    payload = json.loads(calls[0]["user"])
+    warnings = payload["voice_warnings"]
+    assert any(item["term"] == "流量" and item["field"] == "caption" for item in warnings)
+    assert out["reviewer_passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_reviewer_crowd_does_not_warn_on_bare_traffic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            draft={"caption": "出面人流好密", "hashtags": ["#人流量"], "cta": "嚟睇吓"},
+        )
+    )
+    assert len(calls) == 1
+    payload = json.loads(calls[0]["user"])
+    assert "voice_warnings" not in payload
+
+
+@pytest.mark.asyncio
+async def test_reviewer_boost_traffic_is_one_hard_hit_without_bare_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            draft={"caption": "今次想衝流量", "hashtags": [], "cta": ""},
+        )
+    )
+    assert calls == []
+    assert out["reviewer_feedback"].count("衝流量") == 1
+    assert "禁用字詞「流量」" not in out["reviewer_feedback"]
+
+
+@pytest.mark.asyncio
+async def test_reviewer_ignores_banned_text_outside_canonical_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            brief={"summary": "種草破圈"},
+            draft={
+                "caption": "茶餐廳收碟",
+                "hashtags": ["#打工仔"],
+                "cta": "留言講吓",
+                "strategy_thought": "幫品牌衝流量",
+                "image_prompt": "種草",
+            },
+        )
+    )
+    assert len(calls) == 1
+    assert out["reviewer_passed"] is True
+    assert "voice_warnings" not in json.loads(calls[0]["user"])
+
+
+@pytest.mark.asyncio
+async def test_reviewer_canonical_surfaces_all_hard_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            draft={
+                "caption": "茶餐廳收碟",
+                "hashtags": ["#衝流量"],
+                "cta": "即刻種草",
+            },
+        )
+    )
+    assert calls == []
+    assert out["reviewer_passed"] is False
+    assert "衝流量" in out["reviewer_feedback"]
+    assert "種草" in out["reviewer_feedback"]
+
+
+@pytest.mark.asyncio
+async def test_reviewer_clean_draft_payload_omits_voice_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            voice_pack={"forbidden_phrases": ["獨家優惠"], "roast_level": 1},
+            draft={"caption": "茶餐廳收碟", "hashtags": ["#打工仔"], "cta": "留言講吓"},
+        )
+    )
+    assert len(calls) == 1
+    payload = json.loads(calls[0]["user"])
+    assert "voice_warnings" not in payload
+    assert "forbidden_phrases" not in payload["voice_pack"]
+    assert payload["voice_pack"]["roast_level"] == 1
+    assert "draft" in payload
+    assert out["reviewer_passed"] is True
+    assert out["review_attempts"] == 0
 
 
 @pytest.mark.asyncio

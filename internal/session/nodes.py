@@ -51,7 +51,10 @@ from internal.session.tiers import NODE_MODEL_TIERS
 from internal.session.trace import record_node_step
 from internal.session.voice import (
     pick_active_persona,
+    scan_draft_voice,
+    voice_lint_feedback,
     voice_pack,
+    voice_warning_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -688,17 +691,34 @@ async def reviewer(state: SessionState) -> dict[str, Any]:
             "review_attempts": attempts,
         }
 
-    payload = {
+    pack = _voice_pack(state)
+    voice = scan_draft_voice(
+        state.get("draft") or {},
+        company_forbidden=pack.get("forbidden_phrases") or [],
+    )
+    if voice.hard_hits:
+        return {
+            "reviewer_passed": False,
+            "reviewer_feedback": voice_lint_feedback(voice.hard_hits),
+            "review_attempts": attempts,
+        }
+
+    review_pack = dict(pack)
+    review_pack.pop("forbidden_phrases", None)
+    payload: dict[str, Any] = {
         "draft": state.get("draft") or {},
         "brief": state.get("brief") or {},
         "company": _slim_company(state),
-        "voice_pack": _voice_pack(state),
+        "voice_pack": review_pack,
         "primary_product": state.get("primary_product"),
         "source_signal_ids": state.get("source_signal_ids") or [],
         "signals_trusted": _signals_trusted(state),
         "grounding_ok": state.get("grounding_ok", True),
         "mode": state.get("mode"),
     }
+    warnings = voice_warning_payload(voice.warnings)
+    if warnings:
+        payload["voice_warnings"] = warnings
     parsed = await _parse_llm_json(
         NODE_MODEL_TIERS["reviewer"] or ModelTier.STRONG,
         prompts.REVIEWER,

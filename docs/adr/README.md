@@ -76,6 +76,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0071](./0071-cloud-email-verification.md) | Cloud email verification before session issuance | Accepted |
 | [0072](./0072-job-completion-commit-ordering.md) | Job completion commit ordering | Accepted (refined by 0073) |
 | [0073](./0073-durable-job-ledger.md) | Durable job ledger | Accepted |
+| [0074](./0074-deterministic-voice-lint-before-reviewer.md) | Deterministic voice lint before reviewer | Accepted |
 
 ## Format
 
