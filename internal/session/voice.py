@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+import unicodedata
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
 
 # Default when company.profile.roast_level is missing or invalid.
 DEFAULT_ROAST_LEVEL = 1
@@ -138,6 +141,305 @@ def audience_catalog_from_entities(personas: list[Any]) -> list[dict[str, str]]:
             )
         )
     return out
+
+
+VoiceField = Literal["caption", "hashtags", "cta"]
+VoiceSeverity = Literal["hard", "warning"]
+VoiceSource = Literal["platform", "company"]
+
+_VOICE_FIELDS: tuple[VoiceField, ...] = ("caption", "hashtags", "cta")
+_MAX_COMPANY_PHRASE_CHARS = 80
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceLintRule:
+    rule_id: str
+    canonical: str
+    variants: tuple[str, ...]
+    severity: VoiceSeverity
+    replacement_hint: str
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceLintHit:
+    rule_id: str
+    field: VoiceField
+    phrase: str
+    matched: str
+    source: VoiceSource
+    replacement_hint: str
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceLintResult:
+    hard_hits: tuple[VoiceLintHit, ...] = ()
+    warnings: tuple[VoiceLintHit, ...] = ()
+
+
+# ADR 0074: hard only when the phrase needs no semantic interpretation.
+# Simplified variants are enumerated so a zh-CN spelling cannot bypass the gate.
+_PLATFORM_VOICE_RULES: tuple[VoiceLintRule, ...] = (
+    VoiceLintRule("platform.empower", "賦能", ("賦能", "赋能"), "hard", "寫出具體幫助或效果"),
+    VoiceLintRule("platform.closed_loop", "閉環", ("閉環", "闭环"), "hard", "寫出具體流程"),
+    VoiceLintRule("platform.mutual_rush", "雙向奔赴", ("雙向奔赴", "双向奔赴"), "hard", "寫出人同品牌點樣相遇"),
+    VoiceLintRule("platform.deep_link", "深度鏈接", ("深度鏈接", "深度链接"), "hard", "用連結 / deep link / 直接連到"),
+    VoiceLintRule("platform.lever", "抓手", ("抓手",), "hard", "寫出實際切入點"),
+    VoiceLintRule("platform.boost_traffic", "衝流量", ("衝流量", "冲流量"), "hard", "用曝光 / 人氣 / like / follow"),
+    VoiceLintRule("platform.make_traffic", "做流量", ("做流量",), "hard", "用做內容 / 增加曝光"),
+    VoiceLintRule("platform.grow_fans", "漲粉", ("漲粉", "涨粉"), "hard", "用多啲 fans / follow"),
+    VoiceLintRule("platform.seed", "種草", ("種草", "种草"), "hard", "用推薦 / 令人想試"),
+    VoiceLintRule("platform.break_circle", "破圈", ("破圈",), "hard", "用接觸新客群"),
+    VoiceLintRule("platform.out_circle", "出圈", ("出圈",), "hard", "用傳開去 / 更多人識"),
+    VoiceLintRule("platform.private_domain", "私域", ("私域",), "hard", "寫明 channel，例如 IG DM / WhatsApp"),
+    VoiceLintRule("platform.public_domain", "公域", ("公域",), "hard", "寫明公開平台"),
+    VoiceLintRule("platform.sell_goods", "帶貨", ("帶貨", "带货"), "hard", "用推產品 / sell"),
+    VoiceLintRule("platform.hit_product", "爆款", ("爆款",), "hard", "用熱賣 / 好多人買"),
+    VoiceLintRule("platform.pr_share", "今日想同大家分享", ("今日想同大家分享",), "hard", "用一個生活畫面開頭"),
+    VoiceLintRule("platform.pr_debut", "驚喜登場", ("驚喜登場",), "hard", "直接講出場景"),
+    VoiceLintRule("platform.pr_ready", "大家準備好未", ("大家準備好未",), "hard", "用一個生活畫面開頭"),
+    VoiceLintRule("platform.traffic", "流量", ("流量",), "warning", "如果指曝光，用 like / follow / 曝光 / 人氣；指 data 用量可保留"),
+    VoiceLintRule("platform.ecosystem", "生態", ("生態", "生态"), "warning", "如果係 corporate buzzword，寫出具體關係；字面生態可保留"),
+    VoiceLintRule("platform.immersive", "沉浸式", ("沉浸式",), "warning", "用代入感 / immersive 等自然講法"),
+    VoiceLintRule("platform.handle", "拿捏", ("拿捏",), "warning", "用掌握 / 搞掂 / 控制等自然講法"),
+    VoiceLintRule("platform.track", "賽道", ("賽道", "赛道"), "warning", "用市場 / 類別 / 方向"),
+    VoiceLintRule("platform.persona", "人設", ("人設", "人设"), "warning", "用形象 / character / 性格設定"),
+    VoiceLintRule("platform.attract_fans", "吸粉", ("吸粉",), "warning", "用吸引 fans / follow"),
+    VoiceLintRule("platform.funnel", "引流", ("引流",), "warning", "寫明點樣帶人入嚟，例如 click link / DM"),
+    VoiceLintRule("platform.fans", "粉絲", ("粉絲", "粉丝"), "warning", "用 fans"),
+    VoiceLintRule("platform.ops", "運營", ("運營", "运营"), "warning", "用打理 / 營運"),
+    VoiceLintRule("platform.zhe", "這", ("這", "这"), "warning", "口語用呢"),
+    VoiceLintRule("platform.women", "我們", ("我們", "我们"), "warning", "口語用我哋"),
+    VoiceLintRule("platform.de", "的", ("的",), "warning", "口語用嘅；文言標語可保留"),
+    VoiceLintRule("platform.le", "了", ("了",), "warning", "口語用咗 / 啦；文言標語可保留"),
+    VoiceLintRule("platform.meiyou", "沒有", ("沒有", "没有"), "warning", "口語用冇"),
+    VoiceLintRule("platform.bu", "不", ("不",), "warning", "口語用唔；文言標語可保留"),
+)
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+@dataclass(frozen=True, slots=True)
+class _Needle:
+    folded: str
+    display: str
+    rule_id: str
+    phrase: str
+    severity: VoiceSeverity
+    source: VoiceSource
+    replacement_hint: str
+
+
+def _platform_needles() -> tuple[_Needle, ...]:
+    needles: list[_Needle] = []
+    for rule in _PLATFORM_VOICE_RULES:
+        for variant in rule.variants:
+            folded = _fold(variant)
+            if not folded:
+                continue
+            needles.append(
+                _Needle(
+                    folded,
+                    variant,
+                    rule.rule_id,
+                    rule.canonical,
+                    rule.severity,
+                    "platform",
+                    rule.replacement_hint,
+                )
+            )
+    return tuple(needles)
+
+
+_PLATFORM_NEEDLES = _platform_needles()
+# 人流 / 人流量 are physical-crowd words; the embedded 流量 is not a marketing warning.
+_TRAFFIC_SHIELDS = tuple(sorted({_fold("人流"), _fold("人流量")}, key=len, reverse=True))
+
+
+def _company_needles(company_forbidden: Iterable[str]) -> tuple[_Needle, ...]:
+    needles: list[_Needle] = []
+    seen: set[str] = set()
+    count = 0
+    for raw in company_forbidden:
+        phrase = raw.strip()[:_MAX_COMPANY_PHRASE_CHARS]
+        folded = _fold(phrase)
+        if not folded or folded in seen:
+            continue
+        seen.add(folded)
+        count += 1
+        if count > MAX_FORBIDDEN_PHRASES:
+            break
+        needles.append(
+            _Needle(
+                folded,
+                phrase,
+                "company.forbidden",
+                phrase,
+                "hard",
+                "company",
+                "呢個係品牌禁用字，換個講法",
+            )
+        )
+    return tuple(needles)
+
+
+def _hashtag_surfaces(raw: Any) -> list[tuple[VoiceField, str]]:
+    if not isinstance(raw, list):
+        return []
+    return [("hashtags", item) for item in raw if isinstance(item, str) and item.strip()]
+
+
+def _surfaces(draft: Mapping[str, Any]) -> list[tuple[VoiceField, str]]:
+    surfaces: list[tuple[VoiceField, str]] = []
+    caption = draft.get("caption")
+    if isinstance(caption, str) and caption.strip():
+        surfaces.append(("caption", caption))
+    surfaces.extend(_hashtag_surfaces(draft.get("hashtags")))
+    cta = draft.get("cta")
+    if isinstance(cta, str) and cta.strip():
+        surfaces.append(("cta", cta))
+    return surfaces
+
+
+def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start < stop and end > begin for begin, stop in spans)
+
+
+def _shielded(folded: str, start: int, end: int) -> bool:
+    for shield in _TRAFFIC_SHIELDS:
+        offset = 0
+        while True:
+            at = folded.find(shield, offset)
+            if at < 0:
+                break
+            if at <= start and end <= at + len(shield):
+                return True
+            offset = at + 1
+    return False
+
+
+def _locate(folded: str, needles: Sequence[_Needle]) -> list[tuple[int, int, _Needle, str]]:
+    found: list[tuple[int, int, _Needle, str]] = []
+    for needle in needles:
+        start = 0
+        while True:
+            idx = folded.find(needle.folded, start)
+            if idx < 0:
+                break
+            found.append((idx, idx + len(needle.folded), needle, needle.display))
+            start = idx + 1
+    found.sort(
+        key=lambda item: (
+            item[0],
+            -(item[1] - item[0]),
+            item[2].severity != "hard",
+            item[2].source != "company",
+        )
+    )
+    return found
+
+
+def _accept_hit(
+    field: VoiceField,
+    folded: str,
+    found: Sequence[tuple[int, int, _Needle, str]],
+) -> tuple[list[VoiceLintHit], list[VoiceLintHit]]:
+    hard: list[VoiceLintHit] = []
+    warnings: list[VoiceLintHit] = []
+    occupied: list[tuple[int, int]] = []
+    seen: set[tuple[str, str]] = set()
+    for start, end, needle, matched in found:
+        shielded = needle.rule_id == "platform.traffic" and _shielded(folded, start, end)
+        if shielded or _overlaps(start, end, occupied):
+            continue
+        key = (needle.rule_id, needle.phrase)
+        occupied.append((start, end))
+        if key in seen:
+            continue
+        seen.add(key)
+        hit = VoiceLintHit(
+            needle.rule_id,
+            field,
+            needle.phrase,
+            matched,
+            needle.source,
+            needle.replacement_hint,
+        )
+        (hard if needle.severity == "hard" else warnings).append(hit)
+    return hard, warnings
+
+
+def scan_draft_voice(
+    draft: Mapping[str, Any] | None,
+    *,
+    company_forbidden: Iterable[str] = (),
+) -> VoiceLintResult:
+    """Scan canonical caption / hashtags / cta. Missing fields are ignored."""
+    if not isinstance(draft, Mapping):
+        return VoiceLintResult()
+    needles = (*_company_needles(company_forbidden), *_PLATFORM_NEEDLES)
+    hard: list[VoiceLintHit] = []
+    warnings: list[VoiceLintHit] = []
+    for field, text in _surfaces(draft):
+        folded = _fold(text)
+        field_hard, field_warnings = _accept_hit(field, folded, _locate(folded, needles))
+        hard.extend(field_hard)
+        warnings.extend(field_warnings)
+    return VoiceLintResult(tuple(hard), tuple(warnings))
+
+
+def _quote(phrase: str, bucket: list[str]) -> None:
+    label = f"「{phrase}」"
+    if label not in bucket:
+        bucket.append(label)
+
+
+def _field_clause(field: VoiceField, labels: list[str], *, company: bool) -> str:
+    kind = "品牌禁用字詞" if company else "禁用字詞"
+    return f"{field} 用咗{kind}{'、'.join(labels)}"
+
+
+def voice_lint_feedback(hard_hits: Sequence[VoiceLintHit]) -> str:
+    """Edit note for a hard fail. Must not say lint or reviewer."""
+    if not hard_hits:
+        message = "voice check feedback needs at least one hit"
+        raise ValueError(message)
+    platform = {field: [] for field in _VOICE_FIELDS}
+    company = {field: [] for field in _VOICE_FIELDS}
+    for hit in hard_hits:
+        _quote(hit.phrase, company[hit.field] if hit.source == "company" else platform[hit.field])
+    parts = [
+        _field_clause(field, platform[field], company=False)
+        for field in _VOICE_FIELDS
+        if platform[field]
+    ]
+    parts.extend(
+        _field_clause(field, company[field], company=True)
+        for field in _VOICE_FIELDS
+        if company[field]
+    )
+    detail = "；".join(parts)
+    return f"Voice check failed: {detail}。改用港式社交媒體講法，例如 like、follow、曝光、人氣。"
+
+
+def voice_warning_payload(warnings: Sequence[VoiceLintHit]) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for hit in warnings:
+        key = (hit.rule_id, hit.field, hit.phrase)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(
+            {
+                "rule": hit.rule_id,
+                "term": hit.phrase,
+                "field": hit.field,
+                "hint": hit.replacement_hint,
+            }
+        )
+    return rows
 
 
 def pick_active_persona(
