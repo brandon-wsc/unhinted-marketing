@@ -1,7 +1,7 @@
 # ADR 0074: Deterministic voice lint before reviewer
 
 - **Status:** Accepted
-- **Date:** 2026-12-01
+- **Date:** 2026-12-07
 - **Related:** [ADR 0001](./0001-preview-canonical-draft.md), [ADR 0005](./0005-platform-levels-and-llm-records.md), [VOICE.md](../VOICE.md)
 
 ## Context
@@ -20,7 +20,7 @@ There is no `voice_lint` graph vertex, no new route, and no checkpoint field. Th
 
 ### 2. Canonical draft copy only
 
-The scan reads `caption`, string items in `hashtags`, and `cta`. It ignores brief, strategy, signals, product metadata, company names, image prompts, and user input. Missing or malformed fields are ignored. Matching is a literal substring after Unicode NFC and casefold. Variants are enumerated; company phrases are never regexes. A longer hard hit suppresses an overlapping bare warning, so `衝流量` does not also warn on `流量`, and `人流` / `人流量` do not warn on bare `流量`.
+The scan reads `caption`, string items in `hashtags`, and `cta`. It ignores brief, strategy, signals, product metadata, company names, image prompts, and user input. Missing or malformed fields are ignored. Matching is a literal substring after Unicode NFC and casefold. Variants are enumerated; company phrases are never regexes. A company phrase that begins or ends with an ASCII alphanumeric character requires the adjacent text character, when present, not to be ASCII alphanumeric, so `sale` does not match inside `wholesale`. CJK phrases remain substring matches. A longer hard hit suppresses an overlapping bare warning, so `衝流量` does not also warn on `流量`, and `人流` / `人流量` do not warn on bare `流量`.
 
 ### 3. Conservative hard / warning split
 
@@ -48,6 +48,8 @@ A company phrase is an explicit owner ban, so it is hard even when the same surf
 ### 5. No persisted scan state
 
 Hard evidence is the `reviewer_feedback` string. Warnings are ephemeral reviewer-payload data (`voice_warnings`, omitted when empty). They are not written to `SessionState`, checkpoints, the database, or SSE. Node output stays automatically recorded by `agent_progress`. Feedback must not say `lint` or `reviewer`, because `review_exhausted` can surface it in the chat.
+
+`voice_pack.forbidden_phrases` is input to the scanner but is removed from the copy sent to the reviewer LLM. Exact owner bans have already been enforced deterministically, so carrying them in the semantic payload only burns tokens.
 
 ### 6. Reviewer prompt split from writer craft
 

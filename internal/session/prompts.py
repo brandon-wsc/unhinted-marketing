@@ -237,7 +237,7 @@ You may call query_market_trends to peek at existing PG signals. Return structur
 
 _REVIEWER_CRAFT_BLOCK = """
 Semantic craft (lexical bans already enforced; do not re-list them):
-- spoken zh-HK, not stiff PR or brochure copy
+- spoken zh-HK, not stiff PR, brochure copy, or mainland marketingese/corporate-buzzword tone
 - scene hook a reader can picture in one second
 - Bridge from that scene to a concrete product benefit
 - punchline targets a human emotion, not a named institution or event

@@ -356,12 +356,15 @@ async def test_reviewer_clean_draft_payload_omits_voice_warnings(
     out = await N.reviewer(
         _base_state(
             grounding_ok=True,
+            voice_pack={"forbidden_phrases": ["獨家優惠"], "roast_level": 1},
             draft={"caption": "茶餐廳收碟", "hashtags": ["#打工仔"], "cta": "留言講吓"},
         )
     )
     assert len(calls) == 1
     payload = json.loads(calls[0]["user"])
     assert "voice_warnings" not in payload
+    assert "forbidden_phrases" not in payload["voice_pack"]
+    assert payload["voice_pack"]["roast_level"] == 1
     assert "draft" in payload
     assert out["reviewer_passed"] is True
     assert out["review_attempts"] == 0

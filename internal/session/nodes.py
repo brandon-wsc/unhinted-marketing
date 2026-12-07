@@ -691,9 +691,10 @@ async def reviewer(state: SessionState) -> dict[str, Any]:
             "review_attempts": attempts,
         }
 
+    pack = _voice_pack(state)
     voice = scan_draft_voice(
         state.get("draft") or {},
-        company_forbidden=_voice_pack(state).get("forbidden_phrases") or [],
+        company_forbidden=pack.get("forbidden_phrases") or [],
     )
     if voice.hard_hits:
         return {
@@ -702,11 +703,13 @@ async def reviewer(state: SessionState) -> dict[str, Any]:
             "review_attempts": attempts,
         }
 
+    review_pack = dict(pack)
+    review_pack.pop("forbidden_phrases", None)
     payload: dict[str, Any] = {
         "draft": state.get("draft") or {},
         "brief": state.get("brief") or {},
         "company": _slim_company(state),
-        "voice_pack": _voice_pack(state),
+        "voice_pack": review_pack,
         "primary_product": state.get("primary_product"),
         "source_signal_ids": state.get("source_signal_ids") or [],
         "signals_trusted": _signals_trusted(state),

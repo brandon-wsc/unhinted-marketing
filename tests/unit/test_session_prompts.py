@@ -64,6 +64,7 @@ def test_reviewer_prompt_drops_lexical_list_and_keeps_semantic_craft() -> None:
     assert "賦能" not in REVIEWER
     assert "今日想同大家分享" not in REVIEWER
     assert "voice_warnings" in REVIEWER
+    assert "mainland marketingese" in REVIEWER
     assert "流量" in REVIEWER
     assert "scene hook" in REVIEWER
     assert "roast_level" in REVIEWER

@@ -340,6 +340,22 @@ def _locate(folded: str, needles: Sequence[_Needle]) -> list[tuple[int, int, _Ne
     return found
 
 
+def _ascii_alnum(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def _company_boundary_ok(folded: str, start: int, end: int, needle: _Needle) -> bool:
+    if needle.source != "company":
+        return True
+    if _ascii_alnum(needle.folded[0]) and start > 0 and _ascii_alnum(folded[start - 1]):
+        return False
+    return not (
+        _ascii_alnum(needle.folded[-1])
+        and end < len(folded)
+        and _ascii_alnum(folded[end])
+    )
+
+
 def _accept_hit(
     field: VoiceField,
     folded: str,
@@ -350,6 +366,8 @@ def _accept_hit(
     occupied: list[tuple[int, int]] = []
     seen: set[tuple[str, str]] = set()
     for start, end, needle, matched in found:
+        if not _company_boundary_ok(folded, start, end, needle):
+            continue
         shielded = needle.rule_id == "platform.traffic" and _shielded(folded, start, end)
         if shielded or _overlaps(start, end, occupied):
             continue

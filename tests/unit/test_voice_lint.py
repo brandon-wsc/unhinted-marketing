@@ -47,6 +47,13 @@ def test_company_forbidden_phrase_is_hard_and_casefolded() -> None:
     assert hit.matched.casefold() == "sale"
 
 
+def test_company_latin_phrase_does_not_match_inside_a_word() -> None:
+    wholesale = scan_draft_voice({"caption": "wholesale only"}, company_forbidden=["sale"])
+    assert wholesale.hard_hits == ()
+    direct = scan_draft_voice({"caption": "sale!"}, company_forbidden=["sale"])
+    assert len(direct.hard_hits) == 1
+
+
 def test_bare_traffic_warns_but_crowd_does_not() -> None:
     warned = scan_draft_voice({"caption": "用好多流量"})
     assert _fields(warned, hard=False) == [("caption", "流量", "流量")]
