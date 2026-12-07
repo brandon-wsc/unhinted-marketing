@@ -255,10 +255,13 @@ _PLATFORM_NEEDLES = _platform_needles()
 _TRAFFIC_SHIELDS = tuple(sorted({_fold("人流"), _fold("人流量")}, key=len, reverse=True))
 
 
-def _company_needles(company_forbidden: Iterable[str]) -> tuple[_Needle, ...]:
+def _company_needles(company_forbidden: Iterable[Any] | str) -> tuple[_Needle, ...]:
+    entries = (company_forbidden,) if isinstance(company_forbidden, str) else company_forbidden
     needles: list[_Needle] = []
     seen: set[str] = set()
-    for raw in company_forbidden:
+    for raw in entries:
+        if not isinstance(raw, str):
+            continue
         phrase = raw.strip()
         folded = _fold(phrase)
         if not folded or folded in seen:
@@ -421,7 +424,7 @@ def _accept_hit(
 def scan_draft_voice(
     draft: Mapping[str, Any] | None,
     *,
-    company_forbidden: Iterable[str] = (),
+    company_forbidden: Iterable[Any] | str = (),
 ) -> VoiceLintResult:
     """Scan canonical caption / hashtags / cta. Missing fields are ignored."""
     if not isinstance(draft, Mapping):
@@ -482,7 +485,7 @@ def voice_warning_payload(warnings: Sequence[VoiceLintHit]) -> list[dict[str, st
         rows.append(
             {
                 "rule": hit.rule_id,
-                "term": hit.phrase,
+                "term": hit.matched_variant,
                 "field": hit.field,
                 "hint": hit.replacement_hint,
             }

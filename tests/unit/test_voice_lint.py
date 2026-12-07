@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from internal.session.voice import scan_draft_voice, voice_lint_feedback
+from internal.session.voice import scan_draft_voice, voice_lint_feedback, voice_warning_payload
 
 
 def _fields(result, *, hard: bool) -> list[tuple[str, str, str]]:
@@ -112,6 +112,22 @@ def test_noncanonical_and_malformed_fields_are_ignored() -> None:
     assert result.hard_hits == ()
     assert result.warnings == ()
     assert scan_draft_voice(None).hard_hits == ()
+
+
+def test_malformed_company_entries_are_safe() -> None:
+    result = scan_draft_voice(
+        {"caption": "abc!"},
+        company_forbidden=["abc", None, 12],
+    )
+    assert len(result.hard_hits) == 1
+    singleton = scan_draft_voice({"caption": "abc!"}, company_forbidden="abc")
+    assert len(singleton.hard_hits) == 1
+
+
+def test_warning_payload_names_matched_variant() -> None:
+    result = scan_draft_voice({"caption": "呢啲粉丝好支持"})
+    payload = voice_warning_payload(result.warnings)
+    assert any(item["term"] == "粉丝" for item in payload)
 
 
 def test_warning_terms_do_not_hard_fail() -> None:
