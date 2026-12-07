@@ -375,10 +375,12 @@ def _hard_hits(
     for match in matches:
         start, end, needle, _matched = match
         key = (needle.rule_id, needle.phrase)
-        if needle.severity != "hard" or key in seen:
+        if needle.severity != "hard":
+            continue
+        spans.append((start, end))
+        if key in seen:
             continue
         seen.add(key)
-        spans.append((start, end))
         hits.append(_voice_hit(field, match))
     return hits, spans
 

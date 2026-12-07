@@ -99,6 +99,12 @@ def test_specific_hard_hit_suppresses_overlapping_bare_warning() -> None:
     assert result.warnings == ()
 
 
+def test_repeated_hard_hit_still_suppresses_overlapping_warning() -> None:
+    result = scan_draft_voice({"caption": "衝流量，衝流量"})
+    assert len(result.hard_hits) == 1
+    assert result.warnings == ()
+
+
 def test_noncanonical_and_malformed_fields_are_ignored() -> None:
     result = scan_draft_voice(
         {
