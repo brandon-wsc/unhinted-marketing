@@ -148,7 +148,6 @@ VoiceSeverity = Literal["hard", "warning"]
 VoiceSource = Literal["platform", "company"]
 
 _VOICE_FIELDS: tuple[VoiceField, ...] = ("caption", "hashtags", "cta")
-_MAX_COMPANY_PHRASE_CHARS = 80
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +164,7 @@ class VoiceLintHit:
     rule_id: str
     field: VoiceField
     phrase: str
-    matched: str
+    matched_variant: str
     source: VoiceSource
     replacement_hint: str
 
@@ -177,7 +176,6 @@ class VoiceLintResult:
 
 
 # ADR 0074: hard only when the phrase needs no semantic interpretation.
-# Simplified variants are enumerated so a zh-CN spelling cannot bypass the gate.
 _PLATFORM_VOICE_RULES: tuple[VoiceLintRule, ...] = (
     VoiceLintRule("platform.empower", "賦能", ("賦能", "赋能"), "hard", "寫出具體幫助或效果"),
     VoiceLintRule("platform.closed_loop", "閉環", ("閉環", "闭环"), "hard", "寫出具體流程"),
@@ -195,8 +193,8 @@ _PLATFORM_VOICE_RULES: tuple[VoiceLintRule, ...] = (
     VoiceLintRule("platform.sell_goods", "帶貨", ("帶貨", "带货"), "hard", "用推產品 / sell"),
     VoiceLintRule("platform.hit_product", "爆款", ("爆款",), "hard", "用熱賣 / 好多人買"),
     VoiceLintRule("platform.pr_share", "今日想同大家分享", ("今日想同大家分享",), "hard", "用一個生活畫面開頭"),
-    VoiceLintRule("platform.pr_debut", "驚喜登場", ("驚喜登場",), "hard", "直接講出場景"),
-    VoiceLintRule("platform.pr_ready", "大家準備好未", ("大家準備好未",), "hard", "用一個生活畫面開頭"),
+    VoiceLintRule("platform.pr_debut", "驚喜登場", ("驚喜登場", "惊喜登场"), "hard", "直接講出場景"),
+    VoiceLintRule("platform.pr_ready", "大家準備好未", ("大家準備好未", "大家准备好未"), "hard", "用一個生活畫面開頭"),
     VoiceLintRule("platform.traffic", "流量", ("流量",), "warning", "如果指曝光，用 like / follow / 曝光 / 人氣；指 data 用量可保留"),
     VoiceLintRule("platform.ecosystem", "生態", ("生態", "生态"), "warning", "如果係 corporate buzzword，寫出具體關係；字面生態可保留"),
     VoiceLintRule("platform.immersive", "沉浸式", ("沉浸式",), "warning", "用代入感 / immersive 等自然講法"),
@@ -260,16 +258,12 @@ _TRAFFIC_SHIELDS = tuple(sorted({_fold("人流"), _fold("人流量")}, key=len, 
 def _company_needles(company_forbidden: Iterable[str]) -> tuple[_Needle, ...]:
     needles: list[_Needle] = []
     seen: set[str] = set()
-    count = 0
     for raw in company_forbidden:
-        phrase = raw.strip()[:_MAX_COMPANY_PHRASE_CHARS]
+        phrase = raw.strip()
         folded = _fold(phrase)
         if not folded or folded in seen:
             continue
         seen.add(folded)
-        count += 1
-        if count > MAX_FORBIDDEN_PHRASES:
-            break
         needles.append(
             _Needle(
                 folded,
@@ -356,36 +350,72 @@ def _company_boundary_ok(folded: str, start: int, end: int, needle: _Needle) -> 
     )
 
 
+def _voice_hit(field: VoiceField, match: tuple[int, int, _Needle, str]) -> VoiceLintHit:
+    _start, _end, needle, matched = match
+    return VoiceLintHit(
+        needle.rule_id,
+        field,
+        needle.phrase,
+        matched,
+        needle.source,
+        needle.replacement_hint,
+    )
+
+
+def _hard_hits(
+    field: VoiceField,
+    matches: Sequence[tuple[int, int, _Needle, str]],
+) -> tuple[list[VoiceLintHit], list[tuple[int, int]]]:
+    hits: list[VoiceLintHit] = []
+    spans: list[tuple[int, int]] = []
+    seen: set[tuple[str, str]] = set()
+    for match in matches:
+        start, end, needle, _matched = match
+        key = (needle.rule_id, needle.phrase)
+        if needle.severity != "hard" or key in seen:
+            continue
+        seen.add(key)
+        spans.append((start, end))
+        hits.append(_voice_hit(field, match))
+    return hits, spans
+
+
+def _warning_hits(
+    field: VoiceField,
+    folded: str,
+    matches: Sequence[tuple[int, int, _Needle, str]],
+    hard_spans: list[tuple[int, int]],
+) -> list[VoiceLintHit]:
+    hits: list[VoiceLintHit] = []
+    seen: set[tuple[str, str]] = set()
+    for match in matches:
+        start, end, needle, _matched = match
+        key = (needle.rule_id, needle.phrase)
+        shielded = needle.rule_id == "platform.traffic" and _shielded(folded, start, end)
+        if (
+            needle.severity != "warning"
+            or shielded
+            or _overlaps(start, end, hard_spans)
+            or key in seen
+        ):
+            continue
+        seen.add(key)
+        hits.append(_voice_hit(field, match))
+    return hits
+
+
 def _accept_hit(
     field: VoiceField,
     folded: str,
     found: Sequence[tuple[int, int, _Needle, str]],
 ) -> tuple[list[VoiceLintHit], list[VoiceLintHit]]:
-    hard: list[VoiceLintHit] = []
-    warnings: list[VoiceLintHit] = []
-    occupied: list[tuple[int, int]] = []
-    seen: set[tuple[str, str]] = set()
-    for start, end, needle, matched in found:
-        if not _company_boundary_ok(folded, start, end, needle):
-            continue
-        shielded = needle.rule_id == "platform.traffic" and _shielded(folded, start, end)
-        if shielded or _overlaps(start, end, occupied):
-            continue
-        key = (needle.rule_id, needle.phrase)
-        occupied.append((start, end))
-        if key in seen:
-            continue
-        seen.add(key)
-        hit = VoiceLintHit(
-            needle.rule_id,
-            field,
-            needle.phrase,
-            matched,
-            needle.source,
-            needle.replacement_hint,
-        )
-        (hard if needle.severity == "hard" else warnings).append(hit)
-    return hard, warnings
+    matches = [
+        match
+        for match in found
+        if _company_boundary_ok(folded, match[0], match[1], match[2])
+    ]
+    hard, hard_spans = _hard_hits(field, matches)
+    return hard, _warning_hits(field, folded, matches, hard_spans)
 
 
 def scan_draft_voice(

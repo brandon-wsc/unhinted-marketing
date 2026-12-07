@@ -9,7 +9,7 @@ from internal.session.voice import scan_draft_voice, voice_lint_feedback
 
 def _fields(result, *, hard: bool) -> list[tuple[str, str, str]]:
     hits = result.hard_hits if hard else result.warnings
-    return [(hit.field, hit.phrase, hit.matched) for hit in hits]
+    return [(hit.field, hit.phrase, hit.matched_variant) for hit in hits]
 
 
 def test_hard_terms_match_each_canonical_surface() -> None:
@@ -28,10 +28,39 @@ def test_hard_terms_match_each_canonical_surface() -> None:
 
 def test_simplified_hard_variant_is_hard() -> None:
     result = scan_draft_voice({"caption": "帮品牌冲流量，种草破圈"})
-    matched = {hit.matched for hit in result.hard_hits}
+    matched = {hit.matched_variant for hit in result.hard_hits}
     assert "冲流量" in matched
     assert "种草" in matched
     assert result.warnings == ()
+
+
+def test_simplified_pr_openings_are_hard() -> None:
+    result = scan_draft_voice({"caption": "惊喜登场，大家准备好未"})
+    phrases = {hit.phrase for hit in result.hard_hits}
+    assert "驚喜登場" in phrases
+    assert "大家準備好未" in phrases
+
+
+def test_company_hard_hit_survives_overlap_with_platform_hits() -> None:
+    warning_overlap = scan_draft_voice(
+        {"caption": "吸粉絲團"},
+        company_forbidden=["粉絲團"],
+    )
+    assert any(hit.source == "company" and hit.phrase == "粉絲團" for hit in warning_overlap.hard_hits)
+
+    hard_overlap = scan_draft_voice(
+        {"caption": "種草"},
+        company_forbidden=["種"],
+    )
+    assert any(hit.source == "company" and hit.phrase == "種" for hit in hard_overlap.hard_hits)
+
+
+def test_company_phrase_is_not_truncated() -> None:
+    phrase = "很長嘅品牌禁用句" + "乜" * 90
+    prefix_result = scan_draft_voice({"caption": phrase[:40]}, company_forbidden=[phrase])
+    assert prefix_result.hard_hits == ()
+    exact_result = scan_draft_voice({"caption": phrase}, company_forbidden=[phrase])
+    assert len(exact_result.hard_hits) == 1
 
 
 def test_company_forbidden_phrase_is_hard_and_casefolded() -> None:
@@ -44,7 +73,7 @@ def test_company_forbidden_phrase_is_hard_and_casefolded() -> None:
     assert hit.source == "company"
     assert hit.phrase == "sale"
     assert hit.field == "caption"
-    assert hit.matched.casefold() == "sale"
+    assert hit.matched_variant.casefold() == "sale"
 
 
 def test_company_latin_phrase_does_not_match_inside_a_word() -> None:
