@@ -47,7 +47,7 @@ A company phrase is an explicit owner ban, so it is hard even when the same surf
 
 ### 5. No persisted scan state
 
-Hard evidence is the `reviewer_feedback` string. Warnings are ephemeral reviewer-payload data (`voice_warnings`, omitted when empty). They are not written to `SessionState`, checkpoints, the database, or SSE. Node output stays automatically recorded by `agent_progress`. Feedback must not say `lint` or `reviewer`, because `review_exhausted` can surface it in the chat.
+Hard evidence is the `reviewer_feedback` string. Warnings are ephemeral reviewer-payload data (`voice_warnings`, omitted when empty). They are not written to `SessionState`, checkpoints, dedicated database fields, or SSE. Generic ADR 0005 LLM prompt telemetry may retain the reviewer request as before, but the scan adds no separate persisted state. Node output stays automatically recorded by `agent_progress`. Feedback must not say `lint` or `reviewer`, because `review_exhausted` can surface it in the chat.
 
 `voice_pack.forbidden_phrases` is input to the scanner but is removed from the copy sent to the reviewer LLM. Exact owner bans have already been enforced deterministically, so carrying them in the semantic payload only burns tokens.
 
