@@ -1,0 +1,110 @@
+"""Deterministic draft voice scan — no LLM, no graph."""
+
+from __future__ import annotations
+
+import pytest
+
+from internal.session.voice import scan_draft_voice, voice_lint_feedback
+
+
+def _fields(result, *, hard: bool) -> list[tuple[str, str, str]]:
+    hits = result.hard_hits if hard else result.warnings
+    return [(hit.field, hit.phrase, hit.matched) for hit in hits]
+
+
+def test_hard_terms_match_each_canonical_surface() -> None:
+    result = scan_draft_voice(
+        {
+            "caption": "幫品牌衝流量",
+            "hashtags": ["#種草", 12, None],
+            "cta": "驚喜登場",
+        }
+    )
+    assert ("caption", "衝流量", "衝流量") in _fields(result, hard=True)
+    assert ("hashtags", "種草", "種草") in _fields(result, hard=True)
+    assert ("cta", "驚喜登場", "驚喜登場") in _fields(result, hard=True)
+    assert result.warnings == ()
+
+
+def test_simplified_hard_variant_is_hard() -> None:
+    result = scan_draft_voice({"caption": "帮品牌冲流量，种草破圈"})
+    matched = {hit.matched for hit in result.hard_hits}
+    assert "冲流量" in matched
+    assert "种草" in matched
+    assert result.warnings == ()
+
+
+def test_company_forbidden_phrase_is_hard_and_casefolded() -> None:
+    result = scan_draft_voice(
+        {"caption": "限時 SALE 開賣"},
+        company_forbidden=["  ", "sale", "sale"],
+    )
+    assert len(result.hard_hits) == 1
+    hit = result.hard_hits[0]
+    assert hit.source == "company"
+    assert hit.phrase == "sale"
+    assert hit.field == "caption"
+    assert hit.matched.casefold() == "sale"
+
+
+def test_bare_traffic_warns_but_crowd_does_not() -> None:
+    warned = scan_draft_voice({"caption": "用好多流量"})
+    assert _fields(warned, hard=False) == [("caption", "流量", "流量")]
+    shielded = scan_draft_voice(
+        {"caption": "人流好密", "hashtags": ["人流量"], "cta": "嚟睇人流"}
+    )
+    assert shielded.hard_hits == ()
+    assert shielded.warnings == ()
+
+
+def test_specific_hard_hit_suppresses_overlapping_bare_warning() -> None:
+    result = scan_draft_voice({"caption": "今次想衝流量"})
+    assert [hit.phrase for hit in result.hard_hits] == ["衝流量"]
+    assert result.warnings == ()
+
+
+def test_noncanonical_and_malformed_fields_are_ignored() -> None:
+    result = scan_draft_voice(
+        {
+            "caption": None,
+            "hashtags": "種草",
+            "cta": 3,
+            "strategy_thought": "衝流量",
+            "brief": "種草",
+        }
+    )
+    assert result.hard_hits == ()
+    assert result.warnings == ()
+    assert scan_draft_voice(None).hard_hits == ()
+
+
+def test_warning_terms_do_not_hard_fail() -> None:
+    result = scan_draft_voice(
+        {"caption": "這是我們的沉浸式人設，沒有吸粉。"}
+    )
+    assert result.hard_hits == ()
+    phrases = {hit.phrase for hit in result.warnings}
+    assert {"這", "我們", "的", "沉浸式", "人設", "沒有", "吸粉"} <= phrases
+
+
+def test_feedback_names_terms_and_hides_internal_jargon() -> None:
+    result = scan_draft_voice(
+        {"caption": "種草", "hashtags": ["#衝流量"]},
+        company_forbidden=["獨家"],
+    )
+    branded = scan_draft_voice({"cta": "獨家"}, company_forbidden=["獨家"])
+    text = voice_lint_feedback((*result.hard_hits, *branded.hard_hits))
+    assert "種草" in text
+    assert "衝流量" in text
+    assert "獨家" in text
+    assert "caption" in text
+    assert "hashtags" in text
+    assert "cta" in text
+    lowered = text.lower()
+    assert "lint" not in lowered
+    assert "reviewer" not in lowered
+
+
+def test_feedback_requires_hits() -> None:
+    with pytest.raises(ValueError):
+        voice_lint_feedback(())
