@@ -20,7 +20,7 @@ There is no `voice_lint` graph vertex, no new route, and no checkpoint field. Th
 
 ### 2. Canonical draft copy only
 
-The scan reads `caption`, string items in `hashtags`, and `cta`. It ignores brief, strategy, signals, product metadata, company names, image prompts, and user input. Missing or malformed fields are ignored. Matching is a literal substring after Unicode NFC and casefold. Variants are enumerated; company phrases are never regexes. A company phrase that begins or ends with an ASCII alphanumeric character requires the adjacent text character, when present, not to be ASCII alphanumeric, so `sale` does not match inside `wholesale`. CJK phrases remain substring matches. A longer hard hit suppresses an overlapping bare warning, so `衝流量` does not also warn on `流量`, and `人流` / `人流量` do not warn on bare `流量`.
+The scan reads `caption`, string items in `hashtags`, and `cta`. It ignores brief, strategy, signals, product metadata, company names, image prompts, and user input. Missing or malformed fields are ignored. Matching is a literal substring after Unicode NFC and casefold. Variants are enumerated; company phrases are never regexes. A company phrase that begins or ends with an ASCII alphanumeric character requires the adjacent text character, when present, not to be ASCII alphanumeric, so `sale` does not match inside `wholesale`. CJK phrases remain substring matches. Hard hits take precedence over overlapping warnings because the semantic reviewer is skipped anyway, so `衝流量` does not also warn on `流量`; overlap never suppresses a company hard hit. `人流` / `人流量` do not warn on bare `流量`.
 
 ### 3. Conservative hard / warning split
 

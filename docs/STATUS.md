@@ -208,7 +208,7 @@ This document summarizes **what exists today** vs the [ROADMAP](./ROADMAP.md). F
 
 - **Default craft** — HK editor voice (IKEA feel × Duolingo short/sharp): 貼地 · 有鉤 · 有畫面 · 短 · 有邊界
 - **Tunable** — `entities.profile.roast_level` 0–3 (missing → 1); injected as `company_context.voice` in `load_context`
-- **Prompts** — `BRAINSTORM` / `EXECUTOR_POST` / `EDIT_COPY` / `REVIEWER` share craft block + few-shots; chat stays assistant voice
+- **Prompts** — `BRAINSTORM` / `EXECUTOR_POST` / `EDIT_COPY` share the writer craft block; `REVIEWER` uses the slimmer semantic craft block from ADR 0074; chat stays assistant voice
 
 **Decision (2026-08-22) — zh-HK Traditional Chinese voice (no `yue` locale):** → [VOICE.md](./VOICE.md) · decoupled by [ADR 0052](./adr/0052-ui-locales-independent-of-draft-voice.md)
 

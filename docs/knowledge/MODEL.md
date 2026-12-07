@@ -16,7 +16,7 @@ Platform craft (Hook → Bridge → CTA; see [VOICE.md](../VOICE.md) §0) lives 
 |-------|---------|------|----------|-----------|
 | **Pain points** | Human emotion for hook & bridge | Turn-local | Extract each turn from signal + user text | Creative — no cite; no institution punchlines |
 | **Market signals** | HK hot search / web facts | Large, time-bound | Rank + top-K; PG ∪ Tavily ingest | `source_signal_ids` |
-| **Brand voice** | Tone, forbidden words, exemplars | Small (~200–400 tok) | Compress once → `voice_pack` | Reviewer + VOICE.md |
+| **Brand voice** | Tone, forbidden words, exemplars | Small (~200–400 tok) | Compress once → `voice_pack` | Voice lint + reviewer + VOICE.md |
 | **Audiences** | Who we write for | Catalog compressed; one active | `audience_catalog` → `active_persona` | Brief + executor |
 | **Product catalog** | What to sell (optional) | Unbounded if imported | Retrieve on demand; **never** full catalog in prompt | Primary row ids; see SESSION |
 
@@ -48,7 +48,7 @@ See [VOICE.md §0](../VOICE.md) — signals are timing fuel; the joke target is 
 | `roast_level` | yes | `entities.profile.roast_level` 0–3, default 1 |
 | `roast_level_label` | yes | derived |
 | `locale` | yes | profile or `zh-HK` |
-| `forbidden_phrases` | recommended | profile + platform defaults, ≤15 |
+| `forbidden_phrases` | recommended | company profile, ≤15; platform defaults live in the ADR 0074 lint registry |
 | `tone_notes` | optional | profile |
 | `exemplar_captions` | recommended | approved posts / manual seed, ≤3 × ≤150 chars |
 

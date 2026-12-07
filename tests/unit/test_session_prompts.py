@@ -1,4 +1,4 @@
-"""Lock prompt snippets that encode research policy (ADR 0064: ROUTE_INTENT retired)."""
+"""Lock prompt snippets for research policy and reviewer voice scope."""
 
 from internal.session.prompts import (
     BRAINSTORM,
