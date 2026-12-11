@@ -133,7 +133,7 @@ class QueryKnowledgeSourceResponse(BaseModel):
 | `GET` | `/api/companies/{company_id}/knowledge-sources` | List sources, pinned tools, and drift/re-approval status. |
 | `POST` | `/api/companies/{company_id}/knowledge-sources/discover` | SSRF-checked probe of `endpoint_url`: fetches OAuth metadata + `tools/list` preview without persisting. |
 | `POST` | `/api/companies/{company_id}/knowledge-sources` | Create source + pin selected tools with `pinned_schema_hash`. Rejects `auth_mode=org_shared_token` unless `confirm_shared_scope=true` **and** a write-only `shared_token` is supplied. |
-| `PATCH` | `/api/companies/{company_id}/knowledge-sources/{source_id}` | Update `name`, `usage_hint`, `status`, or `auth_mode`. Switching to or supplying an `org_shared_token` requires the same `confirm_shared_scope=true` guard and a write-only token; secrets are never returned. |
+| `PATCH` | `/api/companies/{company_id}/knowledge-sources/{source_id}` | Update `name`, `usage_hint`, `status`, `auth_mode`, or rotate `oauth_client_id` / write-only `oauth_client_secret`. Switching to or supplying an `org_shared_token` requires the same `confirm_shared_scope=true` guard and a write-only token; secrets are never returned. |
 | `POST` | `/api/companies/{company_id}/knowledge-sources/{source_id}/reapprove-tools` | Re-probe `tools/list`, update `pinned_schema_hash` and the pinned input/output schema snapshots for selected tools, clear `drift_suspended` / `needs_reapproval`. |
 | `DELETE` | `/api/companies/{company_id}/knowledge-sources/{source_id}` | Delete source (cascades pinned tools and user grants). |
 
