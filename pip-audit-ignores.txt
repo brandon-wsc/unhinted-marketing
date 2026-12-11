@@ -19,3 +19,25 @@ CVE-2026-116686
 # source tree with trusted rule packs, so neither side of the match is
 # attacker-controlled. Remove once a semgrep release allows wcmatch>=11.2.
 CVE-2026-132276
+
+# orjson 3.13.0 — no fixed release exists as of 2026-12-12 (PyPI latest is
+# 3.13.0), currently uninstallable: langgraph-checkpoint-postgres 3.2.0,
+# langgraph-sdk 0.4.8, and langsmith 0.14.12 all require orjson, so the hashed
+# locks cannot move. The advisories need attacker-supplied JSON bytes (loads:
+# hash collisions, released-memoryview use-after-free) or attacker-shaped
+# values (dumps: heap overflows) to reach a vulnerable call, and no reachable
+# call site takes either: no first-party module imports orjson (routes, SSE
+# framing, and LLM I/O use stdlib json / JSONResponse); the only orjson sites
+# in langgraph-checkpoint-postgres are in langgraph.store.postgres, which we
+# never construct (both graphs compile with no store; checkpoint blobs go
+# through langgraph's ormsgpack serde); no first-party code imports
+# langgraph_sdk, and its orjson calls (HTTP/SSE/WS client, error bodies) run
+# only against a remote LangGraph server, while the API runs the compiled
+# graph in-process; langsmith calls it only when tracing uploads runs, which
+# needs LANGSMITH_TRACING or LANGCHAIN_TRACING_V2 — neither is set in the repo
+# or deploy config. Re-check on 2027-01-12 and on any orjson release > 3.13.0,
+# and remove this block once the upgrade is possible.
+PYSEC-2026-4403
+PYSEC-2026-4404
+PYSEC-2026-4405
+PYSEC-2026-4406
