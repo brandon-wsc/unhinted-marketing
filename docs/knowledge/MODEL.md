@@ -4,7 +4,7 @@
 
 What knowledge exists, how big it is, and whether it is **compressed** (always in session) or **retrieved** (on demand).
 
-Hard boundary: **PostgreSQL only** — signals, entities, edges, `products`. External web facts enter via ingest ([ADR 0009](../adr/0009-research-gate-and-tavily-ingest.md)), not live browse from chat.
+Hard boundary: **PostgreSQL only** — signals, entities, edges, `products`. External web facts enter via ingest ([ADR 0009](../adr/0009-research-gate-and-tavily-ingest.md)), not live browse from chat. A **proposed** read-only exception for customer RAG/ontology endpoints — turn-scoped reference slices, not a second store — is specced in [EXTERNAL_SOURCES_SPEC.md](./EXTERNAL_SOURCES_SPEC.md) ([ADR 0075](../adr/0075-outbound-knowledge-sources-via-mcp.md)); not shipped yet.
 
 Platform craft (Hook → Bridge → CTA; see [VOICE.md](../VOICE.md) §0) lives in [VOICE.md](../VOICE.md) + `internal/session/prompts.py` — **not** duplicated per company.
 

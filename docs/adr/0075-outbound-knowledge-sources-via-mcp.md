@@ -2,6 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-12
+- **Amends:** [AGENTS.md](../../AGENTS.md) Hard Boundary 3 (PostgreSQL-only) — carved out only when KS3 ships; the durable knowledge store stays PostgreSQL
 - **Related:** [ADR 0003](./0003-confirm-without-llm.md), [ADR 0011](./0011-knowledge-commit-without-llm.md), [ADR 0023](./0023-deployment-mode-flag.md), [ADR 0047](./0047-session-file-attachments.md), [ADR 0051](./0051-remote-mcp-server.md), [CONTEXT.md](../../CONTEXT.md), [EXTERNAL_SOURCES_SPEC.md](../knowledge/EXTERNAL_SOURCES_SPEC.md)
 
 ## Context
@@ -26,7 +27,7 @@ All outbound Knowledge Source operations are **strictly read-only**. Write-back,
 For MVP, Knowledge Sources sit as an **on-demand Reference Facts plane** alongside session attachments ([ADR 0047](./0047-session-file-attachments.md)):
 
 - They **do not replace** PostgreSQL `products` (`product_matcher` / `product_clarify` / `Approvals`) or deterministic `voice_pack` / `forbidden_phrases` enforcement ([ADR 0074](./0074-deterministic-voice-lint-before-reviewer.md)).
-- Org admins provide a concise `usage_hint` (1–3 sentences) per Knowledge Source describing what it contains and when the agent should query it.
+- Org admins provide a concise `usage_hint` (1–500 characters, roughly 1–3 sentences) per Knowledge Source describing what it contains and when the agent should query it.
 - External MCP tools are **never** passed through raw to the LLM. The agent calls a single Unhinted-owned internal tool (e.g., `query_knowledge_source`) backed by a backend adapter.
 
 ### 3. Generic Slice Normalization & Bounded Execution
@@ -41,7 +42,7 @@ To avoid per-customer ontology schema mapping in MVP:
 
 - **Org Admin registration only** (`require_company_settings_editor`): members cannot register arbitrary external MCP URLs.
 - **Per-user Knowledge Grant by default**: each member connects via OAuth 2.1 (PKCE) so the customer's RAG/ontology enforces its own RBAC/ACL. An Org Admin may explicitly opt in to an **Org-shared Token** fallback (with an explicit UI warning) for non-sensitive/public knowledge bases that lack an OAuth server.
-- **Credentials** are encrypted at rest and never written to `SessionState`, checkpoints, or logs.
+- **Credentials** are encrypted at rest, write-only at the API (never returned in responses), and never written to `SessionState`, checkpoints, or logs. The adapter selects exactly one credential per source from its `auth_mode`; a per-user grant is never used for an `org_shared_token` source, and the shared token is never used for a `user_oauth` source.
 - **Missing or expired Knowledge Grant**: turns **gracefully degrade** (skip the unavailable source and surface a lightweight reconnect prompt) rather than introducing a new parked turn state.
 - **Schema-hash pinning**: admin approval pins both tool names and their input/output schema hash. Any detected schema or description drift suspends the tool fail-closed until an Org Admin re-approves.
 
@@ -60,5 +61,5 @@ External slices follow existing `llm_call_records` behavior for now (sessions re
 
 - Customers can connect existing RAG/ontology MCP servers without rewriting their server outputs to a custom Unhinted schema.
 - Unhinted's existing `product_clarify`, `voice_pack` lint, Stop/Resume state machine, and human-only Confirm/Approvals boundaries remain intact.
-- Hard Boundary #3 in `AGENTS.md` ("PostgreSQL only") gains a narrowly scoped, read-only live retrieval exception once implementation ships (the durable knowledge store remains PostgreSQL; external MCP slices are turn-scoped reference evidence only).
+- Hard Boundary #3 in `AGENTS.md` ("PostgreSQL only") gains a narrowly scoped, read-only live retrieval exception. The amendment to `AGENTS.md` lands in KS1, ahead of the code, so the boundary text and the implementation never disagree; the durable knowledge store remains PostgreSQL and external MCP slices are turn-scoped reference evidence only.
 - Future extensions (optional `always_query` compliance hook or structured external product resolver) can layer onto the same Knowledge Source registry without breaking the MVP contract.

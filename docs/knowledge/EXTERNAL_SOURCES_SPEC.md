@@ -34,9 +34,9 @@ New capability-named migration (e.g. `<hex>_knowledge_sources.py`) adding four t
 | `transport` | `TEXT` NOT NULL | `streamable_http` \| `sse` (default `streamable_http`) |
 | `usage_hint` | `TEXT` NOT NULL | Admin instruction (1–500 chars) injected into agent digest |
 | `auth_mode` | `TEXT` NOT NULL | `user_oauth` \| `org_shared_token` (default `user_oauth`) |
-| `oauth_metadata` | `JSONB` NULL | Discovered issuer, auth/token endpoints, `client_id`, scopes, resource |
-| `oauth_client_secret_encrypted` | `TEXT` NULL | Fernet via `internal/llm/keys.py` |
-| `shared_token_encrypted` | `TEXT` NULL | Fernet; only populated when `auth_mode = 'org_shared_token'` |
+| `oauth_metadata` | `JSONB` NULL | Issuer + authorization/token endpoints from AS discovery, plus admin-supplied `client_id`, scopes, resource |
+| `oauth_client_secret_encrypted` | `TEXT` NULL | Fernet via `internal/llm/keys.py`; only for confidential clients (PKCE public clients omit it) |
+| `shared_token_encrypted` | `TEXT` NULL | Fernet; write-only at the API; only populated when `auth_mode = 'org_shared_token'` |
 | `shared_token_last4` | `TEXT` NULL | Masked display suffix |
 | `status` | `TEXT` NOT NULL | `active` \| `disabled` \| `needs_reapproval` |
 | `created_by` | `UUID` FK → `users.id` | |
@@ -49,8 +49,9 @@ New capability-named migration (e.g. `<hex>_knowledge_sources.py`) adding four t
 | `id` | `UUID` PK | |
 | `source_id` | `UUID` FK → `knowledge_sources.id` ON DELETE CASCADE | |
 | `tool_name` | `TEXT` NOT NULL | Unique per `source_id` |
-| `pinned_schema_hash` | `TEXT` NOT NULL | SHA-256 of canonical JSON `{ name, description, inputSchema }` |
+| `pinned_schema_hash` | `TEXT` NOT NULL | SHA-256 of canonical JSON `{ name, description, inputSchema, outputSchema }` |
 | `pinned_input_schema` | `JSONB` NOT NULL | Snapshot at approval time |
+| `pinned_output_schema` | `JSONB` NULL | Snapshot at approval time; `NULL` when the tool advertises no `outputSchema` |
 | `enabled` | `BOOLEAN` NOT NULL | Default `true` |
 | `status` | `TEXT` NOT NULL | `approved` \| `drift_suspended` |
 | `approved_by` | `UUID` FK → `users.id` | |
@@ -80,7 +81,7 @@ New capability-named migration (e.g. `<hex>_knowledge_sources.py`) adding four t
 | `source_id` | `UUID` NOT NULL | |
 | `tool_name` | `TEXT` NOT NULL | |
 | `auth_mode` | `TEXT` NOT NULL | `user_oauth` \| `org_shared_token` |
-| `status` | `TEXT` NOT NULL | `ok` \| `auth_required` \| `drift_suspended` \| `timeout` \| `ssrf_blocked` \| `budget_exceeded` \| `error` |
+| `status` | `TEXT` NOT NULL | `ok` \| `auth_required` \| `drift_suspended` \| `tool_not_allowed` \| `timeout` \| `ssrf_blocked` \| `budget_exceeded` \| `error` |
 | `slice_count` | `INT` NOT NULL | Default `0` |
 | `latency_ms` | `INT` NOT NULL | |
 | `created_at` | `TIMESTAMPTZ` NOT NULL | |
@@ -116,6 +117,9 @@ class QueryKnowledgeSourceResponse(BaseModel):
   - `grant_status: Literal["ready", "auth_required", "org_shared"]`
   - `approved_tools: list[str]`
 - Admin DTOs: `KnowledgeSourceDiscoverRequest`, `KnowledgeSourceDiscoverResponse`, `KnowledgeSourceCreate`, `KnowledgeSourceUpdate`, `KnowledgeSourceReapproveRequest`, `KnowledgeSourceResponse`.
+  - `KnowledgeSourceCreate` carries the source columns plus `oauth_client_id`, write-only `oauth_client_secret`, write-only `shared_token`, and `confirm_shared_scope: bool = False`.
+  - `KnowledgeSourceUpdate` accepts `name`, `usage_hint`, `status`, `auth_mode`, `oauth_client_id`, write-only `oauth_client_secret`, write-only `shared_token`, and `confirm_shared_scope`.
+  - `KnowledgeSourceResponse` never includes `oauth_client_secret`, `shared_token`, or `oauth_client_secret_encrypted` / `shared_token_encrypted`.
 - Member DTOs: `KnowledgeGrantStatus`, `KnowledgeOAuthStartResponse`.
 
 ---
@@ -128,9 +132,9 @@ class QueryKnowledgeSourceResponse(BaseModel):
 |---|---|---|
 | `GET` | `/api/companies/{company_id}/knowledge-sources` | List sources, pinned tools, and drift/re-approval status. |
 | `POST` | `/api/companies/{company_id}/knowledge-sources/discover` | SSRF-checked probe of `endpoint_url`: fetches OAuth metadata + `tools/list` preview without persisting. |
-| `POST` | `/api/companies/{company_id}/knowledge-sources` | Create source + pin selected tools with `pinned_schema_hash`. Rejects `auth_mode=org_shared_token` unless `confirm_shared_scope=true`. |
-| `PATCH` | `/api/companies/{company_id}/knowledge-sources/{source_id}` | Update `name`, `usage_hint`, `status`, or `auth_mode`. |
-| `POST` | `/api/companies/{company_id}/knowledge-sources/{source_id}/reapprove-tools` | Re-probe `tools/list`, update `pinned_schema_hash` for selected tools, clear `drift_suspended` / `needs_reapproval`. |
+| `POST` | `/api/companies/{company_id}/knowledge-sources` | Create source + pin selected tools with `pinned_schema_hash`. Rejects `auth_mode=org_shared_token` unless `confirm_shared_scope=true` **and** a write-only `shared_token` is supplied. |
+| `PATCH` | `/api/companies/{company_id}/knowledge-sources/{source_id}` | Update `name`, `usage_hint`, `status`, or `auth_mode`. Switching to or supplying an `org_shared_token` requires the same `confirm_shared_scope=true` guard and a write-only token; secrets are never returned. |
+| `POST` | `/api/companies/{company_id}/knowledge-sources/{source_id}/reapprove-tools` | Re-probe `tools/list`, update `pinned_schema_hash` and the pinned input/output schema snapshots for selected tools, clear `drift_suspended` / `needs_reapproval`. |
 | `DELETE` | `/api/companies/{company_id}/knowledge-sources/{source_id}` | Delete source (cascades pinned tools and user grants). |
 
 ### Org Member (`Depends(require_company_access)`)
@@ -154,8 +158,10 @@ class QueryKnowledgeSourceResponse(BaseModel):
   - `onprem`: blocks link-local/metadata by default; permits private hosts only if listed in `settings.knowledge_source_private_host_allowlist`.
 - **`client.py`**:
   - Remote MCP client (Streamable HTTP / SSE) with hard bounds: `TIMEOUT = 8.0s`, `MAX_RESPONSE_BYTES = 262_144` (256 KiB), `aclose()` on turn cancel.
-  - Canonical schema hash: `sha256(json.dumps({"name": ..., "description": ..., "inputSchema": ...}, sort_keys=True, separators=(",", ":")))`.
+  - Canonical schema hash: `sha256(json.dumps({"name": ..., "description": ..., "inputSchema": ..., "outputSchema": ...}, sort_keys=True, separators=(",", ":")))`, with `outputSchema` serialized as `null` when the tool omits it.
   - If live tool definition hash ≠ `pinned_schema_hash`: mark tool `drift_suspended`, set source `needs_reapproval`, log audit, return `error="schema_drift_suspended"`.
+  - **Credential selection**: `auth_mode=user_oauth` reads only the requesting user's `knowledge_grants` row; `auth_mode=org_shared_token` reads only the source's `shared_token_encrypted`. Neither path falls back to the other.
+  - **Allowlist at call time**: `tool_name` must match a pinned tool with `status='approved'` and `enabled=true` for this source, checked before any outbound HTTP. An omitted `tool_name` resolves only when the source has exactly one approved tool; otherwise the call fails with `error="tool_not_allowed"` (no outbound call, audit `tool_not_allowed`).
   - Token refresh: if `expires_at` is within 60s and `refresh_token_encrypted` exists, refresh once; on `401` / `invalid_grant`, mark grant `expired` and return `auth_required=True`.
   - DB discipline: load config + grant in `short_db()` → close DB → perform MCP I/O → write audit in second `short_db()`.
 - **`normalizer.py`**:
@@ -170,6 +176,7 @@ class QueryKnowledgeSourceResponse(BaseModel):
 - Inject `knowledge_sources: list[KnowledgeSourceDigest]` into `session_agent` payload only when the company has ≥1 active source.
 - Tool `query_knowledge_source(source_slug: str, query: str, tool_name: str | None = None)`:
   - Re-validates `deps.company_id` and `deps.user_id` on every call (never accepts tenant IDs from LLM arguments).
+  - Resolves `source_slug` and `tool_name` only against the company's active sources and their pinned approved tools; anything else fails closed with `tool_not_allowed`.
   - Returns `QueryKnowledgeSourceResponse` (always fail-closed).
   - Appends returned slice refs to turn-local citation state for `grounding_check` and preview UI chips; when `auth_required=True`, emits a lightweight reconnect notice in the turn response metadata.
 
@@ -177,7 +184,7 @@ class QueryKnowledgeSourceResponse(BaseModel):
 
 ## 6. Phased Delivery
 
-1. **KS1 — Storage, SSRF & Normalizer**: Alembic migration, ORM models, repos, `ssrf.py`, `normalizer.py`, unit tests.
+1. **KS1 — Storage, SSRF & Normalizer**: Alembic migration, ORM models, repos, `ssrf.py`, `normalizer.py`, unit tests. Also amends `AGENTS.md` Hard Boundary 3 with the scoped read-only exception, so the boundary text changes before any code depends on it.
 2. **KS2 — MCP Client, OAuth & API**: `client.py` (with schema-hash pinning & token refresh), `schemas/knowledge_sources.py`, `cmd/api/routes/knowledge_sources.py`, API tests.
 3. **KS3 — Session Harness, Grounding & UI**: `query_knowledge_source` tool in `harness.py`, `grounding_check` citation wiring, Settings UI (Admin source config + Member OAuth connect + reconnect chip).
 
@@ -212,6 +219,20 @@ Feature: Knowledge Source registration and tool pinning
     When I create a Knowledge Source with auth_mode "org_shared_token" and confirm_shared_scope false
     Then the API responds with 400 Bad Request
     And no Knowledge Source is created
+
+  Scenario: Org-shared Token fallback serves queries only after opt-in
+    Given I am signed in as an admin of company "acme-hk"
+    And I create a Knowledge Source "acme-blog" with auth_mode "org_shared_token", confirm_shared_scope true, and a shared token
+    When a member of "acme-hk" runs a session turn that queries "acme-blog"
+    Then the adapter uses the source's shared token, not any member Knowledge Grant
+    And the shared token is never returned in API responses
+
+  Scenario: Non-HTTPS and stdio transports are rejected
+    Given I am signed in as an admin of company "acme-hk"
+    When I create a Knowledge Source with endpoint_url "http://kb.acme.example/mcp"
+    Then the request is rejected because endpoints must use https://
+    When I attempt to register a local stdio command as a Knowledge Source
+    Then the request is rejected because stdio transport is not supported
 
   Scenario: Cloud Deployment Mode blocks private and metadata IP endpoints
     Given the installation runs in Deployment Mode "cloud"
@@ -285,6 +306,13 @@ Feature: Anti-rug-pull schema-hash pinning
     When an Org Admin inspects the updated schema and calls reapprove-tools
     Then "search_docs" is updated with hash "H2" and status "approved"
     And subsequent queries succeed
+
+  Scenario: Unpinned tool names fail closed at call time
+    Given Knowledge Source "acme-kb" has only "search_docs" pinned and approved
+    When the agent calls query_knowledge_source("acme-kb", "pricing", tool_name="delete_doc")
+    Then the adapter makes no outbound HTTP call
+    And the tool returns slices [] with error "tool_not_allowed"
+    And an audit record is saved with status "tool_not_allowed"
 ```
 
 ```gherkin
