@@ -24,7 +24,7 @@ AI marketing assistant for Hong Kong: background **signal ingest** + user-guided
 | DB schema history | [`migrations/`](migrations/) | Alembic hex revisions — conventions: `alembic-migrations` skill |
 | Test policy | [`docs/TESTING.md`](docs/TESTING.md) | Path-tiered gates; LLM nodes mocked in CI |
 | Frontend UI system | [`web/src/components/ui/`](web/src/components/ui/) · [`web/src/index.css`](web/src/index.css) | shadcn primitives + semantic tokens; layers: `web-ui-system` skill |
-| Visual design (docs + tokens + Penpot) | [`docs/design/`](docs/design/) · [`design/penpot/`](design/penpot/) | Brief + token inventory + Core `.penpot`; proposed harness desk — CSS apply later |
+| Visual design (docs + tokens + Penpot) | [`docs/design/`](docs/design/) | Brief + token inventory + Core `.penpot`; proposed harness desk — CSS apply later |
 | Agent execution | this file + `.agents/skills/` | Portable `AGENTS.md` + on-demand skills; not a second product SSOT |
 
 **Runtime state:** REST (e.g. `POST /api/sessions/{id}/messages`) is the client source of truth. SSE is an enhancement layer (live deltas / progress) that merges with dedupe — see [ADR 0002](docs/adr/0002-rest-source-of-truth-sse-enhancement.md). Public HTTP routes live under `/api` ([ADR 0006](docs/adr/0006-api-path-prefix-and-spa-proxy.md)); SPA document routes (`/admin`, …) are separate.

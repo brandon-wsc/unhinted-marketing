@@ -7,7 +7,7 @@
 |------------|-----|
 | [BRIEF.md](./BRIEF.md) | Positioning + shell vs craft voice |
 | [TOKENS.md](./TOKENS.md) | Live harness desk tokens + `muted` / `accent` / `secondary` wash rules |
-| [`design/penpot/`](../../design/penpot/) | **Penpot Core** layout reference — token/CSS truth is runtime (`index.css` + docs here); sync Penpot when chrome layout changes |
+| [`.mcp.json`](../../.mcp.json) | Project-scoped Penpot MCP pointer — setup in [Penpot MCP runbook](#penpot-mcp-local-runbook) |
 
 ### Penpot page inventory (2026-08 redesign)
 
@@ -35,3 +35,14 @@ Tenant KB CRUD is **Company settings**, not `/system`. The platform console is t
 1. Lock intent here (and in Penpot when chrome layout changes).
 2. Then patch `web/src/index.css` / fonts / logo to match.
 3. Prefer semantic utilities — no parallel palette in JSX.
+
+## Penpot MCP (local runbook)
+
+The Core file is reached through the local `@penpot/mcp` server. [`.mcp.json`](../../.mcp.json) points agents at it (project scope — approve the server on first use).
+
+1. Start it with `npx -y @penpot/mcp@next`. The version must match the Penpot web version — Penpot 2.20.0 pairs with the `@next` dist-tag (`latest` is 2.15.4 and triggers a mismatch warning). Runtime installs under `~/.cache/penpot-mcp/<version>`.
+2. Ports: 4400 plugin server, 4401 MCP Streamable HTTP (`/mcp`), 4402 plugin WebSocket.
+3. In Penpot, load the plugin from `http://localhost:4400/manifest.json` and connect it. Keep the plugin tab open and the Penpot tab active — the server drops the connection otherwise.
+4. Machine-specific or credentialed MCP config stays in the harness's user-scope config, never in this repo.
+
+The old standalone `~/Projects/penpot-mcp` clone is deprecated (MCP now lives in the Penpot monorepo); do not run it on these ports.
