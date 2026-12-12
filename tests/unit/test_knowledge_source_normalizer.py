@@ -104,6 +104,31 @@ def test_dict_without_known_text_key_falls_back_to_json() -> None:
     assert '"sku": "SKU-99"' in res.slices[0].text
 
 
+def test_plain_document_dict_with_text_preserves_id_and_title() -> None:
+    res = normalize_mcp_content(
+        {"id": "doc-42", "title": "Summer Promo", "text": "20% off in store"},
+        source_slug="acme-kb",
+        tool_name="lookup",
+    )
+    assert res.truncated is False
+    assert len(res.slices) == 1
+    assert res.slices[0].ref == "doc-42"
+    assert res.slices[0].title == "Summer Promo"
+    assert res.slices[0].text == "20% off in store"
+
+
+def test_trailing_empty_candidates_do_not_set_truncated() -> None:
+    items = [{"id": f"doc-{i}", "text": f"fact {i}"} for i in range(1, 6)]
+    items.append({"id": "blank", "text": "   "})
+    res = normalize_mcp_content(
+        [{"type": "text", "text": json.dumps(items)}],
+        source_slug="acme-kb",
+        tool_name="search",
+    )
+    assert len(res.slices) == 5
+    assert res.truncated is False
+
+
 def test_empty_and_invalid_json_and_input_truncated_flag() -> None:
     empty = normalize_mcp_content(
         None, source_slug="acme-kb", tool_name="search", input_truncated=True

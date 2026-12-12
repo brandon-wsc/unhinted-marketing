@@ -52,6 +52,8 @@ def _extract_dict_text(item: Mapping[object, object]) -> str:
     direct = _first_non_empty_str(item, _TEXT_KEYS)
     if direct is not None:
         return direct
+    if any(key in item for key in _TEXT_KEYS):
+        return ""
     return _clean_text(json.dumps(item, ensure_ascii=False, sort_keys=True))
 
 
@@ -82,7 +84,7 @@ def _parse_text_block(text: str) -> list[object]:
 
 def _extract_mapping_block(block: Mapping[object, object]) -> list[object]:
     block_type = block.get("type")
-    if block_type == "text" or ("text" in block and block_type is None):
+    if block_type == "text":
         return _parse_text_block(str(block.get("text", "")))
     if block_type is None:
         return _expand_json_value(block)
@@ -147,14 +149,14 @@ def normalize_mcp_content(
     total_chars = 0
 
     for idx, item in enumerate(candidates, start=1):
-        if len(slices) >= cfg.max_slices:
-            truncated = True
-            break
         fields = _candidate_to_fields(
             item, source_slug=source_slug, tool_name=tool_name, index=idx
         )
         if fields is None:
             continue
+        if len(slices) >= cfg.max_slices:
+            truncated = True
+            break
         ref, title, text = fields
         remaining = cfg.max_total_chars - total_chars
         if remaining <= 0:

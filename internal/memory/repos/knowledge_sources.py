@@ -118,6 +118,32 @@ async def get_knowledge_source_by_slug(
     return await db.scalar(stmt)
 
 
+def _add_approved_tools(
+    db: AsyncSession,
+    source_id: uuid.UUID,
+    tools: list[PinnedToolSpec],
+    *,
+    approved_by: uuid.UUID | None,
+) -> list[KnowledgeSourceTool]:
+    now = datetime.now(UTC)
+    created: list[KnowledgeSourceTool] = []
+    for tool in tools:
+        row = KnowledgeSourceTool(
+            source_id=source_id,
+            tool_name=tool.tool_name,
+            pinned_schema_hash=tool.pinned_schema_hash,
+            pinned_input_schema=tool.pinned_input_schema,
+            pinned_output_schema=tool.pinned_output_schema,
+            enabled=tool.enabled,
+            status="approved",
+            approved_by=approved_by,
+            approved_at=now,
+        )
+        db.add(row)
+        created.append(row)
+    return created
+
+
 async def create_knowledge_source(
     db: AsyncSession,
     spec: NewKnowledgeSource,
@@ -141,21 +167,7 @@ async def create_knowledge_source(
     db.add(row)
     await db.flush()
     if tools:
-        now = datetime.now(UTC)
-        for tool in tools:
-            db.add(
-                KnowledgeSourceTool(
-                    source_id=row.id,
-                    tool_name=tool.tool_name,
-                    pinned_schema_hash=tool.pinned_schema_hash,
-                    pinned_input_schema=tool.pinned_input_schema,
-                    pinned_output_schema=tool.pinned_output_schema,
-                    enabled=tool.enabled,
-                    status="approved",
-                    approved_by=spec.created_by,
-                    approved_at=now,
-                )
-            )
+        _add_approved_tools(db, row.id, tools, approved_by=spec.created_by)
         await db.flush()
     return row
 
@@ -170,22 +182,7 @@ async def replace_knowledge_source_tools(
     await db.execute(
         delete(KnowledgeSourceTool).where(KnowledgeSourceTool.source_id == source_id)
     )
-    now = datetime.now(UTC)
-    created: list[KnowledgeSourceTool] = []
-    for tool in tools:
-        row = KnowledgeSourceTool(
-            source_id=source_id,
-            tool_name=tool.tool_name,
-            pinned_schema_hash=tool.pinned_schema_hash,
-            pinned_input_schema=tool.pinned_input_schema,
-            pinned_output_schema=tool.pinned_output_schema,
-            enabled=tool.enabled,
-            status="approved",
-            approved_by=approved_by,
-            approved_at=now,
-        )
-        db.add(row)
-        created.append(row)
+    created = _add_approved_tools(db, source_id, tools, approved_by=approved_by)
     await db.flush()
     return created
 

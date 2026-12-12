@@ -264,6 +264,44 @@ async def test_guarded_request_blocks_too_many_redirects(
 
 
 @pytest.mark.asyncio
+async def test_guarded_request_strips_authorization_on_cross_origin_redirect_and_downgrades_post(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_dns(
+        monkeypatch,
+        {
+            "kb.acme.example": ["93.184.216.34"],
+            "cdn.other.example": ["93.184.216.35"],
+        },
+    )
+    seen: list[tuple[str, str | None, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.headers.get("Host"), request.headers.get("Authorization")))
+        if request.headers.get("Host") == "kb.acme.example":
+            return httpx.Response(302, headers={"Location": "https://cdn.other.example/data"})
+        return httpx.Response(200, content=b"ok")
+
+    resp, body, truncated = await guarded_knowledge_request(
+        "POST",
+        "https://kb.acme.example/mcp",
+        options=KnowledgeRequestOptions(
+            headers={"Authorization": "Bearer secret-token"},
+            json_body={"q": "promo"},
+            deployment_mode="cloud",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    assert resp.status_code == 200
+    assert body == b"ok"
+    assert truncated is False
+    assert seen == [
+        ("POST", "kb.acme.example", "Bearer secret-token"),
+        ("GET", "cdn.other.example", None),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_guarded_request_rejects_both_json_and_content() -> None:
     with pytest.raises(ValueError, match="not both"):
         await guarded_knowledge_request(
