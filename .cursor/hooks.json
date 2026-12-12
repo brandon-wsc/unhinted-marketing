@@ -4,7 +4,7 @@
     "beforeShellExecution": [
       {
         "command": ".agents/hooks/pr-gate.sh",
-        "matcher": "(^|[;&|`$(])\\s*gh\\s+pr\\s+create"
+        "matcher": "(^|[;&|`$(])\\s*((env\\s+|[A-Za-z_][A-Za-z0-9_]*=[^\\s]*\\s+)*)gh\\s+pr\\s+create"
       }
     ]
   }

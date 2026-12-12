@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (origin/main...HEAD), which is what the pr-gate requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
+description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (the PR's base...HEAD — origin/main, or origin/release/vX.Y for release patches), which is what the pr-gate requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
 ---
 
 # Code review

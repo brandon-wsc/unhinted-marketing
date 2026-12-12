@@ -32,10 +32,6 @@ elif [ -n "$hook_event" ]; then
   shell_tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)
   if [ "$shell_tool" = "Bash" ]; then
     harness="claude"
-  elif [ -n "$shell_tool" ] && [ "$shell_tool" != "exec" ]; then
-    # Claude Code fires a Bash-matcher hook on other shell-bearing tools
-    # (Monitor) where updatedInput has no effect — nothing to gate.
-    exit 0
   else
     harness="devin"
   fi
