@@ -16,6 +16,7 @@ Hub for **what** marketing knowledge Unhinted needs, **how** session nodes consu
 | [COLLECT.md](./COLLECT.md) | Human-provided knowledge: org/user libraries, cover rules, import, retrieve | Ops / backend |
 | [UI.md](./UI.md) | Company settings IA: Voice / Products (Org\|Mine) / Approvals — what UI collects | Product / frontend |
 | [EXTERNAL_SOURCES_SPEC.md](./EXTERNAL_SOURCES_SPEC.md) | Proposed read-only outbound Knowledge Sources (remote MCP): data model, contracts, routes, SSRF, BDD — pre-implementation | Product / backend design |
+| [EXTERNAL_SOURCES_BDD_PLAN.md](./EXTERNAL_SOURCES_BDD_PLAN.md) | How the spec's 19 scenarios execute: 8 pytest-bdd HTTP scenarios + 11 plain unit tests, per KS1-KS3 | Backend / test |
 
 **Not in this folder**
 
