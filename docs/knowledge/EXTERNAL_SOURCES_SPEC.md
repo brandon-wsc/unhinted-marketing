@@ -1,7 +1,7 @@
 # Outbound Knowledge Sources — Implementation Spec & BDD
 
 > **Authority:** [ADR 0075](../adr/0075-outbound-knowledge-sources-via-mcp.md) · **Glossary:** [CONTEXT.md](../../CONTEXT.md) · **Knowledge planes:** [MODEL.md](./MODEL.md) / [SESSION.md](./SESSION.md)  
-> **Status:** Draft spec (pre-implementation)
+> **Status:** Implemented (KS1–KS3 shipped)
 
 Implementation specification and Gherkin BDD scenarios for connecting customer-operated, read-only RAG / ontology MCP servers (**Knowledge Sources**) into Unhinted using per-user OAuth 2.1 (**Knowledge Grants**) or explicit org-shared token fallback.
 
@@ -191,6 +191,13 @@ class QueryKnowledgeSourceResponse(BaseModel):
 ---
 
 ## 7. BDD Behavior Scenarios (Gherkin)
+
+Executable test homes (see [EXTERNAL_SOURCES_BDD_PLAN.md](./EXTERNAL_SOURCES_BDD_PLAN.md)):
+- Registration & SSRF (6 HTTP BDD scenarios): `tests/api/bdd/features/knowledge_sources_registration.feature` + `tests/api/bdd/step_defs/test_knowledge_sources_registration.py` + `tests/unit/test_knowledge_source_ssrf.py`
+- Per-user Knowledge Grants (OAuth 2.1 PKCE): `tests/api/bdd/features/knowledge_sources_grants.feature` + `tests/api/bdd/step_defs/test_knowledge_sources_grants.py`
+- Schema-hash pinning & re-approval: `tests/api/bdd/features/knowledge_sources_schema_pinning.feature` + `tests/api/bdd/step_defs/test_knowledge_sources_schema_pinning.py` + `tests/unit/test_knowledge_source_schema_hash.py`
+- Client credential selection, refresh, drift, timeout & normalizer: `tests/unit/test_knowledge_source_client.py`, `tests/unit/test_knowledge_source_normalizer.py`
+- Session harness budget, missing-grant degrade, prompt-injection boundary & `product_clarify`: `tests/unit/test_knowledge_source_tool.py`, `tests/unit/test_draft_harness.py`
 
 ```gherkin
 Feature: Knowledge Source registration and tool pinning

@@ -19,7 +19,7 @@ from internal.session.leases import (
     session_leases,
 )
 
-from . import attachments, invoke, park, persist, resume
+from . import attachments, invoke, knowledge_sources, park, persist, resume
 from .errors import SessionTurnConflict
 
 if TYPE_CHECKING:
@@ -190,6 +190,11 @@ async def _stage_message_turn(
         graph_input["attachments"] = await attachments._hydrate_session_attachments(
             db, session_id, referenced_ids=attachment_ids
         )
+    graph_input["knowledge_sources"] = await knowledge_sources.hydrate_session_knowledge_sources(
+        db, company_id=session.company_id, user_id=session.user_id
+    )
+    graph_input["knowledge_slices"] = []
+    graph_input["knowledge_auth_required"] = []
     # Always overwrite. A previous parked turn can leave the flag on the
     # checkpoint; a normal revise must be allowed to accept the caption.
     graph_input["hold_image_park"] = hold_image_park

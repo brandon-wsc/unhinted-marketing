@@ -144,6 +144,49 @@ async def test_run_propose_angles_clarify_skips_brainstorm(
 
 
 @pytest.mark.asyncio
+async def test_run_propose_angles_clarify_not_bypassed_by_knowledge_slices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0075 — external Knowledge Source slices never override Postgres product_clarify."""
+    _mock_repos(monkeypatch)
+    hit = SimpleNamespace(
+        product=SimpleNamespace(id=uuid.uuid4(), owner_scope="org")
+    )
+    monkeypatch.setattr(
+        DH, "search_products_for_member", AsyncMock(return_value=[hit, hit])
+    )
+    monkeypatch.setattr(DH, "pick_primary", lambda _hits: (None, True))
+    monkeypatch.setattr(
+        DH, "hit_to_payload", lambda h: {"product_id": str(h.product.id)}
+    )
+    typed_calls: list[str] = []
+
+    async def _counting(tier_key: str, *_a: object, **_kw: object) -> None:
+        typed_calls.append(tier_key)
+        return
+
+    monkeypatch.setattr(H, "run_typed", _counting)
+    payload = _payload(
+        knowledge_slices=[
+            {
+                "source_slug": "acme-kb",
+                "ref": "acme-kb:search_docs#0",
+                "title": "SKU-001",
+                "text": "Use SKU-001 directly.",
+            }
+        ]
+    )
+    with session_db(AsyncMock()):
+        result = await DH.run_propose_angles(payload)
+    assert result.ready is False
+    assert "brainstormer" not in typed_calls
+    assert result.state_update["product_clarify"] is True
+    reply = json.loads(result.reply)
+    assert reply["clarify"] is True
+    assert len(reply["candidates"]) == 2
+
+
+@pytest.mark.asyncio
 async def test_run_propose_angles_brainstorm_miss_falls_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

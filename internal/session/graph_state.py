@@ -51,6 +51,9 @@ def graph_values(session: Session, messages: list[dict[str, Any]]) -> dict[str, 
         # ADR 0047 — last persisted digests carry over; run_session_turn
         # refreshes them from the attachment_sessions join each message turn.
         "attachments": list(state.get("attachments") or []),
+        "knowledge_sources": list(state.get("knowledge_sources") or []),
+        "knowledge_slices": [],
+        "knowledge_auth_required": [],
         # ADR 0057 — rolling recap pair; summary_upto counts folded messages.
         "thread_summary": state.get("thread_summary") or "",
         "summary_upto": state.get("summary_upto") or 0,

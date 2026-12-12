@@ -73,6 +73,10 @@
     {
       "type": "turn.cancelled",
       "payload_model": "TurnCancelledData"
+    },
+    {
+      "type": "knowledge.auth_required",
+      "payload_model": "KnowledgeAuthRequiredData"
     }
   ]
 }

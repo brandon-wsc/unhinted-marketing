@@ -401,12 +401,30 @@ async def thread_recap(state: SessionState) -> dict[str, Any]:
 # ADR 0047 §5 — digest-only whitelist for the chat payload; raw doc_profile
 # or chunk text must never reach the prompt.
 _CHAT_ATTACHMENT_FIELDS = ("id", "filename", "title", "kind_guess", "status", "partial")
+# ADR 0075 §3 — digest-only whitelist for active Knowledge Sources; raw MCP
+# tool descriptions, endpoints, and secrets must never reach the prompt.
+_CHAT_KNOWLEDGE_SOURCE_FIELDS = (
+    "source_slug",
+    "name",
+    "usage_hint",
+    "grant_status",
+    "approved_tools",
+)
+
 
 def _chat_attachment_digests(state: SessionState) -> list[dict[str, Any]]:
     """Whitelist ``state["attachments"]`` digests for the agent prompt (§5/§13)."""
     out: list[dict[str, Any]] = []
     for digest in state.get("attachments") or []:
         out.append({key: digest.get(key) for key in _CHAT_ATTACHMENT_FIELDS})
+    return out
+
+
+def _chat_knowledge_source_digests(state: SessionState) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for digest in state.get("knowledge_sources") or []:
+        if digest.get("source_slug"):
+            out.append({key: digest.get(key) for key in _CHAT_KNOWLEDGE_SOURCE_FIELDS})
     return out
 
 def _session_agent_ids(state: SessionState) -> tuple[uuid.UUID | None, uuid.UUID | None]:
@@ -420,35 +438,36 @@ def _session_agent_ids(state: SessionState) -> tuple[uuid.UUID | None, uuid.UUID
 
 def _session_agent_payload(state: SessionState, user: str) -> str:
     pack = _voice_pack(state)
-    return json.dumps(
-        {
-            "history": _live_messages(state),
-            "latest": user,
-            "thread_summary": _thread_summary(state),
-            "mode": state.get("mode", MODE_CHAT),
-            "has_draft": bool((state.get("draft") or {}).get("caption")),
-            "research_rule_pass": bool(state.get("research_rule_pass")),
-            "research_signals": (state.get("research_signals") or [])[:8],
-            "signals_trusted": _signals_trusted(state),
-            "voice_pack": {
-                "roast_level": pack.get("roast_level"),
-                "locale": pack.get("locale"),
-            },
-            "product_clarify": bool(state.get("product_clarify")),
-            "product_candidates": (state.get("product_candidates") or [])[:3],
-            "primary_product": state.get("primary_product"),
-            "offered_angles": offered_angles(state.get("brief")),
-            "chosen_angle": state.get("chosen_angle"),
-            "angle_feedback": state.get("angle_feedback"),
-            "draft": state.get("draft") or {},
-            "reviewer_feedback": state.get("reviewer_feedback"),
-            "review_attempts": int(state.get("review_attempts") or 0),
-            "need_image": bool(state.get("need_image")),
-            "image_plan": state.get("image_plan"),
-            "attachments": _chat_attachment_digests(state),
+    payload: dict[str, Any] = {
+        "history": _live_messages(state),
+        "latest": user,
+        "thread_summary": _thread_summary(state),
+        "mode": state.get("mode", MODE_CHAT),
+        "has_draft": bool((state.get("draft") or {}).get("caption")),
+        "research_rule_pass": bool(state.get("research_rule_pass")),
+        "research_signals": (state.get("research_signals") or [])[:8],
+        "signals_trusted": _signals_trusted(state),
+        "voice_pack": {
+            "roast_level": pack.get("roast_level"),
+            "locale": pack.get("locale"),
         },
-        ensure_ascii=False,
-    )
+        "product_clarify": bool(state.get("product_clarify")),
+        "product_candidates": (state.get("product_candidates") or [])[:3],
+        "primary_product": state.get("primary_product"),
+        "offered_angles": offered_angles(state.get("brief")),
+        "chosen_angle": state.get("chosen_angle"),
+        "angle_feedback": state.get("angle_feedback"),
+        "draft": state.get("draft") or {},
+        "reviewer_feedback": state.get("reviewer_feedback"),
+        "review_attempts": int(state.get("review_attempts") or 0),
+        "need_image": bool(state.get("need_image")),
+        "image_plan": state.get("image_plan"),
+        "attachments": _chat_attachment_digests(state),
+    }
+    ks_digests = _chat_knowledge_source_digests(state)
+    if ks_digests:
+        payload["knowledge_sources"] = ks_digests
+    return json.dumps(payload, ensure_ascii=False)
 
 def _draft_in_payload(state: SessionState, user: str) -> dict[str, Any]:
     """Context payload for the agent's draft tools (propose/draft/revise)."""
@@ -511,6 +530,7 @@ async def session_agent(state: SessionState) -> dict[str, Any]:
         company_id=company_id,
         user_id=user_id,
         session_id=_thread_uuid(state),
+        knowledge_slices=list(state.get("knowledge_slices") or []),
         research_allowed=bool(state.get("research_rule_pass")),
         research_in=_research_in_payload(state, user),
         draft_in=_draft_in_payload(state, user),
@@ -551,6 +571,10 @@ def _merge_agent_outputs(out: dict[str, Any], deps: Any) -> None:
     for slice_ in (deps.research_out, deps.draft_out, deps.write_out, deps.image_out):
         if slice_:
             out.update(slice_)
+    if deps.knowledge_slices:
+        out["knowledge_slices"] = list(deps.knowledge_slices)
+    if deps.knowledge_auth_required:
+        out["knowledge_auth_required"] = list(deps.knowledge_auth_required)
     if deps.next:
         out["intent"] = deps.intent
 
@@ -660,7 +684,6 @@ async def grounding_check(state: SessionState) -> dict[str, Any]:
     return {"source_signal_ids": kept, "grounding_ok": True, "reviewer_feedback": ""}
 
 def _product_claim_ok(state: SessionState) -> tuple[bool, str]:
-    """If primary_product is set, numeric claims in caption must appear in search_document."""
     primary = state.get("primary_product")
     if not isinstance(primary, dict) or not primary.get("product_id"):
         return True, ""
@@ -671,7 +694,10 @@ def _product_claim_ok(state: SessionState) -> tuple[bool, str]:
     claimed = set(re.findall(r"\d+(?:\.\d+)?", caption))
     if not claimed:
         return True, ""
-    grounded = set(re.findall(r"\d+(?:\.\d+)?", doc))
+    slice_text = " ".join(
+        str(item.get("text") or "") for item in (state.get("knowledge_slices") or [])
+    )
+    grounded = set(re.findall(r"\d+(?:\.\d+)?", f"{doc} {slice_text}"))
     invented = sorted(claimed - grounded)
     if invented:
         return (

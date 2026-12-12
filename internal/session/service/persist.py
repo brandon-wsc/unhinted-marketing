@@ -76,6 +76,29 @@ async def _stage_image_park_preview(
     return staged_preview
 
 
+def _auth_required_slugs(values: dict[str, Any]) -> list[str]:
+    return list(dict.fromkeys(str(s) for s in (values.get("knowledge_auth_required") or []) if s))
+
+
+def _assistant_knowledge_metadata(values: dict[str, Any]) -> dict[str, Any] | None:
+    meta: dict[str, Any] = {}
+    auth_slugs = _auth_required_slugs(values)
+    if auth_slugs:
+        meta["knowledge_auth_required"] = auth_slugs
+    citations = [
+        {
+            "ref": str(item.get("ref") or ""),
+            "title": item.get("title"),
+            "source_slug": str(item.get("source_slug") or ""),
+        }
+        for item in (values.get("knowledge_slices") or [])
+        if isinstance(item, dict) and item.get("ref")
+    ]
+    if citations:
+        meta["knowledge_citations"] = citations
+    return meta or None
+
+
 async def _save_new_assistant_messages(
     db: AsyncSession,
     session: Session,
@@ -85,14 +108,17 @@ async def _save_new_assistant_messages(
 ) -> list:
     prior_count = len(message_dicts)
     new_messages = (values.get("messages") or [])[prior_count:]
+    assistant_meta = _assistant_knowledge_metadata(values)
     saved_assistant: list = []
-    for msg in new_messages:
+    for idx, msg in enumerate(new_messages):
         if msg.get("role") == "assistant":
+            is_last = idx == len(new_messages) - 1
             saved = await repos.add_session_message(
                 db,
                 session_id=session.id,
                 role="assistant",
                 content=str(msg.get("content") or ""),
+                metadata=assistant_meta if is_last else None,
             )
             saved_assistant.append(saved)
             if entry is not None:
@@ -132,6 +158,12 @@ def _session_state_from_values(
         "image_format": values.get("image_format"),
         "chosen_image_format": values.get("chosen_image_format"),
         "attachments": values.get("attachments") or (session.state or {}).get("attachments") or [],
+        "knowledge_sources": (
+            values["knowledge_sources"]
+            if "knowledge_sources" in values
+            else ((session.state or {}).get("knowledge_sources") or [])
+        ),
+        "knowledge_auth_required": _auth_required_slugs(values),
         "thread_summary": values.get("thread_summary") or "",
         "summary_upto": values.get("summary_upto") or 0,
         "awaiting_image_ok": parked_node == IMAGE_PARK_NODE,
@@ -205,6 +237,14 @@ def _append_text_events(events: list[dict[str, Any]], values: dict[str, Any]) ->
         )
     if values.get("draft"):
         events.append({"type": "draft.copy_updated", "data": values["draft"]})
+    auth_slugs = _auth_required_slugs(values)
+    if auth_slugs:
+        events.append(
+            {
+                "type": "knowledge.auth_required",
+                "data": {"source_slugs": auth_slugs},
+            }
+        )
 
 
 def _append_image_events(

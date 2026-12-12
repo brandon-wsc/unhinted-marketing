@@ -19,7 +19,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from langchain.agents import create_agent
@@ -37,6 +37,7 @@ from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from internal.knowledge_sources import client as ks_client
 from internal.llm.recorder import LlmCallRecordBuilder, mark_last_call, track
 from internal.llm.resolve import resolve_llm_model
 from internal.llm.router import (
@@ -55,6 +56,7 @@ from internal.session.events import session_event_bus
 from internal.session.io import omit_nulls
 from internal.session.tiers import NODE_MODEL_TIERS
 from schemas.tools import (
+    QueryKnowledgeSourceResponse,
     QueryMarketTrendsResponse,
     QueryMarketTrendsSignal,
     ReadAttachmentResponse,
@@ -64,10 +66,15 @@ from schemas.tools import (
 logger = logging.getLogger(__name__)
 
 PUBLISH_TOOL_NAMES = frozenset({"publish_social_post"})
-CHAT_TOOL_NAMES = frozenset({"query_market_trends", "read_attachment"})
+CHAT_TOOL_NAMES = frozenset(
+    {"query_market_trends", "read_attachment", "query_knowledge_source"}
+)
 
 # ADR 0047 §6 — per-turn read_attachment budget (chosen cap in the 2–3 range).
 MAX_ATTACHMENT_READS_PER_TURN = 3
+# ADR 0075 §5 — per-turn query_knowledge_source budget.
+MAX_KNOWLEDGE_QUERIES_PER_TURN = 3
+_MAX_KNOWLEDGE_SLICES_STORED = 15
 
 # Safety bound on the agent loop — far past any legit turn (the 3-read
 # attachment budget ends read loops on its own). LangGraph counts supersteps
@@ -84,11 +91,15 @@ _model_override: BaseChatModel | None = None
 @dataclass
 class ChatDeps:
     company_id: uuid.UUID | None = None
-    # ADR 0047 §14 — owner scope is re-checked on every read_attachment call;
-    # the ids the LLM emits are untrusted, so the tool needs both ids.
+    # ADR 0047 §14 / ADR 0075 §5 — owner scope is re-checked on every
+    # read_attachment and query_knowledge_source call; LLM args are untrusted.
     user_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
     # Per-turn read_attachment counter (deps are rebuilt each turn).
     attachment_reads: int = 0
+    knowledge_queries: int = 0
+    knowledge_slices: list[dict[str, Any]] = field(default_factory=list)
+    knowledge_auth_required: list[str] = field(default_factory=list)
 
 
 def set_chat_model_override(model: BaseChatModel | None) -> None:
@@ -269,6 +280,93 @@ def read_attachment_tool(deps: ChatDeps) -> BaseTool:
     return read_attachment
 
 
+async def execute_knowledge_query(
+    req: ks_client.KnowledgeQueryRequest,
+) -> QueryKnowledgeSourceResponse:
+    """Module-level seam for ``query_knowledge_source`` (ADR 0075)."""
+    return await ks_client.query_knowledge_source_tool(req)
+
+
+def _record_knowledge_outcome(
+    deps: ChatDeps, response: QueryKnowledgeSourceResponse, slug: str
+) -> None:
+    if response.auth_required and slug and slug not in deps.knowledge_auth_required:
+        deps.knowledge_auth_required.append(slug)
+    if not response.slices:
+        return
+    seen_refs = {str(item.get("ref") or "") for item in deps.knowledge_slices}
+    for slc in response.slices:
+        if len(deps.knowledge_slices) >= _MAX_KNOWLEDGE_SLICES_STORED:
+            break
+        if slc.ref in seen_refs:
+            continue
+        seen_refs.add(slc.ref)
+        deps.knowledge_slices.append(
+            {
+                "source_slug": response.source_slug,
+                "ref": slc.ref,
+                "title": slc.title,
+                "text": slc.text,
+            }
+        )
+
+
+async def _run_query_knowledge_source(
+    deps: ChatDeps,
+    source_slug: str,
+    query: str,
+    tool_name: str | None = None,
+) -> QueryKnowledgeSourceResponse:
+    slug = (source_slug or "").strip()
+    q = (query or "").strip()
+    tname = (tool_name or "").strip() or None
+    if not slug or not q:
+        return QueryKnowledgeSourceResponse(
+            source_slug=slug, error="missing_source_or_query"
+        )
+    if deps.company_id is None or deps.user_id is None:
+        return QueryKnowledgeSourceResponse(source_slug=slug, error="missing_scope")
+    deps.knowledge_queries += 1
+    if deps.knowledge_queries > MAX_KNOWLEDGE_QUERIES_PER_TURN:
+        return QueryKnowledgeSourceResponse(source_slug=slug, error="budget_exceeded")
+    req = ks_client.KnowledgeQueryRequest(
+        company_id=deps.company_id,
+        user_id=deps.user_id,
+        source_slug=slug,
+        query=q,
+        tool_name=tname,
+        session_id=deps.session_id,
+    )
+    try:
+        response = await execute_knowledge_query(req)
+    except Exception:
+        logger.warning("query_knowledge_source seam failed", exc_info=True)
+        return QueryKnowledgeSourceResponse(source_slug=slug, error="query_failed")
+    _record_knowledge_outcome(deps, response, slug)
+    return response
+
+
+def query_knowledge_source_tool(deps: ChatDeps) -> BaseTool:
+    """Build the ``query_knowledge_source`` tool bound to this call's ``deps``."""
+
+    @tool
+    async def query_knowledge_source(
+        source_slug: str,
+        query: str,
+        tool_name: str | None = None,
+    ) -> str:
+        """Read-only lookup against one approved company Knowledge Source (ADR 0075).
+
+        Pass ``source_slug`` from the ``knowledge_sources`` digest plus a concise
+        ``query`` (and optional ``tool_name`` when the source has multiple approved
+        tools). Bounded to 3 queries per turn; fail-closed; never publishes or writes.
+        """
+        response = await _run_query_knowledge_source(deps, source_slug, query, tool_name)
+        return response.model_dump_json()
+
+    return query_knowledge_source
+
+
 def with_extra_tools(base: list[Any], extra_tools: Sequence[Any]) -> list[Any]:
     """Append ``extra_tools`` — ``BaseTool`` instances pass through, callables wrap via ``tool``."""
     for extra in extra_tools:
@@ -278,7 +376,14 @@ def with_extra_tools(base: list[Any], extra_tools: Sequence[Any]) -> list[Any]:
 
 def chat_tools(deps: ChatDeps, extra_tools: Sequence[Any] = ()) -> list[Any]:
     """LangChain tools on the chat loop — publish-class names never registered."""
-    return with_extra_tools([query_market_trends, read_attachment_tool(deps)], extra_tools)
+    return with_extra_tools(
+        [
+            query_market_trends,
+            read_attachment_tool(deps),
+            query_knowledge_source_tool(deps),
+        ],
+        extra_tools,
+    )
 
 
 async def _publish_deltas(
