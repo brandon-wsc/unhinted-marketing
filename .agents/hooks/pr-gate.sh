@@ -1,16 +1,4 @@
 #!/bin/bash
-# A hook payload carries no cwd, so the hook cannot tell which worktree
-# `gh pr create` targets — resolving `git rev-parse` here (even relative
-# to DEVIN_PROJECT_DIR) always sees the main checkout. Instead of
-# checking in the wrong tree, the Devin and Claude Code paths rewrite the
-# command via `updatedInput`: the `gh pr create` token is wrapped in
-# .agents/hooks/pr-gate-check.sh, which runs inside the agent's shell
-# and verifies stamps against the real worktree's HEAD before exec'ing
-# the wrapped command. Cursor's beforeShellExecution cannot rewrite
-# input, so that path runs the shared check from the hook's own cwd —
-# correct when the workspace root is the working tree, stale when a
-# session rooted elsewhere drives commands in a worktree.
-#
 # Claude Code (v2.0.10+) rewrites through hookSpecificOutput.updatedInput,
 # which replaces the whole tool_input object — the untouched fields
 # (description, timeout, run_in_background) ride along so the rewritten

@@ -84,6 +84,5 @@ deploy/.demo-deployed
 # repo uses .venv, not uv — ignore stray uv lockfiles
 uv.lock
 
-# Claude Code — local permission overrides and per-session worktrees
 .claude/settings.local.json
 .claude/worktrees/
