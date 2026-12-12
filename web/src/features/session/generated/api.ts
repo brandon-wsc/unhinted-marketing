@@ -3099,6 +3099,11 @@ export type components = {
             oauth_metadata?: components["schemas"]["KnowledgeOAuthMetadata"] | null;
             /** Tools */
             tools?: components["schemas"]["KnowledgeSourceToolPreview"][];
+            /**
+             * Auth Required
+             * @default false
+             */
+            auth_required: boolean;
         };
         /** KnowledgeSourceListResponse */
         KnowledgeSourceListResponse: {

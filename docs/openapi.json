@@ -9617,6 +9617,11 @@
             },
             "type": "array",
             "title": "Tools"
+          },
+          "auth_required": {
+            "type": "boolean",
+            "title": "Auth Required",
+            "default": false
           }
         },
         "type": "object",

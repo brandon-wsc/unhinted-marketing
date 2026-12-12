@@ -252,6 +252,7 @@ async def discover_source(
             )
             for t in result.tools
         ],
+        auth_required=result.auth_required,
     )
 
 

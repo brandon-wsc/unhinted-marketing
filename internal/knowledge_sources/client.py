@@ -84,6 +84,7 @@ class DiscoveryResult:
     transport: KnowledgeSourceTransport
     tools: list[DiscoveredTool]
     oauth_metadata: dict[str, object] | None
+    auth_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -367,17 +368,20 @@ async def discover_knowledge_source(
         private_host_allowlist=options.private_host_allowlist if options else None,
     )
     oauth_meta = await discover_oauth_metadata(endpoint_url, options=options)
+    auth_required = False
     try:
         tools = await list_remote_tools(
             endpoint_url, transport=transport, bearer_token=bearer_token, options=options
         )
     except KnowledgeUnauthorizedError:
         tools = []
+        auth_required = True
     return DiscoveryResult(
         endpoint_url=endpoint_url,
         transport=transport,
         tools=tools,
         oauth_metadata=oauth_meta,
+        auth_required=auth_required,
     )
 
 

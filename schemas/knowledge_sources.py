@@ -81,6 +81,7 @@ class KnowledgeSourceDiscoverResponse(BaseModel):
     transport: KnowledgeSourceTransport
     oauth_metadata: KnowledgeOAuthMetadata | None = None
     tools: list[KnowledgeSourceToolPreview] = Field(default_factory=list)
+    auth_required: bool = False
 
 
 class KnowledgeSourceCreate(BaseModel):
