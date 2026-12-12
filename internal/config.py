@@ -189,9 +189,6 @@ class Settings(BaseSettings):
     # Empty → reuse semantic_router_model
     product_embedding_model: str = ""
 
-    # Outbound Knowledge Sources (ADR 0075) — comma-separated hostnames allowed
-    # to resolve to private/RFC1918 addresses when DEPLOYMENT_MODE=onprem.
-    # Ignored in cloud mode; link-local / metadata IPs remain blocked everywhere.
     knowledge_source_private_host_allowlist: str = ""
 
     @property

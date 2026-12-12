@@ -1,5 +1,3 @@
-"""Unit tests for outbound Knowledge Source SSRF guard (ADR 0075, KS1)."""
-
 from __future__ import annotations
 
 import socket

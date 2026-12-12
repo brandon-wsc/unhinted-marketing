@@ -1,19 +1,3 @@
-"""SSRF guard for outbound Knowledge Source MCP endpoints (ADR 0075 §5).
-
-Builds on ``internal.llm.ssrf`` with stricter transport and deployment-mode
-policy:
-- HTTPS only (no ``http://``, ``stdio://``, or other schemes; no userinfo)
-- ``cloud`` Deployment Mode: blocks every non-global IP (loopback, RFC1918,
-  ULA, CGNAT, link-local, metadata, multicast, unspecified) and ignores any
-  private-host allowlist
-- ``onprem`` Deployment Mode: always blocks link-local/metadata, loopback,
-  multicast, unspecified, and reserved IPs; allows private/RFC1918/ULA/CGNAT
-  addresses ONLY when the normalized hostname is explicitly listed in
-  ``settings.knowledge_source_private_host_allowlist``
-- Pins the validated IP (DNS-rebinding safe) and re-validates every redirect hop
-- Caps response bytes (256 KiB) while reading
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
 KNOWLEDGE_SOURCE_TIMEOUT_SECONDS = 8.0
-KNOWLEDGE_SOURCE_MAX_RESPONSE_BYTES = 262_144  # 256 KiB
+KNOWLEDGE_SOURCE_MAX_RESPONSE_BYTES = 262_144
 _CGNAT_NET = ipaddress.IPv4Network("100.64.0.0/10")
 
 

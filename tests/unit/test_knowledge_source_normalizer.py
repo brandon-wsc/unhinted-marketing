@@ -1,5 +1,3 @@
-"""Unit tests for outbound MCP slice normalizer (ADR 0075, KS1)."""
-
 from __future__ import annotations
 
 import json
@@ -14,7 +12,6 @@ from internal.knowledge_sources.normalizer import (
 
 
 def test_large_json_array_bounded_to_five_slices_and_1200_chars() -> None:
-    """BDD scenario: Generic normalizer converts large MCP output into bounded slices."""
     items = [
         {
             "id": f"doc-{i}" if i % 2 == 1 else "",
