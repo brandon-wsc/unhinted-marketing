@@ -187,6 +187,42 @@ async def replace_knowledge_source_tools(
     return created
 
 
+async def upsert_approved_tools(
+    db: AsyncSession,
+    source_id: uuid.UUID,
+    tools: list[PinnedToolSpec],
+    *,
+    approved_by: uuid.UUID | None,
+) -> list[KnowledgeSourceTool]:
+    existing_rows = list(
+        (
+            await db.scalars(
+                select(KnowledgeSourceTool).where(KnowledgeSourceTool.source_id == source_id)
+            )
+        ).all()
+    )
+    by_name = {row.tool_name: row for row in existing_rows}
+    now = datetime.now(UTC)
+    updated: list[KnowledgeSourceTool] = []
+    for spec in tools:
+        existing = by_name.get(spec.tool_name)
+        if existing is not None:
+            existing.pinned_schema_hash = spec.pinned_schema_hash
+            existing.pinned_input_schema = spec.pinned_input_schema
+            existing.pinned_output_schema = spec.pinned_output_schema
+            existing.enabled = spec.enabled
+            existing.status = "approved"
+            existing.approved_by = approved_by
+            existing.approved_at = now
+            updated.append(existing)
+        else:
+            updated.extend(
+                _add_approved_tools(db, source_id, [spec], approved_by=approved_by)
+            )
+    await db.flush()
+    return updated
+
+
 async def suspend_drifted_tool(
     db: AsyncSession,
     source_id: uuid.UUID,

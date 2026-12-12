@@ -13,6 +13,10 @@ from cmd.api.routes.auth import router as auth_router
 from cmd.api.routes.byok import router as byok_router
 from cmd.api.routes.companies import router as companies_router
 from cmd.api.routes.invites import router as invites_router
+from cmd.api.routes.knowledge_sources import (
+    oauth_callback_router as knowledge_sources_oauth_callback_router,
+)
+from cmd.api.routes.knowledge_sources import router as knowledge_sources_router
 from cmd.api.routes.mcp import discovery_router as oauth_discovery_router
 from cmd.api.routes.mcp import router as mcp_router
 from cmd.api.routes.media import router as media_router
@@ -155,6 +159,8 @@ def create_app(*, lifespan_fn: Any = lifespan) -> FastAPI:
     application.include_router(oauth_callback_router, prefix="/api")
     application.include_router(storage_router, prefix="/api")
     application.include_router(invites_router, prefix="/api")
+    application.include_router(knowledge_sources_router, prefix="/api")
+    application.include_router(knowledge_sources_oauth_callback_router, prefix="/api")
     application.include_router(products_router, prefix="/api")
     application.include_router(proposals_router, prefix="/api")
     application.include_router(publish_approvals_router, prefix="/api")
