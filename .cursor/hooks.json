@@ -6,12 +6,6 @@
         "command": ".agents/hooks/pr-gate.sh",
         "matcher": "(^|[;&|`$(])\\s*gh\\s+pr\\s+create"
       }
-    ],
-    "subagentStop": [
-      {
-        "command": ".agents/hooks/pr-gate.sh",
-        "matcher": "comment-sicko"
-      }
     ]
   }
 }

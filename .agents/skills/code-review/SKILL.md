@@ -105,6 +105,7 @@ clean or every finding is accepted:
 git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
 ```
 
-The hook accepts the stamp while it stays an ancestor of HEAD — new
-commits on top keep it valid; rebase or amend onto a new line of history
-invalidates it, so re-run the review after reshaping the branch.
+The stamp is a ran-it receipt, not a quality gate — same trust model as
+the comment-sicko stamp. `.agents/hooks/pr-gate-check.sh` compares it to
+HEAD exactly, so any new commit — including an amend or a rebase —
+requires re-running the review.

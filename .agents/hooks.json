@@ -11,18 +11,6 @@
           }
         ]
       }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "invoke_subagent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "./hooks/pr-gate.sh",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   }
 }
