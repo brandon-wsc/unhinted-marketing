@@ -25,10 +25,11 @@ from internal.knowledge_sources.oauth import (
     build_callback_url,
     build_oauth_start,
     decode_oauth_state,
+    decrypt_optional_secret,
     exchange_oauth_code,
 )
 from internal.knowledge_sources.ssrf import validate_knowledge_source_url_async
-from internal.llm.keys import ByokEncryptionError, decrypt_key, encrypt_key, mask_key
+from internal.llm.keys import ByokEncryptionError, encrypt_key, mask_key
 from internal.llm.ssrf import UnsafeUrlError
 from internal.memory.database import get_db, open_session
 from internal.memory.models import KnowledgeGrant, KnowledgeSource, User
@@ -43,14 +44,15 @@ from internal.memory.repos.knowledge_sources import (
     get_knowledge_source_by_slug,
     list_knowledge_sources,
     list_user_knowledge_grants,
-    replace_knowledge_source_tools,
     set_knowledge_source_status,
+    upsert_approved_tools,
     upsert_knowledge_grant,
 )
 from schemas.knowledge_sources import (
     KnowledgeGrantListResponse,
     KnowledgeGrantMemberStatus,
     KnowledgeGrantStatus,
+    KnowledgeOAuthMetadata,
     KnowledgeOAuthStartResponse,
     KnowledgeSourceCreate,
     KnowledgeSourceDiscoverRequest,
@@ -77,13 +79,10 @@ def _encrypt_or_503(raw: str) -> str:
         ) from exc
 
 
-def _decrypt_optional(ciphertext: str | None) -> str | None:
-    if not ciphertext:
+def _to_oauth_metadata(raw: dict[str, object] | None) -> KnowledgeOAuthMetadata | None:
+    if not raw:
         return None
-    try:
-        return decrypt_key(ciphertext)
-    except ByokEncryptionError:
-        return None
+    return KnowledgeOAuthMetadata.model_validate(raw)
 
 
 def _to_response(row: KnowledgeSource) -> KnowledgeSourceResponse:
@@ -113,7 +112,7 @@ def _to_response(row: KnowledgeSource) -> KnowledgeSourceResponse:
         transport=row.transport,
         usage_hint=row.usage_hint,
         auth_mode=row.auth_mode,
-        oauth_metadata=dict(row.oauth_metadata) if row.oauth_metadata else None,
+        oauth_metadata=_to_oauth_metadata(row.oauth_metadata),
         has_oauth_client_secret=bool(row.oauth_client_secret_encrypted),
         has_shared_token=bool(row.shared_token_encrypted),
         shared_token_last4=row.shared_token_last4,
@@ -126,14 +125,14 @@ def _to_response(row: KnowledgeSource) -> KnowledgeSourceResponse:
 
 def _merge_oauth_metadata(
     base: dict[str, object] | None,
-    override: dict[str, object] | None,
+    override: KnowledgeOAuthMetadata | None,
     client_id: str | None,
 ) -> dict[str, object] | None:
     merged: dict[str, object] = {}
     if base:
         merged.update(base)
-    if override:
-        merged.update(override)
+    if override is not None:
+        merged.update(override.model_dump(exclude_none=True))
     if client_id is not None and client_id.strip():
         merged["client_id"] = client_id.strip()
     return merged or None
@@ -141,6 +140,11 @@ def _merge_oauth_metadata(
 
 def _validate_shared_token_create(body: KnowledgeSourceCreate) -> tuple[str | None, str | None]:
     if body.auth_mode != "org_shared_token":
+        if body.shared_token and body.shared_token.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="shared_token can only be set when auth_mode is org_shared_token.",
+            )
         return None, None
     token = (body.shared_token or "").strip()
     if not body.confirm_shared_scope:
@@ -156,10 +160,27 @@ def _validate_shared_token_create(body: KnowledgeSourceCreate) -> tuple[str | No
     return _encrypt_or_503(token), mask_key(token)
 
 
+def _clear_or_reject_shared_token(
+    row: KnowledgeSource, body: KnowledgeSourceUpdate, *, supplying_token: bool
+) -> None:
+    if supplying_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="shared_token can only be set when auth_mode is org_shared_token.",
+        )
+    if row.auth_mode == "org_shared_token" and body.auth_mode == "user_oauth":
+        row.shared_token_encrypted = None
+        row.shared_token_last4 = None
+
+
 def _apply_shared_token_update(row: KnowledgeSource, body: KnowledgeSourceUpdate) -> None:
     target_mode = body.auth_mode or row.auth_mode
     supplying_token = body.shared_token is not None and bool(body.shared_token.strip())
-    if target_mode != "org_shared_token" and not supplying_token:
+    if target_mode != "org_shared_token":
+        _clear_or_reject_shared_token(row, body, supplying_token=supplying_token)
+        return
+    switching = body.auth_mode == "org_shared_token" and row.auth_mode != "org_shared_token"
+    if not (switching or supplying_token):
         return
     if not body.confirm_shared_scope:
         raise HTTPException(
@@ -220,7 +241,7 @@ async def discover_source(
     return KnowledgeSourceDiscoverResponse(
         endpoint_url=result.endpoint_url,
         transport=result.transport,
-        oauth_metadata=result.oauth_metadata,
+        oauth_metadata=_to_oauth_metadata(result.oauth_metadata),
         tools=[
             KnowledgeSourceToolPreview(
                 tool_name=t.name,
@@ -239,7 +260,6 @@ async def create_source(
     company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
     user: Annotated[User, Depends(get_current_user)],
     body: KnowledgeSourceCreate,
-    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> KnowledgeSourceResponse:
     try:
         await validate_knowledge_source_url_async(body.endpoint_url)
@@ -247,12 +267,6 @@ async def create_source(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     shared_encrypted, shared_last4 = _validate_shared_token_create(body)
-    if await get_knowledge_source_by_slug(db, company_id, body.slug) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Knowledge Source slug {body.slug!r} already exists.",
-        )
-
     client_secret_enc = (
         _encrypt_or_503(body.oauth_client_secret.strip())
         if body.oauth_client_secret and body.oauth_client_secret.strip()
@@ -270,28 +284,36 @@ async def create_source(
         )
         for t in body.tools
     ]
-    created = await create_knowledge_source(
-        db,
-        NewKnowledgeSource(
-            company_id=company_id,
-            slug=body.slug,
-            name=body.name,
-            endpoint_url=body.endpoint_url,
-            transport=body.transport,
-            usage_hint=body.usage_hint,
-            auth_mode=body.auth_mode,
-            oauth_metadata=_merge_oauth_metadata(None, body.oauth_metadata, body.oauth_client_id),
-            oauth_client_secret_encrypted=client_secret_enc,
-            shared_token_encrypted=shared_encrypted,
-            shared_token_last4=shared_last4,
-            created_by=user.id,
-        ),
-        tools=pinned,
-    )
-    await db.commit()
-    reloaded = await get_knowledge_source(db, company_id, created.id)
-    assert reloaded is not None
-    return _to_response(reloaded)
+    async with open_session() as db:
+        if await get_knowledge_source_by_slug(db, company_id, body.slug) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Knowledge Source slug {body.slug!r} already exists.",
+            )
+        created = await create_knowledge_source(
+            db,
+            NewKnowledgeSource(
+                company_id=company_id,
+                slug=body.slug,
+                name=body.name,
+                endpoint_url=body.endpoint_url,
+                transport=body.transport,
+                usage_hint=body.usage_hint,
+                auth_mode=body.auth_mode,
+                oauth_metadata=_merge_oauth_metadata(
+                    None, body.oauth_metadata, body.oauth_client_id
+                ),
+                oauth_client_secret_encrypted=client_secret_enc,
+                shared_token_encrypted=shared_encrypted,
+                shared_token_last4=shared_last4,
+                created_by=user.id,
+            ),
+            tools=pinned,
+        )
+        await db.commit()
+        reloaded = await get_knowledge_source(db, company_id, created.id)
+        assert reloaded is not None
+        return _to_response(reloaded)
 
 
 def _apply_source_fields(row: KnowledgeSource, body: KnowledgeSourceUpdate) -> None:
@@ -361,6 +383,27 @@ def _match_reapproved_tools(
     return specs
 
 
+async def _list_remote_tools_or_http(
+    endpoint_url: str,
+    transport: str,
+    bearer: str | None,
+) -> list[DiscoveredTool]:
+    try:
+        return await list_remote_tools(
+            endpoint_url,
+            transport="sse" if transport == "sse" else "streamable_http",
+            bearer_token=bearer,
+        )
+    except UnsafeUrlError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except KnowledgeTimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)
+        ) from exc
+    except KnowledgeClientError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
 @router.post("/{source_id}/reapprove-tools", response_model=KnowledgeSourceResponse)
 async def reapprove_source_tools(
     company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
@@ -375,23 +418,14 @@ async def reapprove_source_tools(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge Source not found"
             )
         endpoint_url = row.endpoint_url
+        transport = row.transport
         bearer = body.bearer_token or (
-            _decrypt_optional(row.shared_token_encrypted)
+            decrypt_optional_secret(row.shared_token_encrypted)
             if row.auth_mode == "org_shared_token"
             else None
         )
 
-    try:
-        live_tools = await list_remote_tools(endpoint_url, bearer_token=bearer)
-    except UnsafeUrlError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except KnowledgeTimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)
-        ) from exc
-    except KnowledgeClientError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-
+    live_tools = await _list_remote_tools_or_http(endpoint_url, transport, bearer)
     pinned = _match_reapproved_tools(body.tool_names, live_tools)
     async with open_session() as db:
         row = await get_knowledge_source(db, company_id, source_id)
@@ -399,11 +433,12 @@ async def reapprove_source_tools(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge Source not found"
             )
-        await replace_knowledge_source_tools(db, source_id, pinned, approved_by=user.id)
-        await set_knowledge_source_status(db, row, "active")
-        await db.commit()
+        await upsert_approved_tools(db, source_id, pinned, approved_by=user.id)
         reloaded = await get_knowledge_source(db, company_id, source_id)
         assert reloaded is not None
+        if not any(t.status == "drift_suspended" for t in reloaded.tools):
+            await set_knowledge_source_status(db, reloaded, "active")
+        await db.commit()
         return _to_response(reloaded)
 
 
@@ -530,7 +565,7 @@ async def knowledge_source_oauth_callback(
             )
         meta = dict(row.oauth_metadata or {})
         slug = row.slug
-        client_secret = _decrypt_optional(row.oauth_client_secret_encrypted)
+        client_secret = decrypt_optional_secret(row.oauth_client_secret_encrypted)
 
     token_endpoint = meta.get("token_endpoint")
     client_id = meta.get("client_id")

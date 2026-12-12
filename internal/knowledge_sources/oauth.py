@@ -9,7 +9,7 @@ import json
 import secrets
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
@@ -89,6 +89,16 @@ class TokenRefreshRequest:
     refresh_token: str
     client_secret: str | None = None
     resource: str | None = None
+
+
+def decrypt_optional_secret(ciphertext: str | None) -> str | None:
+    """Best-effort Fernet decryption returning None when empty or unreadable."""
+    if not ciphertext:
+        return None
+    try:
+        return decrypt_key(ciphertext)
+    except ByokEncryptionError:
+        return None
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -353,14 +363,11 @@ async def _post_token_form(
 ) -> KnowledgeTokenResponse:
     base_opts = options or KnowledgeRequestOptions()
     headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
-    req_opts = KnowledgeRequestOptions(
+    req_opts = replace(
+        base_opts,
         headers=headers,
+        json_body=None,
         content=urlencode(form).encode("utf-8"),
-        timeout=base_opts.timeout,
-        max_bytes=base_opts.max_bytes,
-        deployment_mode=base_opts.deployment_mode,
-        private_host_allowlist=base_opts.private_host_allowlist,
-        transport=base_opts.transport,
     )
     try:
         response, body, _ = await guarded_knowledge_request("POST", token_endpoint, options=req_opts)
@@ -424,6 +431,7 @@ __all__ = [
     "build_callback_url",
     "build_oauth_start",
     "decode_oauth_state",
+    "decrypt_optional_secret",
     "discover_oauth_metadata",
     "encode_oauth_state",
     "exchange_oauth_code",

@@ -1,4 +1,3 @@
-# pyright: reportPossiblyUnboundVariable=false
 """Step defs for features/knowledge_sources_grants.feature (ADR 0075)."""
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ from cmd.api.routes import knowledge_sources as ks_routes
 from internal.knowledge_sources.oauth import KnowledgeTokenResponse
 from internal.llm.keys import decrypt_key
 from internal.memory.database import open_session
+from internal.memory.models import KnowledgeSourceAuthMode
 from internal.memory.repos.knowledge_sources import (
     NewKnowledgeSource,
     create_knowledge_source,
@@ -39,6 +39,11 @@ def company_has_active_source(api, bdd_ctx, company_slug: str, slug: str, auth_m
     company_id = uuid.UUID(owner["user"]["organizations"][0]["id"])
     owner_id = uuid.UUID(owner["user"]["id"])
 
+    mode: KnowledgeSourceAuthMode = (
+        "org_shared_token" if auth_mode == "org_shared_token" else "user_oauth"
+    )
+    assert mode == auth_mode
+
     async def _seed() -> uuid.UUID:
         async with open_session() as db:
             row = await create_knowledge_source(
@@ -49,7 +54,7 @@ def company_has_active_source(api, bdd_ctx, company_slug: str, slug: str, auth_m
                     name="Acme Knowledge Base",
                     endpoint_url="https://kb.acme.example/mcp",
                     usage_hint="Internal product facts",
-                    auth_mode=auth_mode,  # type: ignore[arg-type]
+                    auth_mode=mode,
                     oauth_metadata={
                         "issuer": "https://auth.acme.example",
                         "authorization_endpoint": "https://auth.acme.example/authorize",

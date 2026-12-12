@@ -215,7 +215,6 @@ async def test_org_shared_fallback_uses_shared_token_not_member_grant(
         shared_token_encrypted=encrypt_key("org-shared-secret-token"),
         tools=[_FakeTool(tool_name="search_docs", pinned_schema_hash=SEARCH_TOOL_HASH)],
     )
-    # Seed a member grant to prove it is never selected in org_shared_token mode.
     fake_store.grants[(source_id, member_id)] = _FakeGrant(
         source_id=source_id,
         user_id=member_id,
@@ -345,7 +344,6 @@ async def test_expired_grant_refreshes_once_and_invalid_grant_marks_expired(
     assert resp_ok.slices[0].text == "Refreshed fact"
     assert seen_auth == ["Bearer fresh-token", "Bearer fresh-token"]
 
-    # Now expire again and reject refresh with invalid_grant.
     fake_store.grants[(source_id, alice_id)].expires_at = datetime.now(UTC) - timedelta(seconds=5)
     transport_revoked = _mcp_transport(
         fake_store,

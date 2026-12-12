@@ -9355,6 +9355,78 @@
         ],
         "title": "KnowledgeGrantStatus"
       },
+      "KnowledgeOAuthMetadata": {
+        "properties": {
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "authorization_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Endpoint"
+          },
+          "token_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Endpoint"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource"
+          }
+        },
+        "type": "object",
+        "title": "KnowledgeOAuthMetadata"
+      },
       "KnowledgeOAuthStartResponse": {
         "properties": {
           "authorization_url": {
@@ -9414,14 +9486,12 @@
           "oauth_metadata": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/KnowledgeOAuthMetadata"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Oauth Metadata"
+            ]
           },
           "oauth_client_id": {
             "anyOf": [
@@ -9534,14 +9604,12 @@
           "oauth_metadata": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/KnowledgeOAuthMetadata"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Oauth Metadata"
+            ]
           },
           "tools": {
             "items": {
@@ -9647,14 +9715,12 @@
           "oauth_metadata": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/KnowledgeOAuthMetadata"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Oauth Metadata"
+            ]
           },
           "has_oauth_client_secret": {
             "type": "boolean",
@@ -9934,14 +10000,12 @@
           "oauth_metadata": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/KnowledgeOAuthMetadata"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Oauth Metadata"
+            ]
           },
           "oauth_client_id": {
             "anyOf": [

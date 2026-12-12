@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -16,6 +16,7 @@ from internal.knowledge_sources.oauth import (
     TOKEN_REFRESH_MARGIN_SECONDS,
     KnowledgeOAuthError,
     TokenRefreshRequest,
+    decrypt_optional_secret,
     discover_oauth_metadata,
     refresh_oauth_token,
 )
@@ -24,7 +25,7 @@ from internal.knowledge_sources.ssrf import (
     guarded_knowledge_request,
     validate_knowledge_source_url_async,
 )
-from internal.llm.keys import ByokEncryptionError, decrypt_key, encrypt_key
+from internal.llm.keys import encrypt_key
 from internal.llm.ssrf import UnsafeUrlError
 from internal.memory.database import open_session
 from internal.memory.repos.knowledge_sources import (
@@ -190,15 +191,58 @@ def _build_rpc_options(
         headers.update({str(k): str(v) for k, v in base.headers.items()})
     if bearer_token:
         headers["Authorization"] = f"Bearer {bearer_token}"
-    return KnowledgeRequestOptions(
-        headers=headers,
-        json_body=payload,
-        timeout=base.timeout,
-        max_bytes=base.max_bytes,
-        deployment_mode=base.deployment_mode,
-        private_host_allowlist=base.private_host_allowlist,
-        transport=base.transport,
-    )
+    return replace(base, headers=headers, json_body=payload, content=None)
+
+
+def _extract_sse_endpoint_url(base_url: str, body: bytes) -> str:
+    text = body.decode("utf-8", errors="replace")
+    pending_endpoint = False
+    for line in text.splitlines():
+        if line.startswith("event:"):
+            pending_endpoint = line[6:].strip() == "endpoint"
+        elif pending_endpoint and line.startswith("data:"):
+            raw = line[5:].strip()
+            if raw:
+                return str(httpx.URL(base_url).join(raw))
+    msg = "SSE stream did not advertise a message endpoint."
+    raise KnowledgeClientError(msg)
+
+
+def _check_sse_handshake(response: httpx.Response, endpoint_url: str, body: bytes) -> str:
+    if response.status_code == 401:
+        msg = "Remote MCP server rejected credentials (401)."
+        raise KnowledgeUnauthorizedError(msg)
+    if response.status_code >= 400:
+        msg = f"Remote MCP SSE endpoint returned HTTP {response.status_code}."
+        raise KnowledgeClientError(msg)
+    return _extract_sse_endpoint_url(endpoint_url, body)
+
+
+async def _resolve_rpc_endpoint(
+    endpoint_url: str,
+    transport: KnowledgeSourceTransport,
+    *,
+    bearer_token: str | None,
+    options: KnowledgeRequestOptions | None,
+) -> str:
+    if transport != "sse":
+        return endpoint_url
+    base = options or KnowledgeRequestOptions()
+    headers = {"Accept": "text/event-stream"}
+    if bearer_token:
+        headers["Authorization"] = f"Bearer {bearer_token}"
+    req_opts = replace(base, headers=headers, json_body=None, content=None)
+    try:
+        response, body, _ = await guarded_knowledge_request("GET", endpoint_url, options=req_opts)
+    except (httpx.TimeoutException, TimeoutError) as exc:
+        msg = "Remote MCP SSE handshake timed out."
+        raise KnowledgeTimeoutError(msg) from exc
+    except UnsafeUrlError:
+        raise
+    except httpx.HTTPError as exc:
+        msg = "Remote MCP SSE handshake failed."
+        raise KnowledgeClientError(msg) from exc
+    return _check_sse_handshake(response, endpoint_url, body)
 
 
 def _extract_rpc_result(
@@ -272,12 +316,16 @@ def _parse_discovered_tool(raw: object) -> DiscoveredTool | None:
 async def list_remote_tools(
     endpoint_url: str,
     *,
+    transport: KnowledgeSourceTransport = "streamable_http",
     bearer_token: str | None = None,
     options: KnowledgeRequestOptions | None = None,
 ) -> list[DiscoveredTool]:
     """Fetch remote MCP ``tools/list`` and compute canonical schema hashes."""
+    rpc_url = await _resolve_rpc_endpoint(
+        endpoint_url, transport, bearer_token=bearer_token, options=options
+    )
     result, _ = await _rpc_call(
-        endpoint_url, "tools/list", {}, bearer_token=bearer_token, options=options
+        rpc_url, "tools/list", {}, bearer_token=bearer_token, options=options
     )
     raw_tools = result.get("tools")
     if not isinstance(raw_tools, list):
@@ -321,7 +369,7 @@ async def discover_knowledge_source(
     oauth_meta = await discover_oauth_metadata(endpoint_url, options=options)
     try:
         tools = await list_remote_tools(
-            endpoint_url, bearer_token=bearer_token, options=options
+            endpoint_url, transport=transport, bearer_token=bearer_token, options=options
         )
     except KnowledgeUnauthorizedError:
         tools = []
@@ -340,15 +388,6 @@ def _select_approved_tool(
     if requested is not None:
         return next((t for t in approved if t.tool_name == requested), None)
     return approved[0] if len(approved) == 1 else None
-
-
-def _decrypt_optional(ciphertext: str | None) -> str | None:
-    if not ciphertext:
-        return None
-    try:
-        return decrypt_key(ciphertext)
-    except ByokEncryptionError:
-        return None
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -401,17 +440,17 @@ async def _load_credentials(
     source: KnowledgeSource, user_id: uuid.UUID, db_session: AsyncSession
 ) -> _CredentialSnapshot | None:
     if source.auth_mode == "org_shared_token":
-        token = _decrypt_optional(source.shared_token_encrypted)
+        token = decrypt_optional_secret(source.shared_token_encrypted)
         return _CredentialSnapshot(access_token=token) if token else None
     grant = await get_knowledge_grant(db_session, source.id, user_id)
     if grant is None or grant.status != "active":
         return None
-    access = _decrypt_optional(grant.access_token_encrypted)
+    access = decrypt_optional_secret(grant.access_token_encrypted)
     if not access:
         return None
     return _CredentialSnapshot(
         access_token=access,
-        refresh_token=_decrypt_optional(grant.refresh_token_encrypted),
+        refresh_token=decrypt_optional_secret(grant.refresh_token_encrypted),
         expires_at=_as_utc(grant.expires_at),
         scopes=grant.scopes,
     )
@@ -474,7 +513,7 @@ async def _load_phase_one(
             transport=source.transport,
             auth_mode=source.auth_mode,
             oauth_metadata=dict(source.oauth_metadata) if source.oauth_metadata else None,
-            oauth_client_secret=_decrypt_optional(source.oauth_client_secret_encrypted),
+            oauth_client_secret=decrypt_optional_secret(source.oauth_client_secret_encrypted),
             tool_name=tool.tool_name,
             pinned_schema_hash=tool.pinned_schema_hash,
         )
@@ -510,9 +549,13 @@ async def _try_refresh_grant(
             ),
             options=req.request_options,
         )
-    except KnowledgeOAuthError:
-        await _mark_grant_expired(snap.source_id, req.user_id)
-        return None
+    except KnowledgeOAuthError as exc:
+        if exc.code == "invalid_grant":
+            await _mark_grant_expired(snap.source_id, req.user_id)
+            return None
+        if exc.code == "ssrf_blocked":
+            raise UnsafeUrlError(exc.message) from exc
+        raise KnowledgeClientError(exc.message) from exc
     next_refresh = refreshed.refresh_token or creds.refresh_token
     async with open_session() as db:
         await upsert_knowledge_grant(
@@ -558,10 +601,13 @@ async def _fetch_live_tools_with_retry(
     req: KnowledgeQueryRequest,
     *,
     already_refreshed: bool,
-) -> tuple[list[DiscoveredTool], _CredentialSnapshot]:
+) -> tuple[list[DiscoveredTool], _CredentialSnapshot, bool]:
     try:
         tools = await list_remote_tools(
-            snap.endpoint_url, bearer_token=creds.access_token, options=req.request_options
+            snap.endpoint_url,
+            transport=snap.transport,
+            bearer_token=creds.access_token,
+            options=req.request_options,
         )
     except KnowledgeUnauthorizedError:
         if already_refreshed or snap.auth_mode != "user_oauth":
@@ -570,10 +616,43 @@ async def _fetch_live_tools_with_retry(
         if refreshed is None:
             raise
         tools = await list_remote_tools(
-            snap.endpoint_url, bearer_token=refreshed.access_token, options=req.request_options
+            snap.endpoint_url,
+            transport=snap.transport,
+            bearer_token=refreshed.access_token,
+            options=req.request_options,
         )
-        return tools, refreshed
-    return tools, creds
+        return tools, refreshed, True
+    return tools, creds, already_refreshed
+
+
+async def _call_tool_with_retry(
+    snap: _SourceSnapshot,
+    creds: _CredentialSnapshot,
+    req: KnowledgeQueryRequest,
+    *,
+    already_refreshed: bool,
+) -> tuple[object, bool]:
+    async def _invoke(token: str) -> tuple[object, bool]:
+        rpc_url = await _resolve_rpc_endpoint(
+            snap.endpoint_url, snap.transport, bearer_token=token, options=req.request_options
+        )
+        return await call_remote_tool(
+            rpc_url,
+            snap.tool_name,
+            {"query": req.query},
+            bearer_token=token,
+            options=req.request_options,
+        )
+
+    try:
+        return await _invoke(creds.access_token)
+    except KnowledgeUnauthorizedError:
+        if already_refreshed or snap.auth_mode != "user_oauth":
+            raise
+        refreshed = await _try_refresh_grant(snap, creds, req)
+        if refreshed is None:
+            raise
+        return await _invoke(refreshed.access_token)
 
 
 async def _handle_drift(
@@ -609,18 +688,14 @@ async def _execute_remote_query(
     already_refreshed: bool,
     started_at: float,
 ) -> QueryKnowledgeSourceResponse:
-    live_tools, active_creds = await _fetch_live_tools_with_retry(
+    live_tools, active_creds, did_refresh = await _fetch_live_tools_with_retry(
         snap, creds, req, already_refreshed=already_refreshed
     )
     live = next((t for t in live_tools if t.name == snap.tool_name), None)
     if live is None or live.schema_hash != snap.pinned_schema_hash:
         return await _handle_drift(snap, req, started_at)
-    content, truncated = await call_remote_tool(
-        snap.endpoint_url,
-        snap.tool_name,
-        {"query": req.query},
-        bearer_token=active_creds.access_token,
-        options=req.request_options,
+    content, truncated = await _call_tool_with_retry(
+        snap, active_creds, req, already_refreshed=did_refresh
     )
     response = normalize_mcp_content(
         content,
@@ -677,7 +752,14 @@ async def query_knowledge_source_tool(
             source_slug=req.source_slug, error="source_unavailable"
         )
 
-    active_creds, refreshed = await _prepare_active_credentials(snap, creds, req)
+    try:
+        active_creds, refreshed = await _prepare_active_credentials(snap, creds, req)
+    except UnsafeUrlError:
+        await _write_audit(req, snap, status="ssrf_blocked", started_at=started_at)
+        return QueryKnowledgeSourceResponse(source_slug=snap.slug, error="ssrf_blocked")
+    except KnowledgeClientError:
+        await _write_audit(req, snap, status="error", started_at=started_at)
+        return QueryKnowledgeSourceResponse(source_slug=snap.slug, error="client_error")
     if active_creds is None:
         await _write_audit(req, snap, status="auth_required", started_at=started_at)
         return QueryKnowledgeSourceResponse(source_slug=snap.slug, auth_required=True)

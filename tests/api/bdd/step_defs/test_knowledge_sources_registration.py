@@ -1,4 +1,3 @@
-# pyright: reportPossiblyUnboundVariable=false
 """Step defs for features/knowledge_sources_registration.feature (ADR 0075)."""
 
 from __future__ import annotations

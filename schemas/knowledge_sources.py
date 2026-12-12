@@ -13,6 +13,15 @@ KnowledgeSourceToolStatus = Literal["approved", "drift_suspended"]
 KnowledgeGrantMemberStatus = Literal["ready", "auth_required", "expired", "revoked", "org_shared"]
 
 
+class KnowledgeOAuthMetadata(BaseModel):
+    issuer: str | None = None
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    client_id: str | None = None
+    scopes: str | None = None
+    resource: str | None = None
+
+
 class KnowledgeSourceDigest(BaseModel):
     """Agent-visible summary of an active Knowledge Source (no raw MCP tool descriptions)."""
 
@@ -70,7 +79,7 @@ class KnowledgeSourceDiscoverRequest(BaseModel):
 class KnowledgeSourceDiscoverResponse(BaseModel):
     endpoint_url: str
     transport: KnowledgeSourceTransport
-    oauth_metadata: dict[str, object] | None = None
+    oauth_metadata: KnowledgeOAuthMetadata | None = None
     tools: list[KnowledgeSourceToolPreview] = Field(default_factory=list)
 
 
@@ -81,7 +90,7 @@ class KnowledgeSourceCreate(BaseModel):
     transport: KnowledgeSourceTransport = "streamable_http"
     usage_hint: str = Field(min_length=1, max_length=500)
     auth_mode: KnowledgeSourceAuthMode = "user_oauth"
-    oauth_metadata: dict[str, object] | None = None
+    oauth_metadata: KnowledgeOAuthMetadata | None = None
     oauth_client_id: str | None = Field(default=None, max_length=256)
     oauth_client_secret: str | None = Field(default=None, max_length=4096)
     shared_token: str | None = Field(default=None, max_length=4096)
@@ -103,11 +112,22 @@ class KnowledgeSourceUpdate(BaseModel):
     usage_hint: str | None = Field(default=None, min_length=1, max_length=500)
     status: KnowledgeSourceStatus | None = None
     auth_mode: KnowledgeSourceAuthMode | None = None
-    oauth_metadata: dict[str, object] | None = None
+    oauth_metadata: KnowledgeOAuthMetadata | None = None
     oauth_client_id: str | None = Field(default=None, max_length=256)
     oauth_client_secret: str | None = Field(default=None, max_length=4096)
     shared_token: str | None = Field(default=None, max_length=4096)
     confirm_shared_scope: bool = False
+
+    @field_validator("name", "usage_hint")
+    @classmethod
+    def strip_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            msg = "must not be empty"
+            raise ValueError(msg)
+        return cleaned
 
 
 class KnowledgeSourceReapproveRequest(BaseModel):
@@ -124,7 +144,7 @@ class KnowledgeSourceResponse(BaseModel):
     transport: KnowledgeSourceTransport
     usage_hint: str
     auth_mode: KnowledgeSourceAuthMode
-    oauth_metadata: dict[str, object] | None = None
+    oauth_metadata: KnowledgeOAuthMetadata | None = None
     has_oauth_client_secret: bool = False
     has_shared_token: bool = False
     shared_token_last4: str | None = None
