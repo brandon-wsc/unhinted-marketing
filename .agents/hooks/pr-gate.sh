@@ -1,17 +1,12 @@
 #!/bin/bash
-# Claude Code (v2.0.10+) rewrites through hookSpecificOutput.updatedInput,
-# which replaces the whole tool_input object — the untouched fields
-# (description, timeout, run_in_background) ride along so the rewritten
-# call survives input validation.
-# The claude branch pairs permissionDecision "ask" with updatedInput so
-# the rewritten command is shown for consent (a combination the hooks
-# reference documents since v2.1.0 — code.claude.com/docs/en/hooks);
-# with no decision, auto mode denies a hook-changed call.
+# Claude Code's updatedInput replaces the whole tool_input object, so the
+# rewritten command carries the untouched fields (description, timeout,
+# run_in_background) along instead of dropping them.
+# Pair permissionDecision "ask" with updatedInput so the rewritten command
+# is shown for consent; with no decision, auto mode can deny a changed call.
 #
-# Devin CLI loads .claude/settings.json hooks natively — read_config_from.
-# claude, default on since v2026.3.20-2 (docs.devin.ai/cli/reference/
-# configuration/read-config-from) — and reports its shell tool as "exec",
-# which takes the devin output shape below.
+# Devin CLI loads .claude/settings.json hooks natively (read_config_from)
+# and names its shell tool "exec", which takes the devin output shape below.
 
 set -u
 

@@ -1,8 +1,4 @@
 #!/bin/bash
-# pr-gate.sh rewrites `gh pr create` to route through this script because
-# a hook payload carries no cwd — the hook cannot tell which worktree the
-# command targets. Run inside the caller's shell, `git rev-parse` here
-# resolves the real worktree's git-dir and HEAD.
 set -u
 
 GIT_DIR=$(git rev-parse --git-dir 2>/dev/null) || {
