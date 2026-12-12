@@ -62,6 +62,28 @@ class ReadAttachmentResponse(BaseModel):
     error: str | None = None
 
 
+class QueryKnowledgeSlice(BaseModel):
+    """One normalized slice returned by ``query_knowledge_source`` (ADR 0075)."""
+
+    ref: str
+    title: str | None = None
+    text: str
+
+
+class QueryKnowledgeSourceResponse(BaseModel):
+    """``query_knowledge_source`` tool return — the ONLY fields the LLM ever sees.
+
+    Fail-closed: refusals (missing grant, schema drift, timeout, SSRF, budget)
+    return ``slices=[]`` + ``error`` and never raise into the graph.
+    """
+
+    source_slug: str
+    slices: list[QueryKnowledgeSlice] = Field(default_factory=list, max_length=5)
+    truncated: bool = False
+    auth_required: bool = False
+    error: str | None = None
+
+
 class PublishSocialPostRequest(BaseModel):
     """Confirm-handler adapter input only — never invoked from LangGraph (ADR 0003)."""
 

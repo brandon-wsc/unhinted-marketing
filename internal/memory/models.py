@@ -33,6 +33,21 @@ ByokCapabilitySource = Literal["provider_metadata", "inferred", "manual"]
 EmailBackend = Literal["link", "smtp", "console"]
 MetaOauthMode = Literal["byo", "relay"]
 RoutingSlotName = Literal["cheap", "medium", "strong", "image"]
+KnowledgeSourceTransport = Literal["streamable_http", "sse"]
+KnowledgeSourceAuthMode = Literal["user_oauth", "org_shared_token"]
+KnowledgeSourceStatus = Literal["active", "disabled", "needs_reapproval"]
+KnowledgeSourceToolStatus = Literal["approved", "drift_suspended"]
+KnowledgeGrantStatus = Literal["active", "expired", "revoked"]
+KnowledgeQueryAuditStatus = Literal[
+    "ok",
+    "auth_required",
+    "drift_suspended",
+    "tool_not_allowed",
+    "timeout",
+    "ssrf_blocked",
+    "budget_exceeded",
+    "error",
+]
 
 
 class Base(DeclarativeBase):
@@ -1172,4 +1187,135 @@ class AttachmentSession(Base):
         primary_key=True,
         index=True,
     )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeSource(Base):
+    """Org-registered read-only outbound MCP knowledge source (ADR 0075)."""
+
+    __tablename__ = "knowledge_sources"
+    __table_args__ = (
+        UniqueConstraint("company_id", "slug", name="uq_knowledge_sources_company_slug"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("entities.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    slug: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    endpoint_url: Mapped[str] = mapped_column(Text, nullable=False)
+    transport: Mapped[KnowledgeSourceTransport] = mapped_column(
+        Text, nullable=False, default="streamable_http", server_default="streamable_http"
+    )
+    usage_hint: Mapped[str] = mapped_column(Text, nullable=False)
+    auth_mode: Mapped[KnowledgeSourceAuthMode] = mapped_column(
+        Text, nullable=False, default="user_oauth", server_default="user_oauth"
+    )
+    oauth_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    oauth_client_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    shared_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    shared_token_last4: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[KnowledgeSourceStatus] = mapped_column(
+        Text, nullable=False, default="active", server_default="active"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    tools: Mapped[list["KnowledgeSourceTool"]] = relationship(
+        back_populates="source", cascade="all, delete-orphan"
+    )
+
+
+class KnowledgeSourceTool(Base):
+    """Admin-pinned read-only tool allowlist entry for a KnowledgeSource (ADR 0075)."""
+
+    __tablename__ = "knowledge_source_tools"
+    __table_args__ = (
+        UniqueConstraint("source_id", "tool_name", name="uq_knowledge_source_tools_source_tool"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("knowledge_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tool_name: Mapped[str] = mapped_column(Text, nullable=False)
+    pinned_schema_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    pinned_input_schema: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    pinned_output_schema: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    status: Mapped[KnowledgeSourceToolStatus] = mapped_column(
+        Text, nullable=False, default="approved", server_default="approved"
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    source: Mapped[KnowledgeSource] = relationship(back_populates="tools")
+
+
+class KnowledgeGrant(Base):
+    """Per-user delegated OAuth 2.1 grant for a KnowledgeSource (ADR 0075)."""
+
+    __tablename__ = "knowledge_grants"
+    __table_args__ = (
+        UniqueConstraint("source_id", "user_id", name="uq_knowledge_grants_source_user"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("knowledge_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[KnowledgeGrantStatus] = mapped_column(
+        Text, nullable=False, default="active", server_default="active"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class KnowledgeQueryAudit(Base):
+    """Audit trail for outbound Knowledge Source queries (ADR 0075)."""
+
+    __tablename__ = "knowledge_query_audits"
+    __table_args__ = (
+        Index("ix_knowledge_query_audits_company_created", "company_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    turn_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    tool_name: Mapped[str] = mapped_column(Text, nullable=False)
+    auth_mode: Mapped[KnowledgeSourceAuthMode] = mapped_column(Text, nullable=False)
+    status: Mapped[KnowledgeQueryAuditStatus] = mapped_column(Text, nullable=False)
+    slice_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

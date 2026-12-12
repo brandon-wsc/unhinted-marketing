@@ -146,6 +146,8 @@ jobs:
           pytest tests/unit
           --cov=internal.auth.jwt
           --cov=schemas
+          --cov=internal.knowledge_sources.ssrf
+          --cov=internal.knowledge_sources.normalizer
           --cov-report=term-missing
           --cov-fail-under=85
       - name: Tier 1b session nodes mock-LLM (coverage ≥70%)
