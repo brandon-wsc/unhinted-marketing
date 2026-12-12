@@ -27,7 +27,7 @@ New capability-named migration (e.g. `<hex>_knowledge_sources.py`) adding four t
 | Column | Type | Notes |
 |---|---|---|
 | `id` | `UUID` PK | |
-| `company_id` | `UUID` FK → `companies.id` | Indexed; tenant isolation key |
+| `company_id` | `UUID` FK → `entities.id` | Indexed; tenant isolation key |
 | `slug` | `TEXT` NOT NULL | Unique per `company_id`; `[a-z0-9-]{2,40}`; used in synthesized `ref` |
 | `name` | `TEXT` NOT NULL | Display name (max 80 chars) |
 | `endpoint_url` | `TEXT` NOT NULL | `https://` only |

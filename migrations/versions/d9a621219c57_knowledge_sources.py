@@ -27,7 +27,7 @@ def upgrade() -> None:
         sa.Column(
             "company_id",
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("companies.id", ondelete="CASCADE"),
+            sa.ForeignKey("entities.id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column("slug", sa.Text(), nullable=False),
