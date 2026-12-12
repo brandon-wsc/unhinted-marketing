@@ -29,8 +29,8 @@ set -u
 
 input=$(cat)
 
-GH_PR_CREATE_INVOCATION_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
-WRAP_TO='\1 bash "$(git rev-parse --show-toplevel)/.agents/hooks/pr-gate-check.sh" gh pr create\2'
+GH_PR_CREATE_INVOCATION_RE='(^|[;&|`$(])[[:space:]]*((env[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*)gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
+WRAP_COMMAND='\1\2bash "$(git rev-parse --show-toplevel)/.agents/hooks/pr-gate-check.sh" gh pr create\4'
 
 antigravity_event=$(printf '%s' "$input" | jq -r '.hookEventName // empty' 2>/dev/null)
 hook_event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
@@ -61,7 +61,7 @@ fi
 printf '%s' "$cmd" | grep -qE "$GH_PR_CREATE_INVOCATION_RE" || exit 0
 
 rewrite_command() {
-  printf '%s' "$cmd" | sed -E "s#$GH_PR_CREATE_INVOCATION_RE#$WRAP_TO#g"
+  printf '%s' "$cmd" | sed -E "s#$GH_PR_CREATE_INVOCATION_RE#$WRAP_COMMAND#g"
 }
 
 case "$harness" in
@@ -70,8 +70,8 @@ case "$harness" in
       '{decision: "ask", reason: "PR gate: verifying comment-sicko and code-review stamps before gh pr create", overwrite: {CommandLine: $c}}'
     ;;
   devin)
-    jq -n --arg c "$(rewrite_command)" \
-      '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: {command: $c}}}'
+    printf '%s' "$input" | jq -c --arg c "$(rewrite_command)" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: (.tool_input | .command = $c)}}'
     ;;
   claude)
     printf '%s' "$input" | jq -c --arg c "$(rewrite_command)" \

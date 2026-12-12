@@ -1,14 +1,14 @@
 ---
 name: code-review
-description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (origin/main...HEAD), which is what the pr-gate hook requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
+description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (origin/main...HEAD), which is what the pr-gate requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
 ---
 
 # Code review
 
 Review a diff on two axes — **Standards** and **Spec** — as two parallel
 sub-agents, aggregate their findings, and — when the reviewed range is the
-branch diff — stamp HEAD so `.agents/hooks/pr-gate.sh` lets `gh pr create`
-through.
+branch diff — stamp HEAD so `.agents/hooks/pr-gate-check.sh` lets
+`gh pr create` through.
 
 ## Scope
 
