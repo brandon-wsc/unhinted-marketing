@@ -1,14 +1,13 @@
 ---
 name: code-review
-description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (origin/main...HEAD), which is what the pr-gate hook requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
+description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (the PR's base...HEAD — origin/main, or origin/release/vX.Y for release patches), which is what the pr-gate requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
 ---
 
 # Code review
 
 Review a diff on two axes — **Standards** and **Spec** — as two parallel
 sub-agents, aggregate their findings, and — when the reviewed range is the
-branch diff — stamp HEAD so `.agents/hooks/pr-gate.sh` lets `gh pr create`
-through.
+branch diff — stamp HEAD so the pr-gate lets `gh pr create` through.
 
 ## Scope
 
@@ -105,6 +104,7 @@ clean or every finding is accepted:
 git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
 ```
 
-The hook accepts the stamp while it stays an ancestor of HEAD — new
-commits on top keep it valid; rebase or amend onto a new line of history
-invalidates it, so re-run the review after reshaping the branch.
+The stamp is a ran-it receipt, not a quality gate — same trust model as
+the comment-sicko stamp. `.agents/hooks/pr-gate-check.sh` compares it to
+HEAD exactly, so any new commit — including an amend or a rebase —
+requires re-running the review.

@@ -83,3 +83,6 @@ deploy/.demo-deployed
 
 # repo uses .venv, not uv — ignore stray uv lockfiles
 uv.lock
+
+.claude/settings.local.json
+.claude/worktrees/

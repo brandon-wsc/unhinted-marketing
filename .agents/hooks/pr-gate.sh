@@ -1,98 +1,71 @@
 #!/bin/bash
-# Wired from .agents/hooks.json (Antigravity PreToolUse run_command / PostToolUse invoke_subagent),
-# .devin/hooks.v1.json (PreToolUse exec / PostToolUse run_subagent),
-# and .cursor/hooks.json (beforeShellExecution / subagentStop). The payload
-# shapes differ, so this script dispatches on which fields are present:
+# Claude Code's updatedInput replaces the whole tool_input object, so the
+# rewritten command carries the untouched fields (description, timeout,
+# run_in_background) along instead of dropping them.
+# Pair permissionDecision "ask" with updatedInput so the rewritten command
+# is shown for consent; with no decision, auto mode can deny a changed call.
 #
-#   Antigravity PreToolUse   stdin has .hookEventName + .toolCall.args.CommandLine
-#   Antigravity PostToolUse  stdin has .hookEventName + .toolCall.args.TypeName
-#   Devin       PreToolUse   stdin has .hook_event_name + .tool_input.command
-#   Devin       PostToolUse  stdin has .hook_event_name + .tool_input.profile
-#   Cursor      shell        stdin has .command (top level)
-#   Cursor      subagent     matcher in hooks.json already limits to comment-sicko
+# Devin CLI loads .claude/settings.json hooks natively (read_config_from)
+# and names its shell tool "exec", which takes the devin output shape below.
 
 set -u
 
-cd "${DEVIN_PROJECT_DIR:-.}" || exit 0
-
 input=$(cat)
-
 command -v jq >/dev/null 2>&1 || exit 0
-GIT_DIR=$(git rev-parse --git-dir 2>/dev/null) || exit 0
-SICKO_STAMP="$GIT_DIR/comment-sicko-stamp"
-GATED_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+create'
 
-stamp_sicko() {
-  git rev-parse HEAD > "$SICKO_STAMP" 2>/dev/null
-}
+GH_PR_CREATE_INVOCATION_RE='(^|[;&|`$(])[[:space:]]*((env[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*)gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
+WRAP_COMMAND='\1\2bash "$(git rev-parse --show-toplevel)/.agents/hooks/pr-gate-check.sh" gh pr create\4'
 
-gate_reason() {
-  for name in comment-sicko code-review; do
-    stamp="$GIT_DIR/$name-stamp"
-    if [ "$name" = comment-sicko ]; then
-      run_hint="Sweep the diff first via .agents/skills/no-comments (spawn the comment-sicko subagent), then retry."
-      rerun_hint="Re-run the no-comments sweep on the current diff, then retry."
-    else
-      run_hint="Review the diff first via .agents/skills/code-review, then retry."
-      rerun_hint="Re-run the code-review pass on the current diff, then retry."
-    fi
-    if [ ! -f "$stamp" ]; then
-      echo "$name has not run on this branch. $run_hint"
-      return
-    fi
-    stamped=$(cat "$stamp")
-    if ! git merge-base --is-ancestor "$stamped" HEAD 2>/dev/null; then
-      echo "$name last stamped $stamped, which is not an ancestor of HEAD. $rerun_hint"
-      return
-    fi
-  done
-}
+antigravity_event=$(printf '%s' "$input" | jq -r '.hookEventName // empty' 2>/dev/null)
+hook_event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
 
-agy_event=$(printf '%s' "$input" | jq -r '.hookEventName // empty' 2>/dev/null)
-event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
-
-if [ -n "$agy_event" ]; then
-  case "$agy_event" in
-    PostToolUse)
-      subagent_type=$(printf '%s' "$input" | jq -r '.toolCall.args.TypeName // empty')
-      err=$(printf '%s' "$input" | jq -r '.error // empty')
-      [ "$subagent_type" = "comment-sicko" ] && [ -z "$err" ] && stamp_sicko
-      echo '{}'
-      ;;
-    PreToolUse)
-      cmd=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // empty')
-      printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
-      reason=$(gate_reason)
-      [ -n "$reason" ] && jq -n --arg r "$reason" '{decision: "deny", reason: $r}'
-      ;;
-  esac
-elif [ -n "$event" ]; then
-  case "$event" in
-    PostToolUse)
-      profile=$(printf '%s' "$input" | jq -r '.tool_input.profile // empty')
-      success=$(printf '%s' "$input" | jq -r '.tool_response.success // false')
-      [ "$profile" = "comment-sicko" ] && [ "$success" = "true" ] && stamp_sicko
-      ;;
-    PreToolUse)
-      cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
-      printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
-      reason=$(gate_reason)
-      [ -n "$reason" ] && jq -n --arg r "$reason" '{decision: "block", reason: $r}'
-      ;;
-  esac
-else
-  cmd=$(printf '%s' "$input" | jq -r '.command // empty' 2>/dev/null)
-  if [ -n "$cmd" ]; then
-    printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
-    reason=$(gate_reason)
-    if [ -n "$reason" ]; then
-      jq -n --arg r "$reason" '{permission: "deny", agent_message: $r, user_message: "Blocked: run the comment-sicko sweep and the code-review pass on the diff before creating the PR — see .agents/skills/open-pr."}'
-    else
-      echo '{"permission": "allow"}'
-    fi
-  elif printf '%s' "$input" | jq -e . >/dev/null 2>&1; then
-    stamp_sicko
+if [ -n "$antigravity_event" ]; then
+  [ "$antigravity_event" = "PreToolUse" ] || exit 0
+  harness="antigravity"
+  cmd=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // empty')
+elif [ -n "$hook_event" ]; then
+  [ "$hook_event" = "PreToolUse" ] || exit 0
+  shell_tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)
+  if [ "$shell_tool" = "Bash" ]; then
+    harness="claude"
+  else
+    harness="devin"
   fi
+  cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
+else
+  harness="cursor"
+  cmd=$(printf '%s' "$input" | jq -r '.command // empty' 2>/dev/null)
 fi
+
+[ -n "$cmd" ] || exit 0
+printf '%s' "$cmd" | grep -qE "$GH_PR_CREATE_INVOCATION_RE" || exit 0
+
+rewrite_command() {
+  printf '%s' "$cmd" | sed -E "s#$GH_PR_CREATE_INVOCATION_RE#$WRAP_COMMAND#g"
+}
+
+case "$harness" in
+  antigravity)
+    jq -n --arg c "$(rewrite_command)" \
+      '{decision: "ask", reason: "PR gate: verifying comment-sicko and code-review stamps before gh pr create", overwrite: {CommandLine: $c}}'
+    ;;
+  devin)
+    printf '%s' "$input" | jq -c --arg c "$(rewrite_command)" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: (.tool_input | .command = $c)}}'
+    ;;
+  claude)
+    printf '%s' "$input" | jq -c --arg c "$(rewrite_command)" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", updatedInput: (.tool_input | .command = $c)}}'
+    ;;
+  cursor)
+    cd "${DEVIN_PROJECT_DIR:-.}" || exit 0
+    reason=$(bash .agents/hooks/pr-gate-check.sh 2>&1) || {
+      jq -n --arg r "$reason" \
+        '{permission: "deny", agent_message: $r, user_message: "Blocked: run the comment-sicko sweep and the code-review pass on the diff before creating the PR — see .agents/skills/open-pr."}'
+      exit 0
+    }
+    echo '{"permission": "allow"}'
+    ;;
+esac
 
 exit 0
