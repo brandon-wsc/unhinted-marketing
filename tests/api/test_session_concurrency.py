@@ -133,7 +133,7 @@ async def test_stop_foreign_lease_stamps_and_takes_over(client, db_session) -> N
             lease_id=uuid.uuid4(),
             owner_id="replica-b-dead",
             kind="message",
-            expires_at=datetime.now(UTC) + timedelta(seconds=1.5),
+            expires_at=datetime.now(UTC) + timedelta(seconds=5),
         )
     )
     await db_session.commit()
