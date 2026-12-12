@@ -975,6 +975,144 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/companies/{company_id}/knowledge-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_api_companies__company_id__knowledge_sources_get"];
+        put?: never;
+        /** Create Source */
+        post: operations["create_source_api_companies__company_id__knowledge_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{company_id}/knowledge-sources/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover Source */
+        post: operations["discover_source_api_companies__company_id__knowledge_sources_discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{company_id}/knowledge-sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Source */
+        delete: operations["remove_source_api_companies__company_id__knowledge_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Source */
+        patch: operations["update_source_api_companies__company_id__knowledge_sources__source_id__patch"];
+        trace?: never;
+    };
+    "/api/companies/{company_id}/knowledge-sources/{source_id}/reapprove-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reapprove Source Tools */
+        post: operations["reapprove_source_tools_api_companies__company_id__knowledge_sources__source_id__reapprove_tools_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{company_id}/knowledge-sources/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Grants */
+        get: operations["list_grants_api_companies__company_id__knowledge_sources_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{company_id}/knowledge-sources/{source_id}/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Source Oauth */
+        post: operations["start_source_oauth_api_companies__company_id__knowledge_sources__source_id__oauth_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{company_id}/knowledge-sources/{source_id}/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Grant */
+        delete: operations["revoke_grant_api_companies__company_id__knowledge_sources__source_id__grant_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-sources/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge Source Oauth Callback */
+        get: operations["knowledge_source_oauth_callback_api_knowledge_sources_oauth_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/companies/{company_id}/products": {
         parameters: {
             query?: never;
@@ -2847,6 +2985,285 @@ export type components = {
             news_promote_trends_rank_max?: number | null;
             /** Scheduler Hot Search Enabled */
             scheduler_hot_search_enabled?: boolean | null;
+        };
+        /** KnowledgeGrantListResponse */
+        KnowledgeGrantListResponse: {
+            /** Items */
+            items?: components["schemas"]["KnowledgeGrantStatus"][];
+        };
+        /** KnowledgeGrantStatus */
+        KnowledgeGrantStatus: {
+            /**
+             * Source Id
+             * Format: uuid
+             */
+            source_id: string;
+            /** Source Slug */
+            source_slug: string;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Auth Mode
+             * @enum {string}
+             */
+            auth_mode: "user_oauth" | "org_shared_token";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "auth_required" | "expired" | "revoked" | "org_shared";
+            /** Expires At */
+            expires_at?: string | null;
+            /** Scopes */
+            scopes?: string | null;
+        };
+        /** KnowledgeOAuthMetadata */
+        KnowledgeOAuthMetadata: {
+            /** Issuer */
+            issuer?: string | null;
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Scopes */
+            scopes?: string | null;
+            /** Resource */
+            resource?: string | null;
+        };
+        /** KnowledgeOAuthStartResponse */
+        KnowledgeOAuthStartResponse: {
+            /** Authorization Url */
+            authorization_url: string;
+        };
+        /** KnowledgeSourceCreate */
+        KnowledgeSourceCreate: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Endpoint Url */
+            endpoint_url: string;
+            /**
+             * Transport
+             * @default streamable_http
+             * @enum {string}
+             */
+            transport: "streamable_http" | "sse";
+            /** Usage Hint */
+            usage_hint: string;
+            /**
+             * Auth Mode
+             * @default user_oauth
+             * @enum {string}
+             */
+            auth_mode: "user_oauth" | "org_shared_token";
+            oauth_metadata?: components["schemas"]["KnowledgeOAuthMetadata"] | null;
+            /** Oauth Client Id */
+            oauth_client_id?: string | null;
+            /** Oauth Client Secret */
+            oauth_client_secret?: string | null;
+            /** Shared Token */
+            shared_token?: string | null;
+            /**
+             * Confirm Shared Scope
+             * @default false
+             */
+            confirm_shared_scope: boolean;
+            /** Tools */
+            tools?: components["schemas"]["KnowledgeSourceToolPinInput"][];
+        };
+        /** KnowledgeSourceDiscoverRequest */
+        KnowledgeSourceDiscoverRequest: {
+            /** Endpoint Url */
+            endpoint_url: string;
+            /**
+             * Transport
+             * @default streamable_http
+             * @enum {string}
+             */
+            transport: "streamable_http" | "sse";
+            /** Bearer Token */
+            bearer_token?: string | null;
+        };
+        /** KnowledgeSourceDiscoverResponse */
+        KnowledgeSourceDiscoverResponse: {
+            /** Endpoint Url */
+            endpoint_url: string;
+            /**
+             * Transport
+             * @enum {string}
+             */
+            transport: "streamable_http" | "sse";
+            oauth_metadata?: components["schemas"]["KnowledgeOAuthMetadata"] | null;
+            /** Tools */
+            tools?: components["schemas"]["KnowledgeSourceToolPreview"][];
+        };
+        /** KnowledgeSourceListResponse */
+        KnowledgeSourceListResponse: {
+            /** Items */
+            items?: components["schemas"]["KnowledgeSourceResponse"][];
+        };
+        /** KnowledgeSourceReapproveRequest */
+        KnowledgeSourceReapproveRequest: {
+            /** Tool Names */
+            tool_names: string[];
+            /** Bearer Token */
+            bearer_token?: string | null;
+        };
+        /** KnowledgeSourceResponse */
+        KnowledgeSourceResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Endpoint Url */
+            endpoint_url: string;
+            /**
+             * Transport
+             * @enum {string}
+             */
+            transport: "streamable_http" | "sse";
+            /** Usage Hint */
+            usage_hint: string;
+            /**
+             * Auth Mode
+             * @enum {string}
+             */
+            auth_mode: "user_oauth" | "org_shared_token";
+            oauth_metadata?: components["schemas"]["KnowledgeOAuthMetadata"] | null;
+            /**
+             * Has Oauth Client Secret
+             * @default false
+             */
+            has_oauth_client_secret: boolean;
+            /**
+             * Has Shared Token
+             * @default false
+             */
+            has_shared_token: boolean;
+            /** Shared Token Last4 */
+            shared_token_last4?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled" | "needs_reapproval";
+            /** Tools */
+            tools?: components["schemas"]["KnowledgeSourceToolResponse"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** KnowledgeSourceToolPinInput */
+        KnowledgeSourceToolPinInput: {
+            /** Tool Name */
+            tool_name: string;
+            /** Pinned Schema Hash */
+            pinned_schema_hash: string;
+            /** Pinned Input Schema */
+            pinned_input_schema?: {
+                [key: string]: unknown;
+            };
+            /** Pinned Output Schema */
+            pinned_output_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /** KnowledgeSourceToolPreview */
+        KnowledgeSourceToolPreview: {
+            /** Tool Name */
+            tool_name: string;
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            };
+            /** Output Schema */
+            output_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Schema Hash */
+            schema_hash: string;
+        };
+        /** KnowledgeSourceToolResponse */
+        KnowledgeSourceToolResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Tool Name */
+            tool_name: string;
+            /** Pinned Schema Hash */
+            pinned_schema_hash: string;
+            /** Pinned Input Schema */
+            pinned_input_schema: {
+                [key: string]: unknown;
+            };
+            /** Pinned Output Schema */
+            pinned_output_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "approved" | "drift_suspended";
+            /**
+             * Approved At
+             * Format: date-time
+             */
+            approved_at: string;
+        };
+        /** KnowledgeSourceUpdate */
+        KnowledgeSourceUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Usage Hint */
+            usage_hint?: string | null;
+            /** Status */
+            status?: ("active" | "disabled" | "needs_reapproval") | null;
+            /** Auth Mode */
+            auth_mode?: ("user_oauth" | "org_shared_token") | null;
+            oauth_metadata?: components["schemas"]["KnowledgeOAuthMetadata"] | null;
+            /** Oauth Client Id */
+            oauth_client_id?: string | null;
+            /** Oauth Client Secret */
+            oauth_client_secret?: string | null;
+            /** Shared Token */
+            shared_token?: string | null;
+            /**
+             * Confirm Shared Scope
+             * @default false
+             */
+            confirm_shared_scope: boolean;
         };
         /**
          * LlmCallRecordDetail
@@ -6730,6 +7147,334 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgInviteAcceptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_companies__company_id__knowledge_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_source_api_companies__company_id__knowledge_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeSourceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discover_source_api_companies__company_id__knowledge_sources_discover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeSourceDiscoverRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceDiscoverResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_source_api_companies__company_id__knowledge_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_source_api_companies__company_id__knowledge_sources__source_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeSourceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reapprove_source_tools_api_companies__company_id__knowledge_sources__source_id__reapprove_tools_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeSourceReapproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_grants_api_companies__company_id__knowledge_sources_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeGrantListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_source_oauth_api_companies__company_id__knowledge_sources__source_id__oauth_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeOAuthStartResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_grant_api_companies__company_id__knowledge_sources__source_id__grant_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    knowledge_source_oauth_callback_api_knowledge_sources_oauth_callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
