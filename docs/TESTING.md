@@ -26,7 +26,7 @@ Targets are **line coverage** unless noted. CI should enforce **per-path** (or p
 
 | Tier | Paths | Target | Gate |
 |------|-------|--------|------|
-| **1 — Utils** | `internal/auth/jwt.py` · `schemas/**` · pure helpers in `internal/session/previews.py` (`normalize_draft_copy`, `preview_updated_payload`) and `internal/session/service/` (`user_turn_metadata`, …) · `internal/session/checkpointer.py` (`checkpoint_conninfo`) · `internal/session/tiers.py` · `internal/session/io.py` / `state.py` (pure bits) | **85–95%** | **Fail** |
+| **1 — Utils** | `internal/auth/jwt.py` · `schemas/**` · `internal/knowledge_sources/ssrf.py` · `internal/knowledge_sources/normalizer.py` · pure helpers in `internal/session/previews.py` (`normalize_draft_copy`, `preview_updated_payload`) and `internal/session/service/` (`user_turn_metadata`, …) · `internal/session/checkpointer.py` (`checkpoint_conninfo`) · `internal/session/tiers.py` · `internal/session/io.py` / `state.py` (pure bits) | **85–95%** | **Fail** |
 | **1b — Session nodes (mock LLM)** | `internal/session/nodes.py` · `internal/session/trace.py` · `internal/session/harness.py` · `internal/session/research_harness.py` · `internal/session/execute_harness.py` · `internal/session/ingest.py` | **≥70%** | **Fail** — no live LLM; monkeypatch `complete_json` / repos / `TestModel` |
 | **2 — API** | `cmd/api/routes/**` | **70–80%** | **Fail** — happy path per public endpoint + 401/403 + confirm invalid token / idempotency |
 | **3 — Domain** | `internal/auth/service.py` · `deps.py` · `org.py` · non-LLM parts of `internal/session/service/` | **60–75%** | Soft / follow API tests |

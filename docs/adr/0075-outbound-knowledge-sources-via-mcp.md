@@ -1,6 +1,6 @@
 # ADR 0075: Outbound Knowledge Sources via Read-Only MCP
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Amends:** [AGENTS.md](../../AGENTS.md) Hard Boundary 3 (PostgreSQL-only) — boundary text amended in KS1, behavior live in KS3; the durable knowledge store stays PostgreSQL
 - **Related:** [ADR 0003](./0003-confirm-without-llm.md), [ADR 0011](./0011-knowledge-commit-without-llm.md), [ADR 0023](./0023-deployment-mode-flag.md), [ADR 0047](./0047-session-file-attachments.md), [ADR 0051](./0051-remote-mcp-server.md), [CONTEXT.md](../../CONTEXT.md), [EXTERNAL_SOURCES_SPEC.md](../knowledge/EXTERNAL_SOURCES_SPEC.md)

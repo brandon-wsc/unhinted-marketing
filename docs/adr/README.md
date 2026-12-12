@@ -77,7 +77,7 @@ Immutable-ish product/architecture decisions. STATUS may summarize; **ADRs are t
 | [0072](./0072-job-completion-commit-ordering.md) | Job completion commit ordering | Accepted (refined by 0073) |
 | [0073](./0073-durable-job-ledger.md) | Durable job ledger | Accepted |
 | [0074](./0074-deterministic-voice-lint-before-reviewer.md) | Deterministic voice lint before reviewer | Accepted |
-| [0075](./0075-outbound-knowledge-sources-via-mcp.md) | Outbound Knowledge Sources via read-only MCP | Proposed |
+| [0075](./0075-outbound-knowledge-sources-via-mcp.md) | Outbound Knowledge Sources via read-only MCP | Accepted |
 
 ## Format
 

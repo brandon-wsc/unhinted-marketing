@@ -189,9 +189,22 @@ class Settings(BaseSettings):
     # Empty → reuse semantic_router_model
     product_embedding_model: str = ""
 
+    # Outbound Knowledge Sources (ADR 0075) — comma-separated hostnames allowed
+    # to resolve to private/RFC1918 addresses when DEPLOYMENT_MODE=onprem.
+    # Ignored in cloud mode; link-local / metadata IPs remain blocked everywhere.
+    knowledge_source_private_host_allowlist: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def knowledge_source_private_host_allowlist_set(self) -> frozenset[str]:
+        return frozenset(
+            host.strip().rstrip(".").lower()
+            for host in self.knowledge_source_private_host_allowlist.split(",")
+            if host.strip()
+        )
 
 
 settings = Settings()
