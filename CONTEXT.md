@@ -41,3 +41,13 @@ _Avoid_: Task, worker run
 **Question Run**:
 A single per-company execution record of the recommended-questions graph, used for deduplication and admin cost/step tracing. Created inside a `questions` Background Job (or a CLI run); it is not the queue entry or the concurrency unit.
 _Avoid_: Question job, worker job
+
+### External Knowledge
+
+**Knowledge Source**:
+An organization-registered, read-only external knowledge endpoint (such as a customer RAG or ontology service) whose allowed lookup capabilities are approved by an organization administrator.
+_Avoid_: Outbound MCP, external MCP, KB plugin
+
+**Knowledge Grant**:
+An individual user's delegated authorization to query a specific Knowledge Source under their own identity and access rights.
+_Avoid_: MCP OAuth, user token, MCP connection
