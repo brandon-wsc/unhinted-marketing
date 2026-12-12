@@ -7,8 +7,7 @@ description: "Review a diff on two axes — Standards and Spec — via two paral
 
 Review a diff on two axes — **Standards** and **Spec** — as two parallel
 sub-agents, aggregate their findings, and — when the reviewed range is the
-branch diff — stamp HEAD so `.agents/hooks/pr-gate-check.sh` lets
-`gh pr create` through.
+branch diff — stamp HEAD so the pr-gate lets `gh pr create` through.
 
 ## Scope
 

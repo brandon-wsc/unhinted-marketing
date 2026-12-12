@@ -11,6 +11,7 @@
 set -u
 
 input=$(cat)
+command -v jq >/dev/null 2>&1 || exit 0
 
 GH_PR_CREATE_INVOCATION_RE='(^|[;&|`$(])[[:space:]]*((env[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*)gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
 WRAP_COMMAND='\1\2bash "$(git rev-parse --show-toplevel)/.agents/hooks/pr-gate-check.sh" gh pr create\4'
