@@ -41,7 +41,11 @@ _DELETE_TOOL: dict[str, object] = {
 
 
 def _stub_public_dns(monkeypatch: pytest.MonkeyPatch, ip: str = "93.184.216.34") -> None:
-    def _fake_getaddrinfo(_host: str, port: int, *_args, **_kwargs):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def _fake_getaddrinfo(host: str, port: int, *args, **kwargs):
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return real_getaddrinfo(host, port, *args, **kwargs)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
 
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)

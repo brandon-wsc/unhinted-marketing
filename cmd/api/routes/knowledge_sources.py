@@ -439,7 +439,9 @@ async def reapprove_source_tools(
         if not any(t.status == "drift_suspended" for t in reloaded.tools):
             await set_knowledge_source_status(db, reloaded, "active")
         await db.commit()
-        return _to_response(reloaded)
+        final = await get_knowledge_source(db, company_id, source_id)
+        assert final is not None
+        return _to_response(final)
 
 
 @router.delete("/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
