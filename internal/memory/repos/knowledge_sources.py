@@ -87,7 +87,7 @@ async def list_knowledge_sources(
         .order_by(KnowledgeSource.created_at.asc())
     )
     result = await db.scalars(stmt)
-    return list(result.all())
+    return list(result)
 
 
 async def get_knowledge_source(
@@ -284,7 +284,7 @@ async def list_user_knowledge_grants(
         )
     )
     result = await db.scalars(stmt)
-    return list(result.all())
+    return list(result)
 
 
 async def upsert_knowledge_grant(

@@ -77,6 +77,11 @@ class SessionState(TypedDict, total=False):
     # ADR 0047 §5/§13 — attachment digests hydrated per turn from the
     # attachment_sessions join: {id, filename, status, doc_profile subset}.
     attachments: NotRequired[list[dict[str, Any]]]
+    # ADR 0075 — active Knowledge Source digests hydrated per turn (no raw MCP tool descriptions),
+    # turn-local reference slices, and source slugs requiring OAuth reconnect.
+    knowledge_sources: NotRequired[list[dict[str, Any]]]
+    knowledge_slices: NotRequired[list[dict[str, Any]]]
+    knowledge_auth_required: NotRequired[list[str]]
     # ADR 0057 — rolling recap of messages older than the raw window;
     # summary_upto counts leading messages already folded in.
     thread_summary: NotRequired[str]

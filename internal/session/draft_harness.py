@@ -335,6 +335,12 @@ def _fallback_brief(catalog: list[dict[str, Any]], signals: list[dict[str, Any]]
     }
 
 
+def _attach_knowledge_slices(target: dict[str, Any], payload: dict[str, Any]) -> None:
+    ks_slices = list(payload.get("knowledge_slices") or [])[:15]
+    if ks_slices:
+        target["knowledge_slices"] = ks_slices
+
+
 async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
     """Context → trend rank → product match → BriefOut, as one tool call."""
     update: dict[str, Any] = {"mode": MODE_AGENT}
@@ -354,7 +360,7 @@ async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
         return ProposeAnglesResult(reply=reply, state_update=update)
 
     signals = list(update.get("ranked_signals") or [])[:8]
-    brief_payload = {
+    brief_payload: dict[str, Any] = {
         "company": company,
         "voice_pack": update["voice_pack"],
         "audience_catalog": update["audience_catalog"],
@@ -369,6 +375,7 @@ async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
         "agent_notes": payload.get("agent_notes"),
         "image_format": payload.get("image_format"),
     }
+    _attach_knowledge_slices(brief_payload, payload)
     parsed: BriefOut | None = await H.run_typed(
         "brainstormer",
         prompts.BRAINSTORM,
@@ -431,7 +438,7 @@ async def run_draft_post(payload: dict[str, Any]) -> DraftWriteResult:
     ]
     signals = list(payload.get("ranked_signals") or [])[:8]
     company = payload.get("company") or payload.get("company_context") or {}
-    exec_payload = {
+    exec_payload: dict[str, Any] = {
         "company": company,
         "voice_pack": payload.get("voice_pack"),
         "active_persona": payload.get("active_persona"),
@@ -445,6 +452,7 @@ async def run_draft_post(payload: dict[str, Any]) -> DraftWriteResult:
         "chosen_angle": payload.get("chosen_angle"),
         "image_format": payload.get("image_format"),
     }
+    _attach_knowledge_slices(exec_payload, payload)
     parsed = await _run_execute(
         EH.run_executor_post_agent,
         json.dumps(exec_payload, ensure_ascii=False),
@@ -506,7 +514,7 @@ async def run_revise_draft(payload: dict[str, Any]) -> DraftWriteResult:
     # can only be satisfied from the ranked pool, so allow that pool too.
     ranked_ids = [str(s["signal_id"]) for s in ranked[:8] if s.get("signal_id")]
     allowed_ids = list(dict.fromkeys([*signal_ids, *ranked_ids]))
-    edit_payload = {
+    edit_payload: dict[str, Any] = {
         "draft": payload.get("draft") or {},
         "company": payload.get("company") or {},
         "user_feedback": user,
@@ -515,6 +523,7 @@ async def run_revise_draft(payload: dict[str, Any]) -> DraftWriteResult:
         "signals": ranked[:8],
         "allowed_signal_ids": allowed_ids,
     }
+    _attach_knowledge_slices(edit_payload, payload)
     parsed = await _run_execute(
         EH.run_edit_copy_agent,
         json.dumps(edit_payload, ensure_ascii=False),

@@ -258,6 +258,10 @@
       "noteStale": "Forked chat carries the draft as of that message; later edits not included",
       "noteLater": "Preview was created after that message, so the forked chat has no draft"
     },
+    "knowledgeSources": {
+      "reconnectNotice": "Knowledge Source authorization needed for {{sources}}.",
+      "reconnectAction": "Reconnect in Settings"
+    },
     "agent": {
       "actions": "Agent steps",
       "working": "Working",
@@ -512,6 +516,7 @@
       "voice": "Voice",
       "products": "Products",
       "members": "Members",
+      "knowledge-sources": "Knowledge Sources",
       "approvals": "Approvals",
       "models": "Models",
       "instagram": "Instagram",
@@ -521,6 +526,81 @@
       "title": "No company yet",
       "body": "A company workspace is created when you register.",
       "back": "Back to home"
+    },
+    "knowledgeSources": {
+      "title": "Knowledge Sources",
+      "subtitle": "Connect read-only external MCP RAG or ontology sources for session reference facts.",
+      "loadFailed": "Failed to load Knowledge Sources",
+      "actionFailed": "Action failed",
+      "discoverFailed": "Failed to probe endpoint",
+      "saveFailed": "Failed to save Knowledge Source",
+      "oauthConnected": "Connected Knowledge Source \"{{slug}}\".",
+      "toolDrifted": "Schema drifted",
+      "flash": {
+        "saved": "Knowledge Source saved.",
+        "reapproved": "Tools re-approved and restored.",
+        "disconnected": "Connection removed.",
+        "deleted": "Knowledge Source deleted."
+      },
+      "grantStatus": {
+        "ready": "Connected",
+        "auth_required": "Not connected",
+        "expired": "Expired",
+        "revoked": "Revoked",
+        "org_shared": "Org shared"
+      },
+      "sourceStatus": {
+        "active": "Active",
+        "disabled": "Disabled",
+        "needs_reapproval": "Needs re-approval"
+      },
+      "authMode": {
+        "user_oauth": "Per-user OAuth",
+        "org_shared_token": "Org-shared Token"
+      },
+      "grants": {
+        "title": "Your Connections",
+        "subtitle": "Authorize external Knowledge Sources with your own account permissions.",
+        "empty": "No active Knowledge Sources configured for this organization yet.",
+        "connect": "Connect",
+        "reconnect": "Reconnect",
+        "disconnect": "Disconnect"
+      },
+      "admin": {
+        "title": "Organization Sources",
+        "subtitle": "Register HTTPS MCP endpoints and pin read-only tools with schema hashes.",
+        "addButton": "Add Source",
+        "empty": "No Knowledge Sources registered yet.",
+        "reapprove": "Re-approve Tools",
+        "enable": "Enable",
+        "disable": "Disable",
+        "delete": "Delete"
+      },
+      "form": {
+        "endpointUrl": "Endpoint URL (HTTPS)",
+        "transport": "Transport",
+        "discoveryToken": "Discovery Bearer Token (optional)",
+        "discoveryTokenPlaceholder": "Only needed if tools/list requires auth",
+        "discover": "Discover",
+        "discoverAuthRequired": "Endpoint requires authentication before listing tools.",
+        "discoveredTools": "Discovered tools ({{count}})",
+        "slug": "Slug",
+        "name": "Display Name",
+        "usageHint": "Usage Hint",
+        "usageHintPlaceholder": "Describe what reference facts this source provides",
+        "authMode": "Authentication Mode",
+        "oauthClientId": "OAuth Client ID",
+        "oauthClientSecret": "OAuth Client Secret (optional)",
+        "oauthAuthEndpoint": "Authorization Endpoint",
+        "oauthTokenEndpoint": "Token Endpoint",
+        "sharedToken": "Org-shared Token (write-only)",
+        "confirmSharedScope": "I confirm all organization members will share this token's access scope.",
+        "save": "Save Source"
+      },
+      "deleteDialog": {
+        "title": "Delete Knowledge Source?",
+        "body": "Deleting \"{{name}}\" removes its pinned tools and all member OAuth connections."
+      }
     },
     "members": {
       "title": "Members",

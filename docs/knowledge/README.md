@@ -1,7 +1,7 @@
 # Enterprise Knowledge
 
 > **Status:** K0–K6 shipped (settings + slim packs + matcher + embeddings + exemplars + Approvals)  
-> **Boundary:** PostgreSQL only — no parallel KB, no chat free-browse ([AGENTS.md](../../AGENTS.md)); a **proposed** read-only external retrieval exception is specced in [EXTERNAL_SOURCES_SPEC.md](./EXTERNAL_SOURCES_SPEC.md) ([ADR 0075](../adr/0075-outbound-knowledge-sources-via-mcp.md), not shipped)
+> **Boundary:** PostgreSQL only — no parallel KB, no chat free-browse ([AGENTS.md](../../AGENTS.md)); a scoped read-only external retrieval exception is specced in [EXTERNAL_SOURCES_SPEC.md](./EXTERNAL_SOURCES_SPEC.md) ([ADR 0075](../adr/0075-outbound-knowledge-sources-via-mcp.md), shipped)
 
 Hub for **what** marketing knowledge Unhinted needs, **how** session nodes consume it, and (later) **how** users collect/import it.
 
@@ -15,7 +15,7 @@ Hub for **what** marketing knowledge Unhinted needs, **how** session nodes consu
 | [SESSION.md](./SESSION.md) | SessionState contract, graph placement, node payloads, grounding | Graph / node implementers |
 | [COLLECT.md](./COLLECT.md) | Human-provided knowledge: org/user libraries, cover rules, import, retrieve | Ops / backend |
 | [UI.md](./UI.md) | Company settings IA: Voice / Products (Org\|Mine) / Approvals — what UI collects | Product / frontend |
-| [EXTERNAL_SOURCES_SPEC.md](./EXTERNAL_SOURCES_SPEC.md) | Proposed read-only outbound Knowledge Sources (remote MCP): data model, contracts, routes, SSRF, BDD — pre-implementation | Product / backend design |
+| [EXTERNAL_SOURCES_SPEC.md](./EXTERNAL_SOURCES_SPEC.md) | Read-only outbound Knowledge Sources (remote MCP): data model, contracts, routes, SSRF, BDD | Product / backend design |
 | [EXTERNAL_SOURCES_BDD_PLAN.md](./EXTERNAL_SOURCES_BDD_PLAN.md) | How the spec's 19 scenarios execute: 8 pytest-bdd HTTP scenarios + 11 plain unit tests, per KS1-KS3 | Backend / test |
 
 **Not in this folder**

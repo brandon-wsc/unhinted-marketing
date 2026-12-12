@@ -19,7 +19,7 @@ from internal.session.leases import (
 )
 from internal.session.nodes import offered_angles, offered_personas
 
-from . import attachments, invoke, park, persist
+from . import attachments, invoke, knowledge_sources, park, persist
 from .errors import SessionTurnConflict
 from .park import (
     _PARK_ENTRY_KIND,
@@ -284,6 +284,11 @@ async def _apply_angle_pick(
         update["attachments"] = await attachments._hydrate_session_attachments(
             db, session.id, referenced_ids=attachment_ids
         )
+    update["knowledge_sources"] = await knowledge_sources.hydrate_session_knowledge_sources(
+        db, company_id=session.company_id, user_id=session.user_id
+    )
+    update["knowledge_slices"] = []
+    update["knowledge_auth_required"] = []
     await session_graph.aupdate_state(graph_state.session_config(session.id), update)
 
 

@@ -9,6 +9,7 @@ import {
   Ellipsis,
   FileText,
   GitFork,
+  KeyRound,
   LoaderCircle,
   Paperclip,
   Pencil,
@@ -29,9 +30,11 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { IconButton } from "@/components/icon-button";
 import { SendIcon } from "@/components/icons/send-icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -1408,11 +1411,15 @@ function ChatMessageItem({
       <LlmErrorCard message={message.content} onRetry={onRetry} retryDisabled={retryDisabled} />
     );
   }
+  const authRequiredSlugs = parseKnowledgeAuthRequired(message.metadata);
+  const knowledgeCitations = parseKnowledgeCitations(message.metadata);
   return (
     <div className="text-sm leading-relaxed">
       <Streamdown mode="static" plugins={{ cjk }}>
         {message.content}
       </Streamdown>
+      {authRequiredSlugs.length > 0 && <KnowledgeReconnectStrip slugs={authRequiredSlugs} />}
+      {knowledgeCitations.length > 0 && <KnowledgeCitationsStrip citations={knowledgeCitations} />}
       <MessageMeta
         align="assistant"
         content={message.content}
@@ -1424,6 +1431,63 @@ function ChatMessageItem({
       {message.forks && message.forks.length > 0 && onOpenFork && (
         <ForksChip forks={message.forks} onOpen={onOpenFork} />
       )}
+    </div>
+  );
+}
+
+type KnowledgeCitation = {
+  ref: string;
+  title?: string | null;
+  source_slug: string;
+};
+
+function parseKnowledgeAuthRequired(metadata?: Record<string, unknown>): string[] {
+  const raw = metadata?.knowledge_auth_required;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+function parseKnowledgeCitations(metadata?: Record<string, unknown>): KnowledgeCitation[] {
+  const raw = metadata?.knowledge_citations;
+  if (!Array.isArray(raw)) return [];
+  const out: KnowledgeCitation[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.ref !== "string" || !rec.ref) continue;
+    out.push({
+      ref: rec.ref,
+      title: typeof rec.title === "string" ? rec.title : null,
+      source_slug: typeof rec.source_slug === "string" ? rec.source_slug : "",
+    });
+  }
+  return out;
+}
+
+function KnowledgeReconnectStrip({ slugs }: { slugs: string[] }) {
+  const { t } = useTranslation();
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-secondary px-3 py-2 text-xs text-foreground">
+      <KeyRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span>{t("chat.knowledgeSources.reconnectNotice", { sources: slugs.join(", ") })}</span>
+      <Link
+        to="/settings?tab=knowledge-sources"
+        className="font-medium text-primary underline-offset-4 hover:underline"
+      >
+        {t("chat.knowledgeSources.reconnectAction")}
+      </Link>
+    </div>
+  );
+}
+
+function KnowledgeCitationsStrip({ citations }: { citations: KnowledgeCitation[] }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {citations.slice(0, 5).map((item) => (
+        <Badge key={item.ref} variant="secondary" className="font-mono text-[11px]">
+          {item.title ? `${item.title} (${item.ref})` : item.ref}
+        </Badge>
+      ))}
     </div>
   );
 }

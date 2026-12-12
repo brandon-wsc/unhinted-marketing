@@ -258,6 +258,10 @@
       "noteStale": "新對話帶嘅係嗰個訊息嗰陣嘅草稿，之後嘅修改冇跟到",
       "noteLater": "預覽係嗰個訊息之後先出，所以新對話冇草稿"
     },
+    "knowledgeSources": {
+      "reconnectNotice": "需要重新授權知識來源（{{sources}}）先可以讀取參考資料。",
+      "reconnectAction": "去設定重新連接"
+    },
     "agent": {
       "actions": "進度",
       "working": "幫緊你幫緊你",
@@ -512,6 +516,7 @@
       "voice": "語氣",
       "products": "產品",
       "members": "成員",
+      "knowledge-sources": "知識來源",
       "approvals": "審批",
       "models": "模型",
       "instagram": "Instagram",
@@ -521,6 +526,81 @@
       "title": "未有公司",
       "body": "註冊帳戶嗰陣會自動開公司 Workspace。",
       "back": "返回主頁"
+    },
+    "knowledgeSources": {
+      "title": "知識來源",
+      "subtitle": "連接唯讀外部 MCP RAG 或知識庫，為 session 提供參考資料。",
+      "loadFailed": "載入知識來源失敗",
+      "actionFailed": "操作失敗",
+      "discoverFailed": "偵測端點失敗",
+      "saveFailed": "儲存知識來源失敗",
+      "oauthConnected": "已連接知識來源「{{slug}}」。",
+      "toolDrifted": "結構已變更",
+      "flash": {
+        "saved": "已儲存知識來源。",
+        "reapproved": "已重新核准工具並恢復使用。",
+        "disconnected": "已中斷連接。",
+        "deleted": "已刪除知識來源。"
+      },
+      "grantStatus": {
+        "ready": "已連接",
+        "auth_required": "未連接",
+        "expired": "已過期",
+        "revoked": "已撤銷",
+        "org_shared": "機構共用"
+      },
+      "sourceStatus": {
+        "active": "啟用中",
+        "disabled": "已停用",
+        "needs_reapproval": "需要重新核准"
+      },
+      "authMode": {
+        "user_oauth": "個人 OAuth 授權",
+        "org_shared_token": "機構共用 Token"
+      },
+      "grants": {
+        "title": "我的連接",
+        "subtitle": "以你個人帳戶權限授權外部知識來源。",
+        "empty": "機構暫時未設定任何啟用中嘅知識來源。",
+        "connect": "連接",
+        "reconnect": "重新連接",
+        "disconnect": "中斷連接"
+      },
+      "admin": {
+        "title": "機構知識來源",
+        "subtitle": "登記 HTTPS MCP 端點並鎖定唯讀工具嘅 schema hash。",
+        "addButton": "新增來源",
+        "empty": "暫時未登記任何知識來源。",
+        "reapprove": "重新核准工具",
+        "enable": "啟用",
+        "disable": "停用",
+        "delete": "刪除"
+      },
+      "form": {
+        "endpointUrl": "端點 URL（HTTPS）",
+        "transport": "傳輸協定",
+        "discoveryToken": "偵測用 Bearer Token（選填）",
+        "discoveryTokenPlaceholder": "只有當 tools/list 需要驗證嗰陣先要填",
+        "discover": "偵測工具",
+        "discoverAuthRequired": "端點要求驗證先可以列出工具。",
+        "discoveredTools": "已偵測到嘅工具（{{count}}）",
+        "slug": "代稱",
+        "name": "顯示名稱",
+        "usageHint": "使用提示",
+        "usageHintPlaceholder": "說明呢個來源提供咩參考資料，幫 AI 判斷幾時查詢",
+        "authMode": "驗證模式",
+        "oauthClientId": "OAuth Client ID",
+        "oauthClientSecret": "OAuth Client Secret（選填）",
+        "oauthAuthEndpoint": "授權端點 URL",
+        "oauthTokenEndpoint": "Token 端點 URL",
+        "sharedToken": "機構共用 Token（只寫不讀）",
+        "confirmSharedScope": "我確認所有機構組員都會共用呢個 Token 嘅存取權限。",
+        "save": "儲存來源"
+      },
+      "deleteDialog": {
+        "title": "刪除知識來源？",
+        "body": "刪除「{{name}}」會同時移除所有已鎖定嘅工具同成員嘅 OAuth 連接。"
+      }
     },
     "members": {
       "title": "成員",

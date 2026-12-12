@@ -1,4 +1,5 @@
 import { fetchWithAuth } from "@/context/auth-context";
+import type { components } from "@/features/session/generated/api";
 import { API_BASE } from "@/lib/api-base";
 import { apiFetch, apiJson } from "@/lib/api-fetch";
 import {
@@ -1055,4 +1056,124 @@ export async function apiCleanStorageMigration(
     { method: "POST" },
     statusErrorMapper,
   );
+}
+
+export type KnowledgeSourceItem = components["schemas"]["KnowledgeSourceResponse"];
+export type KnowledgeSourceListResponse = components["schemas"]["KnowledgeSourceListResponse"];
+export type KnowledgeSourceDiscoverRequest =
+  components["schemas"]["KnowledgeSourceDiscoverRequest"];
+export type KnowledgeSourceDiscoverResponse =
+  components["schemas"]["KnowledgeSourceDiscoverResponse"];
+export type KnowledgeSourceToolPreview = components["schemas"]["KnowledgeSourceToolPreview"];
+export type KnowledgeSourceCreateInput = components["schemas"]["KnowledgeSourceCreate"];
+export type KnowledgeSourceUpdateInput = components["schemas"]["KnowledgeSourceUpdate"];
+export type KnowledgeSourceReapproveInput =
+  components["schemas"]["KnowledgeSourceReapproveRequest"];
+export type KnowledgeGrantStatusItem = components["schemas"]["KnowledgeGrantStatus"];
+export type KnowledgeGrantListResponse = components["schemas"]["KnowledgeGrantListResponse"];
+export type KnowledgeOAuthStartResponse = components["schemas"]["KnowledgeOAuthStartResponse"];
+
+function knowledgeSourcesPath(companyId: string, suffix = ""): string {
+  return `${API_BASE}/companies/${companyId}/knowledge-sources${suffix}`;
+}
+
+export async function apiListKnowledgeSources(
+  accessToken: string | null,
+  companyId: string,
+): Promise<KnowledgeSourceListResponse> {
+  return apiJson<KnowledgeSourceListResponse>(accessToken, knowledgeSourcesPath(companyId));
+}
+
+export async function apiDiscoverKnowledgeSource(
+  accessToken: string | null,
+  companyId: string,
+  body: KnowledgeSourceDiscoverRequest,
+): Promise<KnowledgeSourceDiscoverResponse> {
+  return apiJson<KnowledgeSourceDiscoverResponse>(
+    accessToken,
+    knowledgeSourcesPath(companyId, "/discover"),
+    { method: "POST", json: body },
+  );
+}
+
+export async function apiCreateKnowledgeSource(
+  accessToken: string | null,
+  companyId: string,
+  body: KnowledgeSourceCreateInput,
+): Promise<KnowledgeSourceItem> {
+  return apiJson<KnowledgeSourceItem>(accessToken, knowledgeSourcesPath(companyId), {
+    method: "POST",
+    json: body,
+  });
+}
+
+export async function apiUpdateKnowledgeSource(
+  accessToken: string | null,
+  companyId: string,
+  sourceId: string,
+  body: KnowledgeSourceUpdateInput,
+): Promise<KnowledgeSourceItem> {
+  return apiJson<KnowledgeSourceItem>(
+    accessToken,
+    knowledgeSourcesPath(companyId, `/${sourceId}`),
+    {
+      method: "PATCH",
+      json: body,
+    },
+  );
+}
+
+export async function apiReapproveKnowledgeSourceTools(
+  accessToken: string | null,
+  companyId: string,
+  sourceId: string,
+  body: KnowledgeSourceReapproveInput,
+): Promise<KnowledgeSourceItem> {
+  return apiJson<KnowledgeSourceItem>(
+    accessToken,
+    knowledgeSourcesPath(companyId, `/${sourceId}/reapprove-tools`),
+    { method: "POST", json: body },
+  );
+}
+
+export async function apiDeleteKnowledgeSource(
+  accessToken: string | null,
+  companyId: string,
+  sourceId: string,
+): Promise<void> {
+  await apiFetch(accessToken, knowledgeSourcesPath(companyId, `/${sourceId}`), {
+    method: "DELETE",
+  });
+}
+
+export async function apiListKnowledgeGrants(
+  accessToken: string | null,
+  companyId: string,
+): Promise<KnowledgeGrantListResponse> {
+  return apiJson<KnowledgeGrantListResponse>(
+    accessToken,
+    knowledgeSourcesPath(companyId, "/grants"),
+  );
+}
+
+export async function apiStartKnowledgeOAuth(
+  accessToken: string | null,
+  companyId: string,
+  sourceId: string,
+): Promise<KnowledgeOAuthStartResponse> {
+  return apiJson<KnowledgeOAuthStartResponse>(
+    accessToken,
+    knowledgeSourcesPath(companyId, `/${sourceId}/oauth/start`),
+    { method: "POST" },
+  );
+}
+
+export async function apiDeleteKnowledgeGrant(
+  accessToken: string | null,
+  companyId: string,
+  sourceId: string,
+): Promise<void> {
+  await apiFetch(accessToken, knowledgeSourcesPath(companyId, `/${sourceId}/grant`), {
+    method: "DELETE",
+  });
 }

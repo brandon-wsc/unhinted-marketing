@@ -167,6 +167,12 @@ class SignalsUpdatedData(BaseModel):
     source_signal_ids: list[str] = Field(default_factory=list)
 
 
+class KnowledgeAuthRequiredData(BaseModel):
+    """Lightweight reconnect notice when a turn hit a missing/expired Knowledge Grant (ADR 0075)."""
+
+    source_slugs: list[str] = Field(default_factory=list)
+
+
 class SessionEventType(StrEnum):
     """Known session bus / turn event types (ADR 0002).
 
@@ -192,6 +198,7 @@ class SessionEventType(StrEnum):
     REVIEW_FAILED = "review.failed"
     LLM_FAILED = "llm.failed"
     TURN_CANCELLED = "turn.cancelled"
+    KNOWLEDGE_AUTH_REQUIRED = "knowledge.auth_required"
 
 
 # Map event type → expected data model (documentation + export). Empty = {} only.
@@ -214,6 +221,7 @@ EVENT_PAYLOAD_MODELS: dict[SessionEventType, type[BaseModel] | None] = {
     SessionEventType.REVIEW_FAILED: ReviewFailedData,
     SessionEventType.LLM_FAILED: LlmFailedData,
     SessionEventType.TURN_CANCELLED: TurnCancelledData,
+    SessionEventType.KNOWLEDGE_AUTH_REQUIRED: KnowledgeAuthRequiredData,
 }
 
 

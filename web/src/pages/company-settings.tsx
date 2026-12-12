@@ -7,6 +7,7 @@ import { useAuth } from "@/context/auth-context";
 import { ApiKeysPanel } from "@/features/company-settings/components/api-keys-panel";
 import { ApprovalsPanel } from "@/features/company-settings/components/approvals-panel";
 import { InstagramPanel } from "@/features/company-settings/components/instagram-panel";
+import { KnowledgeSourcesPanel } from "@/features/company-settings/components/knowledge-sources-panel";
 import { MembersPanel } from "@/features/company-settings/components/members-panel";
 import { ProductsPanel } from "@/features/company-settings/components/products-panel";
 import { SettingsNavItem } from "@/features/company-settings/components/settings-nav-item";
@@ -18,16 +19,18 @@ type SettingsTab =
   | "voice"
   | "products"
   | "members"
+  | "knowledge-sources"
   | "approvals"
   | "models"
   | "instagram"
   | "storage";
 
-function parseTab(raw: string | null): SettingsTab {
+function parseTab(raw: string | null, ksConnected: string | null): SettingsTab {
   if (raw === "api-keys") return "models";
   if (
     raw === "products" ||
     raw === "members" ||
+    raw === "knowledge-sources" ||
     raw === "approvals" ||
     raw === "models" ||
     raw === "instagram" ||
@@ -35,6 +38,7 @@ function parseTab(raw: string | null): SettingsTab {
   ) {
     return raw;
   }
+  if (!raw && ksConnected) return "knowledge-sources";
   return "voice";
 }
 
@@ -50,7 +54,8 @@ export function CompanySettingsPage() {
   const { t } = useTranslation();
   const { user, loading, refreshAccessToken } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = parseTab(params.get("tab"));
+  const connectedSlug = params.get("ks_connected");
+  const tab = parseTab(params.get("tab"), connectedSlug);
   const scope = parseScope(params.get("scope"));
   const org = user?.organizations[0];
   const companyId = org?.id;
@@ -106,8 +111,17 @@ export function CompanySettingsPage() {
 
   const editor = canManageTeam(org?.role);
   const nav: SettingsTab[] = editor
-    ? ["voice", "products", "members", "approvals", "models", "instagram", "storage"]
-    : ["voice", "products", "members"];
+    ? [
+        "voice",
+        "products",
+        "members",
+        "knowledge-sources",
+        "approvals",
+        "models",
+        "instagram",
+        "storage",
+      ]
+    : ["voice", "products", "members", "knowledge-sources"];
   const editorOnly =
     tab === "approvals" || tab === "models" || tab === "instagram" || tab === "storage";
   const activeTab = editorOnly && !editor ? "voice" : tab;
@@ -153,6 +167,13 @@ export function CompanySettingsPage() {
               companyName={org?.name ?? ""}
               canManageTeam={editor}
               onCompanyRenamed={refreshAccessToken}
+            />
+          )}
+          {activeTab === "knowledge-sources" && (
+            <KnowledgeSourcesPanel
+              companyId={companyId}
+              canEdit={editor}
+              connectedSlug={connectedSlug}
             />
           )}
           {activeTab === "approvals" && <ApprovalsPanel companyId={companyId} />}

@@ -56,7 +56,6 @@ class SessionAgentDeps(H.ChatDeps):
     # existing downstream routing (route_after_reviewer etc.) is untouched.
     intent: str = "chat"
     next: str | None = None
-    session_id: uuid.UUID | None = None
     # Research tool plumbing: ``research_allowed`` mirrors the fast-rule gate
     # (research_rule_pass) so the budget stays deterministic; ``research_in``
     # is the pre-built query-generator payload; ``research_out`` receives the
@@ -220,7 +219,11 @@ def propose_angles_tool(deps: SessionAgentDeps):
         await _emit_tool_progress(deps, "propose_angles", "brainstormer")
         with recorder.call_context(caller="tool:propose_angles"):
             result = await DH.run_propose_angles(
-                {**deps.draft_in, "agent_notes": (notes or "").strip()[:400]}
+                {
+                    **deps.draft_in,
+                    "knowledge_slices": list(deps.knowledge_slices),
+                    "agent_notes": (notes or "").strip()[:400],
+                }
             )
         deps.draft_out = result.state_update
         deps.draft_ready = result.ready
@@ -243,7 +246,11 @@ def draft_post_tool(deps: SessionAgentDeps):
         when no brief exists (call propose_angles first). A brief with no
         angles may draft directly.
         """
-        ctx = {**deps.draft_in, **(deps.draft_out or {})}
+        ctx: dict[str, Any] = {
+            **deps.draft_in,
+            **(deps.draft_out or {}),
+            "knowledge_slices": list(deps.knowledge_slices),
+        }
         if not ctx.get("chosen_angle"):
             if offered_angles(ctx.get("brief")):
                 return "error: angles unpicked — handoff(intent=\"start\") for the angle pick"
@@ -270,7 +277,12 @@ def revise_draft_tool(deps: SessionAgentDeps):
         grounding → review → preview automatically. Requires an existing
         draft — for a new post call propose_angles then draft_post instead.
         """
-        ctx = {**deps.draft_in, **(deps.draft_out or {}), **(deps.write_out or {})}
+        ctx: dict[str, Any] = {
+            **deps.draft_in,
+            **(deps.draft_out or {}),
+            **(deps.write_out or {}),
+            "knowledge_slices": list(deps.knowledge_slices),
+        }
         if not ctx.get("draft"):
             return "error: no_draft — nothing to revise; propose_angles then draft_post"
         await _emit_tool_progress(deps, "revise_draft", "edit_copy")
@@ -299,7 +311,7 @@ def plan_image_tool(deps: SessionAgentDeps):
         """
         if (deps.write_out or {}).get("draft"):
             return "error: draft_changed — the new draft must pass review first"
-        ctx = {**deps.draft_in, **(deps.draft_out or {})}
+        ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
         if _reviewer_pending(ctx):
             return "error: reviewer_pending — revise_draft against the feedback first"
         if not ctx.get("need_image"):
@@ -321,6 +333,7 @@ def session_agent_tools(deps: SessionAgentDeps, extra_tools: Sequence[Any] = ())
         [
             H.query_market_trends,
             H.read_attachment_tool(deps),
+            H.query_knowledge_source_tool(deps),
             research_tool(deps),
             propose_angles_tool(deps),
             draft_post_tool(deps),
