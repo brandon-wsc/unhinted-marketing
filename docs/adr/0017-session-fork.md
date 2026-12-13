@@ -1,6 +1,5 @@
 # ADR 0017 — Session fork (branch a chat at an assistant message)
 
-- **Status:** Accepted
 - **Date:** 2026-08-24
 - **Related:** [ADR 0008](./0008-preview-images-append-only.md) (append-only preview images), [ADR 0024](./0024-media-storage-local-and-s3.md) (session-delete GC refcounts shared fork asset keys)
 

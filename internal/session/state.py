@@ -67,7 +67,7 @@ class SessionState(TypedDict, total=False):
     chosen_image_format: NotRequired[str | None]
     # Landing-card handoff (ADR 0018) — warm propose_angles with question signal refs.
     handoff_signal_ids: NotRequired[list[str]]
-    # ADR 0028 / 0029 angle pick — set by choose-angle resume; consumed by draft_post.
+    # ADR 0029 angle pick — set by choose-angle resume; consumed by draft_post.
     chosen_angle: NotRequired[str | None]
     # Non-matching pick text → the agent re-briefs angles.
     angle_feedback: NotRequired[str | None]

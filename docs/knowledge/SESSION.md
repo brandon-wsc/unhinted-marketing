@@ -14,7 +14,7 @@ propose_angles tool   → voice_pack, audience_catalog, ranked_signals,
                         source_signal_ids, trend_notes,
                         primary_product, related_products[],
                         product_clarify?, brief (incl. pain_points)
-angle_gate            → PARK for user pick when brief.angles ≥ 1 (ADR 0028/0030)
+angle_gate            → PARK for user pick when brief.angles ≥ 1 (ADR 0029/0030)
 draft_post tool       → draft (chosen_angle direction), refine product_context_ids
 grounding_check       → source_signal_ids + product claims vs retrieved rows
 reviewer              → voice + grounding + craft

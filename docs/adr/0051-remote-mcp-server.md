@@ -1,10 +1,7 @@
 # ADR 0051 — Remote MCP server for consumer AI apps
 
-- **Status:** Accepted (§2 CIMD advertisement and loopback `redirect_uri` ports amended by [ADR 0053](./0053-mcp-cimd-loopback-redirect.md))
 - **Date:** 2026-10-23
-- **Supersedes:** —
-- **Amends:** [ADR 0006](./0006-api-path-prefix-and-spa-proxy.md) (root `/.well-known/oauth-*` exception, §2); [ADR 0029](./0029-angle-persona-bundled-gate.md) / [ADR 0030](./0030-image-format-in-bundled-gate.md) (a gate answer may come from an MCP client; brief gains `recommended_angle_index`, §9–§10)
-- **Related:** [ADR 0002](./0002-rest-source-of-truth-sse-enhancement.md), [ADR 0003](./0003-confirm-without-llm.md), [ADR 0004](./0004-stop-discard-and-image-resume.md), [ADR 0011](./0011-knowledge-commit-without-llm.md), [ADR 0019](./0019-pydantic-ai-inner-harness.md), [ADR 0026](./0026-onprem-first-run-setup.md), [ADR 0036](./0036-image-direction-new-script.md), [ADR 0041](./0041-member-usage-limits-and-publish-approval.md), [ADR 0045](./0045-honest-citations-preview-identity-sse-h2.md), [ADR 0046](./0046-account-settings-profile.md)
+- **Related:** [ADR 0002](./0002-rest-source-of-truth-sse-enhancement.md), [ADR 0003](./0003-confirm-without-llm.md), [ADR 0004](./0004-stop-discard-and-image-resume.md), [ADR 0011](./0011-knowledge-commit-without-llm.md), [ADR 0026](./0026-onprem-first-run-setup.md), [ADR 0036](./0036-image-direction-new-script.md), [ADR 0041](./0041-member-usage-limits-and-publish-approval.md), [ADR 0045](./0045-honest-citations-preview-identity-sse-h2.md), [ADR 0046](./0046-account-settings-profile.md), [ADR 0060](./0060-langchain-inner-harness.md)
 
 ## Context
 
@@ -14,7 +11,7 @@ Today the only way in is our web UI. The session graph parks twice before a post
 
 Target clients are consumer AI apps, which connect from their cloud to a public HTTPS URL. Each customer install already serves the SPA and `/api` from a public `web_base_url`, so no tunnel or hosted gateway is needed. The current MCP spec is `2026-07-28`: stateless core; OAuth 2.1 authorization; Client ID Metadata Documents preferred, Dynamic Client Registration deprecated; Protected Resource Metadata (RFC 9728) mandatory; Tasks and MCP Apps as versioned extensions.
 
-[ADR 0019](./0019-pydantic-ai-inner-harness.md) put "an MCP-server control plane" and "any publish-class tool" out of scope. That ADR covers the **inner** harness, i.e. what our model may call. This ADR adds an **external** surface, i.e. what other apps may call. The publish-tool ban carries over unchanged (§12).
+The inner-harness decision ([ADR 0060](./0060-langchain-inner-harness.md)) put "an MCP-server control plane" and "any publish-class tool" out of scope. That ADR covers the **inner** harness, i.e. what our model may call. This ADR adds an **external** surface, i.e. what other apps may call. The publish-tool ban carries over unchanged (§12).
 
 ## Decision
 
@@ -89,7 +86,7 @@ Request and result shapes live in `schemas/mcp.py` and are exported like other c
 | `get_brand_context()` | `knowledge:read` | Read-only digest: voice, `roast_level`, product names and one-line summaries. No raw catalog or `search_document` dump. |
 | `start_post_draft(brief, context?, auto=false, persona?, image_format?)` | `drafts:write` | Create a session, then the first turn (`run_session_turn`) |
 | `get_post_draft(session_id)` | `drafts:write` | Session state: the source of truth for MCP clients |
-| `choose_angle(session_id, angle_index \| angle \| feedback, persona?, image_format?)` | `drafts:write` | `choose_angle_turn`; `angle` = a free-text pick the gate resolves like a typed answer; `feedback` = the "none fit" (都唔啱) re-brief ([ADR 0028](./0028-angle-pick-before-draft.md) §3) |
+| `choose_angle(session_id, angle_index \| angle \| feedback, persona?, image_format?)` | `drafts:write` | `choose_angle_turn`; `angle` = a free-text pick the gate resolves like a typed answer; `feedback` = the "none fit" (都唔啱) re-brief ([ADR 0029](./0029-angle-persona-bundled-gate.md) §3) |
 | `approve_image(session_id)` | `images:generate` | `resume_image_turn` |
 | `revise_post_draft(session_id, instruction)` | `drafts:write` | `POST /messages` semantics, including parked-image revise ([ADR 0036](./0036-image-direction-new-script.md)) |
 | `cancel_post_draft(session_id)` | `drafts:write` | Stop ([ADR 0004](./0004-stop-discard-and-image-resume.md)) |

@@ -1,16 +1,14 @@
 # ADR 0025 — DB-backed storage config and portal-driven local→S3 migration
 
-- **Status:** Accepted
 - **Date:** 2026-09-10
-- **Supersedes:** [ADR 0024](./0024-media-storage-local-and-s3.md) §1 (env-presence backend selection)
 - **Related:** [ADR 0024](./0024-media-storage-local-and-s3.md) (§2–§5 unchanged: facade, object keys, persist, GC), [ADR 0023](./0023-deployment-mode-flag.md) (`DEPLOYMENT_MODE` still selects the family), [ADR 0020](./0020-org-byok-keys-models-routing.md) (Fernet-at-rest for secrets)
 
 ## Context
 
-ADR 0024 made local disk the on-prem default and S3 an env-presence opt-in.
-That is the right store split, but operators who start on local disk and later
-need object storage have no in-app path: they must edit env, restart, and
-manually copy bytes. Peer products either flip a flag after an out-of-band
+ADR 0024 makes local disk the on-prem default and S3 an opt-in. That is the
+right store split, but an env-only switch gives operators who start on local
+disk and later need object storage no in-app path: they must edit env,
+restart, and manually copy bytes. Peer products either flip a flag after an out-of-band
 `aws s3 sync` (Mattermost, Mastodon) or run an app CLI that copies then
 rewrites URLs (GitLab, Discourse). Nextcloud's trap — enabling primary
 `objectstore` without rewriting DB refs — makes old files inaccessible.

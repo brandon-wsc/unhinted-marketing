@@ -1,8 +1,6 @@
 # ADR 0039 — Postgres-backed job queue; `worker` becomes a long-running service
 
-- **Status:** Accepted
 - **Date:** 2026-10-04
-- **Supersedes:** —
 - **Related:** [ADR 0018](./0018-recommended-questions-worker-graph.md) (question run contract), [ADR 0027](./0027-docker-deploy-packages.md) (compose packages)
 
 ## Context

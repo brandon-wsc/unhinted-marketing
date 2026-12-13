@@ -1,6 +1,5 @@
-# ADR 0074: Deterministic voice lint before reviewer
+# ADR 0074 — Deterministic voice lint before reviewer
 
-- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Related:** [ADR 0001](./0001-preview-canonical-draft.md), [ADR 0005](./0005-platform-levels-and-llm-records.md), [VOICE.md](../VOICE.md)
 

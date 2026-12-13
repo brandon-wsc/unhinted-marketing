@@ -1,9 +1,6 @@
 # ADR 0056 — Personal access tokens for headless MCP clients
 
-- **Status:** Accepted
 - **Date:** 2026-10-25
-- **Supersedes:** —
-- **Amends:** [ADR 0051](./0051-remote-mcp-server.md) (§4 grants and tokens, §5 scopes — adds a non-OAuth mint path)
 - **Related:** [ADR 0003](./0003-confirm-without-llm.md), [ADR 0041](./0041-member-usage-limits-and-publish-approval.md), [ADR 0046](./0046-account-settings-profile.md), [ADR 0053](./0053-mcp-cimd-loopback-redirect.md)
 
 ## Context

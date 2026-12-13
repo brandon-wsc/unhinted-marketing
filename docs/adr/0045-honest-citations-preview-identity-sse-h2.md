@@ -1,8 +1,6 @@
 # ADR 0045 — Honest citations, org preview identity, SSE HTTP/2 hardening
 
-- **Status:** Accepted
 - **Date:** 2026-10-12
-- **Supersedes:** — (amends [ADR 0038](./0038-preview-source-signals.md) Sources semantics; hardens [ADR 0002](./0002-rest-source-of-truth-sse-enhancement.md) recovery)
 
 ## Context
 

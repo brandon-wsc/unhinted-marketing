@@ -1,8 +1,6 @@
 # ADR 0001 — Preview Mode canonical draft
 
-- **Status:** Accepted
 - **Date:** 2026-07-30
-- **Supersedes:** —
 
 ## Context
 

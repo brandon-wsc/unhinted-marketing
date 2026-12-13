@@ -1,9 +1,6 @@
 # ADR 0010 — Org membership management, invite links, shared-asset scope
 
-- **Status:** Accepted
 - **Date:** 2026-08-11
-- **Supersedes:** — (unblocks K6 promote-to-org Approvals, held in STATUS since 2026-08-10)
-- **Amended by:** [ADR 0013](./0013-invite-accept-replaces-bootstrap-org.md) (§4: bootstrap solo-org replace on accept); [ADR 0014](./0014-invite-public-preview.md) (§2: public preview of bound email + company name)
 
 ## Context
 
@@ -37,7 +34,7 @@ New table `org_invites`: `id`, `organization_id` (FK, cascade), `email` (normali
 | POST | `/api/companies/{id}/invites` | owner/admin | body `{email, role}`; response **always includes `invite_url`**; rate-limit create |
 | GET | `/api/companies/{id}/invites` | owner/admin | pending invites |
 | DELETE | `/api/companies/{id}/invites/{invite_id}` | owner/admin | revoke |
-| GET | `/api/invites/{token}` | public | pending invite only; `{ email, company_name }` — [ADR 0014](./0014-invite-public-preview.md) |
+| GET | `/api/invites/{token}` | public | pending invite only; `{ email, company_name }` with the email masked — [ADR 0014](./0014-invite-public-preview.md), [ADR 0070](./0070-invite-preview-masks-email.md) |
 | POST | `/api/invites/{token}/accept` | authed user whose email matches invite | validates hash, expiry, not-revoked; marks `accepted_at`, creates membership |
 
 Invite tokens are **single-use, 7-day expiry, bound to the invited email** (accepting account's email must match after normalize; mismatch → 403). Revoking an invite does not affect already-accepted memberships — use member DELETE.
@@ -60,7 +57,7 @@ This mirrors GitLab/Gitea-style self-hosted practice: the deployer points the ap
 
 ### 4. MVP: one user ↔ one org
 
-A user may belong to **at most one org**. Invite accept → 409 if the user already has a membership — **except** the register-bootstrap solo org, which accept replaces ([ADR 0013](./0013-invite-accept-replaces-bootstrap-org.md)). The frontend's `user.organizations[0]` assumption (`company-settings.tsx`, session pages) is therefore valid for MVP — **no org switcher**. Multi-org is a later ADR if needed.
+A user may belong to **at most one org**. Invite accept → 409 if the user already has a membership — **except** the register-bootstrap solo org, which accept replaces ([ADR 0013](./0013-invite-accept-replaces-bootstrap-org.md)); on that path products rehome to Mine and voice is discarded ([ADR 0015](./0015-invite-rehome-solo-products.md)). The frontend's `user.organizations[0]` assumption (`company-settings.tsx`, session pages) is therefore valid for MVP — **no org switcher**. Multi-org is a later ADR if needed.
 
 ### 5. Shared-asset scope: products + voice only
 

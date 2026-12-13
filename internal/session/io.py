@@ -60,7 +60,7 @@ class BriefOut(BaseModel):
 
 
 def offered_angles(brief: dict[str, Any] | None) -> list[str]:
-    """Non-empty angle strings from a brief — the ADR 0028 pick options."""
+    """Non-empty angle strings from a brief — the ADR 0029 pick options."""
     return [a for a in ((brief or {}).get("angles") or []) if isinstance(a, str) and a.strip()]
 
 

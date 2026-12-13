@@ -1,5 +1,5 @@
 # pyright: reportOptionalMemberAccess=false
-"""API coverage for ADR 0004 stop / resume-image / parked 409 + ADR 0028 choose-angle."""
+"""API coverage for ADR 0004 stop / resume-image / parked 409 + ADR 0029 choose-angle."""
 
 from __future__ import annotations
 

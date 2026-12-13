@@ -1,9 +1,5 @@
 # ADR 0055 — Self-service change password (verify current first)
 
-## Status
-
-Accepted
-
 ## Context
 
 Users cannot change their own password. A forgotten password means an admin reset (or, on-prem, direct DB surgery), and there is no self-service path even when the user still knows the current password. [ADR 0046](./0046-account-settings-profile.md) already reserved `/account` as the home for user-level settings and named password change as the first follow-up. Any change-password flow that only trusts the UI to have collected the current password would let a hijacked session (stolen access token, unattended browser) silently take over the account — the current password must be re-proved server-side before a new one is accepted.

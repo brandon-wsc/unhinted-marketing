@@ -1,9 +1,5 @@
 # ADR 0042 — Per-invite monthly token limit
 
-## Status
-
-Accepted
-
 ## Context
 
 [ADR 0041](0041-member-usage-limits-and-publish-approval.md) added a per-member spend cap (`organization_members.monthly_token_limit`), but it can only be set **after** the invitee accepts — via the member-management `PATCH`, or globally via `MEMBER_DEFAULT_MONTHLY_TOKEN_LIMIT` for `member` invites. Between accept and the owner remembering to patch, a fresh member runs at the env default or unlimited, and a per-person cap can't be decided at invite time where the owner is already choosing the role.

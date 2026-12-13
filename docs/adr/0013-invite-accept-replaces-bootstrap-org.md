@@ -1,9 +1,6 @@
 # ADR 0013 — Invite accept replaces bootstrap solo org
 
-- **Status:** Accepted
 - **Date:** 2026-08-13
-- **Amends:** [ADR 0010](./0010-org-membership-invites-and-shared-assets.md) §4 (one user ↔ one org)
-- **Amended by:** [ADR 0015](./0015-invite-rehome-solo-products.md) (products rehome to Mine; voice discarded)
 
 ## Context
 

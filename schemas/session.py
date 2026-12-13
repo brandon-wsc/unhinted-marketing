@@ -141,7 +141,7 @@ class SessionMessagesResponse(BaseModel):
     # From sessions.state — so Stop/openSession can restore BriefCard without SSE.
     brief: SessionBriefData | None = None
     awaiting_image_ok: bool = False
-    # ADR 0028 / 0029 / 0030 — parked at angle_gate; brief.angles are the options.
+    # ADR 0029 / 0030 — parked at angle_gate; brief.angles are the options.
     awaiting_angle_pick: bool = False
     personas: list[AudiencePersonaOption] = Field(default_factory=list)
     recommended_persona: str | None = None

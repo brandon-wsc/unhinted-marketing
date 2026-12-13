@@ -1,8 +1,6 @@
 # ADR 0024 — Media storage: local default on-prem (optional S3-compatible), AWS S3 in cloud
 
-- **Status:** Accepted (§1 superseded by [ADR 0025](./0025-db-storage-config-and-portal-migration.md))
 - **Date:** 2026-09-09
-- **Supersedes:** —
 - **Related:** [ADR 0023](./0023-deployment-mode-flag.md) (deployment mode selects the backend), [ADR 0006](./0006-api-path-prefix-and-spa-proxy.md) (`GET /api/media/{key}`), [ADR 0008](./0008-preview-images-append-only.md) (append-only `preview_images`), [ADR 0017](./0017-session-fork.md) (fork shares asset URLs; GC refcounts), [ADR 0022](./0022-real-publish-instagram.md) (Confirm image URL), [ADR 0025](./0025-db-storage-config-and-portal-migration.md) (DB config + portal migrate)
 
 ## Context
@@ -32,29 +30,25 @@ otherwise leak files forever).
 
 ## Decision
 
-### 1. Backend follows `DEPLOYMENT_MODE`; on-prem S3 is env-presence opt-in
+### 1. Backend family follows `DEPLOYMENT_MODE`; active config lives in Postgres
 
-No `STORAGE_BACKEND` flag. `DEPLOYMENT_MODE` already picks the family; within
-on-prem, the presence of a complete S3 env set opts in. A second enum could
-contradict the mode (e.g. `STORAGE_BACKEND=s3` with `DEPLOYMENT_MODE=onprem`
-and no endpoint, or `local` in `cloud`) — deriving from mode + env keeps one
-source of truth.
+No `STORAGE_BACKEND` flag. `DEPLOYMENT_MODE` picks the family, and the active
+backend plus its credentials live in `storage_configs`
+([ADR 0025](./0025-db-storage-config-and-portal-migration.md)). Env `S3_*`
+seeds the first row on boot only; after that the portal owns the switch.
 
 - **`onprem` (default):** local filesystem store under `MEDIA_ROOT` (default
-  `data/media`). Zero extra env for media.
-- **`onprem` + S3-compatible (optional):** when `S3_BUCKET` **and**
-  `S3_ENDPOINT_URL` are both set, use the same S3 store as cloud via boto3
-  `endpoint_url` with **path-style** addressing (required by Garage /
-  SeaweedFS / RustFS / R2-style endpoints). Setting only one of the two fails
-  at process start — never silently fall back to local disk after the
-  operator asked for object storage.
-- **`cloud`:** AWS S3. Require `S3_BUCKET`. `S3_ENDPOINT_URL` is honored here
-  too — custom endpoint is a property of the single shared S3 driver, not an
-  on-prem-only feature (e.g. Cloudflare R2 in front of a cloud deploy).
-  Without an endpoint, boto3's default AWS endpoint and addressing apply.
-- Credentials (both modes): `S3_ACCESS_KEY` + `S3_SECRET_KEY` must both be
-  set, or both omitted to use the default boto3 chain (instance role). Missing
-  bucket where required, or only one of the two keys, fails at process start.
+  `data/media`). The portal may save an S3-compatible target (bucket +
+  endpoint) and migrate.
+- **`cloud`:** S3. The active config requires a bucket; local disk is not a
+  cloud option. `S3_ENDPOINT_URL` is honored here too — a custom endpoint is
+  a property of the shared S3 driver (e.g. Cloudflare R2 in front of a cloud
+  deploy). Without an endpoint, boto3's default AWS endpoint and addressing
+  apply.
+- **Credentials:** `S3_ACCESS_KEY` + `S3_SECRET_KEY` are stored encrypted at
+  rest. Responses never include the raw secret (last4 only, same as BYOK).
+  A complete S3 env set uses **path-style** addressing, required by Garage /
+  SeaweedFS / RustFS / R2-style endpoints.
 
 ### 2. One facade, two implementations
 
@@ -79,8 +73,10 @@ not store that return value** — store-backed rows persist the object key
 Store-backed uploads and `data:` generation results persist the **object key**
 (`sessions/{id}/r{revision}-{hex}.{ext}`) in `preview_images.url` and
 `preview_drafts.image_url` (and graph `image_url` during a turn) — not a baked
-origin, and not `put_bytes`'s returned URL. Provider-hosted `http(s)://` and
-`placeholder://` mocks stay as full URLs — they are not objects in our store.
+origin, and not `put_bytes`'s returned URL. Provider `http(s)://` results are
+fetched at generation time and written under our own key
+([ADR 0043](./0043-publish-image-public-url.md) §2); `placeholder://` mocks
+stay as full URLs — they are not objects in our store.
 The short token (`r{revision}-{hex}`) means concurrent regen/upload can never
 overwrite the same bytes.
 
@@ -92,7 +88,7 @@ overwrite the same bytes.
 - legacy URL under the current `S3_PUBLIC_BASE_URL`, the configured endpoint's
   path-style base (`{endpoint}/{bucket}/`), or virtual-hosted
   `https://{bucket}.s3.{region}.amazonaws.com/` → peel key, re-derive
-- provider `http(s)://`, `placeholder://`, `data:` → as-is (not our objects)
+- legacy provider `http(s)://` rows, `placeholder://`, `data:` → as-is (not our objects)
 
 `resolve_external_url` is the Confirm / Instagram Graph choke point: same peel,
 then `external_url` (local prefixes `WEB_BASE_URL`; S3 unchanged). Meta cannot
@@ -106,9 +102,10 @@ contract still emits a browser-fetchable `url` / `image_url` (now often
 relative on local). Changing `WEB_BASE_URL` or `S3_PUBLIC_BASE_URL` applies to
 old rows on the next read. No new column, no backfill migration.
 
-**Amendment (2026-09-18):** local browser URLs dropped the `{WEB_BASE_URL}`
-prefix so preview `<img>` survives a Vite port hop. Instagram Confirm still
-uses `resolve_external_url` (absolute `{WEB_BASE_URL}/api/media/{key}`).
+Local browser URLs are relative (`/api/media/{key}`), with no
+`{WEB_BASE_URL}` prefix, so a preview `<img>` survives a Vite port hop.
+Instagram Confirm still uses `resolve_external_url` (absolute
+`{WEB_BASE_URL}/api/media/{key}`).
 
 ### 4. Always persist real bytes
 

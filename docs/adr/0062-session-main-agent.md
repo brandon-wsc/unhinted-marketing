@@ -1,8 +1,7 @@
-# ADR 0062 — Session main agent: collapse the cognition pipeline; supersedes nothing yet
+# ADR 0062 — Session main agent: collapse the cognition pipeline
 
-- **Status:** Accepted (draft open questions resolved 2026-11-21 — see §Resolved questions; `SESSION_MAIN_AGENT` rollout flag removed and legacy topology deleted by [ADR 0064](./0064-legacy-topology-cutover.md))
 - **Date:** 2026-11-21
-- **Related:** [ADR 0061](./0061-create-agent-inner-loop.md) (inner loop is `create_agent`); [ADR 0009](./0009-research-gate-and-tavily-ingest.md) (research gate); [ADR 0028](./0028-angle-pick-before-draft.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park + direction change); [ADR 0016](./0016-queue-send-while-turn-in-flight.md) + [ADR 0035](./0035-queue-then-interrupt.md) (queue/interrupt semantics); [ADR 0003](./0003-confirm-without-llm.md) (Confirm stays HTTP); [ADR 0004](./0004-stop-discard-and-image-resume.md) (Stop → abort, no blind resume); [ADR 0047](./0047-session-file-attachments.md) (`read_attachment`); [ADR 0057](./0057-thread-recap-summary.md) (thread recap)
+- **Related:** [ADR 0061](./0061-create-agent-inner-loop.md) (inner loop is `create_agent`); [ADR 0009](./0009-research-gate-and-tavily-ingest.md) (research gate); [ADR 0029](./0029-angle-persona-bundled-gate.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park + direction change); [ADR 0016](./0016-queue-send-while-turn-in-flight.md) + [ADR 0035](./0035-queue-then-interrupt.md) (queue/interrupt semantics); [ADR 0003](./0003-confirm-without-llm.md) (Confirm stays HTTP); [ADR 0004](./0004-stop-discard-and-image-resume.md) (Stop → abort, no blind resume); [ADR 0047](./0047-session-file-attachments.md) (`read_attachment`); [ADR 0057](./0057-thread-recap-summary.md) (thread recap)
 
 ## Context
 
@@ -28,7 +27,7 @@ This shape made sense when model reliability needed scaffolding. The costs it no
 What must not move (restated — this ADR changes *who decides*, not *what is guaranteed*):
 
 - Confirm / `publish_social_post` / catalog upsert stay traditional HTTP ([ADR 0003](./0003-confirm-without-llm.md), [ADR 0011](./0011-knowledge-commit-without-llm.md)).
-- Both parks stay product-owned interrupts with HTTP resume: angle pick ([ADR 0028](./0028-angle-pick-before-draft.md)) and image gen ([ADR 0036](./0036-image-direction-new-script.md)). "Where the turn may pause and how it resumes" stays a property of code, not model judgment.
+- Both parks stay product-owned interrupts with HTTP resume: angle pick ([ADR 0029](./0029-angle-persona-bundled-gate.md)) and image gen ([ADR 0036](./0036-image-direction-new-script.md)). "Where the turn may pause and how it resumes" stays a property of code, not model judgment.
 - Stop → abort in-flight; parked turns resume only via their verbs; queued sends and empty-Enter interrupt semantics unchanged ([ADR 0004](./0004-stop-discard-and-image-resume.md), [0016](./0016-queue-send-while-turn-in-flight.md), [0035](./0035-queue-then-interrupt.md)).
 - `persist_preview` writes the canonical draft deterministically ([ADR 0001](./0001-preview-canonical-draft.md), [0008](./0008-preview-images-append-only.md)); `grounding_check`'s claim-vs-signal validation must run on every draft, not when the model feels like it.
 - PostgreSQL-only knowledge; REST SSOT; CI mocks the LLM; the eval seams (`run_executor_post_agent`, `run_query_generator_agent`, `N.grounding_check`, etc.) stay callable with the same signatures so `tests/eval` keeps grading — the refreshed baseline (`reports/eval/baseline.json`, PR #192) is the pre-refactor ruler.
@@ -59,7 +58,7 @@ Disposition of current nodes:
 | `trend_searcher` | folded into the draft sub-agent's context (its prompt work) | it re-reads signals already fetched; the sub-agent owns "which trends matter" |
 | `product_matcher` | deterministic catalog query — either a tool or part of draft context assembly | no LLM today; stays non-LLM |
 | `brainstormer` | `propose_angles` tool → sub-agent returning typed angles + recommended pick | cognition, kept typed for the angle-park payload |
-| `angle_gate` | **outer vertex, unchanged** — `interrupt()` inside a tool is unavailable: the leaf `create_agent` carries no checkpointer (ADR 0061 §1), so a dynamic interrupt cannot persist a resume point. All ADR 0028/0004/0016/0035 park semantics stay bound to `interrupt_before` | ADR 0028 semantics do not move |
+| `angle_gate` | **outer vertex, unchanged** — `interrupt()` inside a tool is unavailable: the leaf `create_agent` carries no checkpointer (ADR 0061 §1), so a dynamic interrupt cannot persist a resume point. All ADR 0029/0004/0016/0035 park semantics stay bound to `interrupt_before` | ADR 0029 semantics do not move |
 | `executor_post` | `draft_post` tool → sub-agent (`DraftOut`) — keeps `run_executor_post_agent` signature for eval | cognition |
 | `grounding_check` | deterministic post-check — runs on every draft via outer edge or middleware, never a tool the model may skip | product post-condition |
 | `reviewer` + `review_exhausted` | **outer LLM node + outer cap, unchanged** — review pass/fail and `_reviewer_fail_bump` are product policy; the agent re-enters for the `edit_copy` leg only | retry budget is not cognition |
@@ -86,21 +85,15 @@ Every `tests/eval` case today is node-keyed (`_run_case` calls `N.route_intent`,
 
 New gap admitted: no session-level eval exists today (message in → which tool fired → which park hit). A small set of tool-selection cases ships with the refactor — otherwise `eval_diff` can be all-green while routing walked off.
 
-## Resolved questions (from the draft discussion)
-
-1. **Angle park mechanics → outer vertex.** `interrupt()` inside a sub-agent tool is not available: the leaf `create_agent` is deliberately checkpointer-free (ADR 0061 §1), and a dynamic interrupt has nowhere to persist its resume point — a process restart would lose the park. `angle_gate` stays a vertex under `interrupt_before`; the draft path exits through it exactly as today. The same argument applies to the image park.
-2. **Reviewer placement → outer.** The review cap and `_reviewer_fail_bump` are the clearest "product policy, not cognition" left in the pipeline; making the loop an agent tool would only blur the budget. `reviewer`/`review_exhausted` keep their edges; the agent owns the `edit_copy` revision leg they route back into.
-3. **Image path → plan in, gen out.** `executor_image_plan` (script+plan writing) folds into the agent as `plan_image`, and whether a post wants an image at all becomes a model decision. `executor_image_gen` stays outer: it is a deterministic media-adapter call gated by a durable human park, which needs the outer checkpointer anyway. Splitting at cognition/not-cognition mirrors `persist_preview`.
-4. **`ack_confirm` → pre-agent intercept.** Confirm-adjacent wording ("搞掂未？") is answered in the `fast_rule_checker` layer deterministically and never reaches the model — the strongest reading of ADR 0003.
-5. **Queue/interrupt plumbing → pre-implementation mapping pass.** ADR 0016/0035 semantics bind to superstep boundaries; collapsing ~10 vertices into ~3 changes where a Stop lands. The mapping below is the result of that pass — kept here as implementation notes.
-
 ## Implementation notes — semantic re-binding map
+
+The queue/interrupt semantics from [ADR 0016](./0016-queue-send-while-turn-in-flight.md) and [ADR 0035](./0035-queue-then-interrupt.md) bind to superstep boundaries; collapsing ~10 vertices into ~3 changes where a Stop lands. This map records where each one re-binds.
 
 Park/resume/stop survives unchanged because the mechanics key off *vertex names under `interrupt_before`*, and both park vertices stay: `service.py` reads `snapshot.next[0]` to set `awaiting_image_ok`/`awaiting_angle_pick` and to pick the resume verb (`_PARK_NOT_PARKED`); `turn_registry` holds in-flight turns and re-parks via `_repark_graph_at_interrupt`. What actually re-binds:
 
 | Semantic | Bound today at | Re-binds at |
 |---|---|---|
-| Angle park (0028) + `choose_angle` resume | `angle_gate` vertex, `interrupt_before`; `snapshot.next[0]` | unchanged |
+| Angle park (0029) + `choose_angle` resume | `angle_gate` vertex, `interrupt_before`; `snapshot.next[0]` | unchanged |
 | Image park (0004/0036) + `resume_image`, `hold_locked_plan` | `executor_image_gen` vertex, `interrupt_before` | unchanged |
 | Stop → abort upstream (0004) | `turn_registry` task cancel → `aclose_stream` in inner agent | unchanged — cancel propagates through `session_agent.astream` identically |
 | Queue while in-flight / empty-Enter interrupt (0016/0035) | `turn_registry` busy check + `TurnEntry.mode` at turn entry | unchanged — entry/exit shape identical |
@@ -116,6 +109,13 @@ Park/resume/stop survives unchanged because the mechanics key off *vertex names 
 
 Two reads to audit before deleting anything: whatever still keys on `state["intent"]` (the field `route_intent` wrote — UI flags, service branches) and every `route_after_*` state's field consumption, since the agent's tool choice replaces them without writing those fields.
 
+## Considered Options
+
+- **Keep the pipeline, just use `create_agent` inside every node (status quo post-0061).** Pays the routing tax twice and keeps workflow-builder cost on every variant. The inner-loop migration already proved the model can drive a tool loop; this ADR extends the same bet one level out.
+- **`langgraph-supervisor` / worker-as-subgraph hierarchy.** Deprecated upstream; tool-wrapped sub-agents give the same topology with fewer moving parts.
+- **Full handoffs / state-machine pattern (single agent re-configured per `current_step`).** Tempting for user-facing state, but it makes step transitions tool decisions — exactly what the parks must not be.
+- **Single mega-agent, no sub-agents.** Loses context isolation for research hits, tier routing per cognition type, and the per-node mock seams CI/eval depend on.
+
 ## Consequences
 
 - SessionState shrinks: fields that exist only to hand data node-to-node (`ranked_signals`, product payloads, angle scratch) collapse into tool-call inputs/outputs. Fields that are product state (parks, preview, draft, queue) stay.
@@ -123,10 +123,3 @@ Two reads to audit before deleting anything: whatever still keys on `state["inte
 - `scripts/eval_agent.py`'s `_run_case` gains session-level drivers; node cases keep working through the preserved seams.
 - Failure-mode shift: deterministic pipeline bugs (wrong edge) become agent bugs (wrong tool, skipped tool). Mitigations are the deterministic post-checks above + the new session-level eval cases — not more edges.
 - The `Dify-feel` test: adding a flow variant should mean a prompt/tool change, not a graph migration. That is the acceptance bar for this refactor.
-
-## Rejected alternatives
-
-- **Keep the pipeline, just use `create_agent` inside every node (status quo post-0061).** Pays the routing tax twice and keeps workflow-builder cost on every variant. The inner-loop migration already proved the model can drive a tool loop; this ADR extends the same bet one level out.
-- **`langgraph-supervisor` / worker-as-subgraph hierarchy.** Deprecated upstream; tool-wrapped sub-agents give the same topology with fewer moving parts.
-- **Full handoffs / state-machine pattern (single agent re-configured per `current_step`).** Tempting for user-facing state, but it makes step transitions tool decisions — exactly what the parks must not be.
-- **Single mega-agent, no sub-agents.** Loses context isolation for research hits, tier routing per cognition type, and the per-node mock seams CI/eval depend on.

@@ -1,8 +1,6 @@
 # ADR 0059 — Release branches off `main`; hosted demo on releases, NAS/local on `main`
 
-- **Status:** Accepted
 - **Date:** 2026-11-19
-- **Supersedes:** —
 - **Related:** [ADR 0027](./0027-docker-deploy-packages.md) (compose packages + GHCR release assets), [ADR 0037](./0037-demo-local-cd.md) (demo/local CD — demo-track scope narrowed here), [ADR 0044](./0044-azure-aca-demo.md) (hosted Azure demo)
 
 ## Context

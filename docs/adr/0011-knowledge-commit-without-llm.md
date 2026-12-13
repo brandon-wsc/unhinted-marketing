@@ -1,8 +1,6 @@
 # ADR 0011 — Knowledge commit without LLM (K6 Approvals)
 
-- **Status:** Accepted
 - **Date:** 2026-08-14
-- **Supersedes:** — (unblocked by [ADR 0010](./0010-org-membership-invites-and-shared-assets.md))
 - **Mirrors:** [ADR 0003](./0003-confirm-without-llm.md) — Confirm/publish is HTTP, not chat
 
 ## Context

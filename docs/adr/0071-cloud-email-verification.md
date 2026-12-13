@@ -1,8 +1,6 @@
-# ADR 0071 - Cloud email verification
+# ADR 0071 — Cloud email verification before session issuance
 
-- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Amends:** [ADR 0026](./0026-onprem-first-run-setup.md) (cloud self-serve registration no longer receives a session immediately)
 - **Follows:** [ADR 0070](./0070-invite-preview-masks-email.md) (mailbox verification closes the registration half of the leaked-invite chain)
 
 ## Context

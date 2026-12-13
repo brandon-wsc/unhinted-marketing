@@ -1,8 +1,7 @@
 # ADR 0064 — Legacy session topology cutover: delete the route_intent pipeline
 
-- **Status:** Accepted
 - **Date:** 2026-11-22
-- **Related:** [ADR 0062](./0062-session-main-agent.md) (main-agent topology — this ADR completes it); [ADR 0063](./0063-session-agent-end-replies.md); [ADR 0028](./0028-angle-pick-before-draft.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park)
+- **Related:** [ADR 0062](./0062-session-main-agent.md) (main-agent topology — this ADR completes it); [ADR 0063](./0063-session-agent-end-replies.md); [ADR 0029](./0029-angle-persona-bundled-gate.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park)
 
 ## Context
 

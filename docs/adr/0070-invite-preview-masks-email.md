@@ -1,12 +1,10 @@
 # ADR 0070 — Invite preview masks the bound email
 
-- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Amends:** [ADR 0014](./0014-invite-public-preview.md) (preview payload: masked email replaces the raw bound email; login/register no longer prefill or lock it)
 
 ## Context
 
-[ADR 0014](./0014-invite-public-preview.md) made `GET /api/invites/{token}` return the full bound email so the SPA could prefill and lock it on login/register. Its reasoning was that the token is already the capability secret, so hiding the email "does not add meaningful protection".
+The public invite preview once returned the full bound email so the SPA could prefill and lock it on login/register. Its reasoning was that the token is already the capability secret, so hiding the email "does not add meaningful protection".
 
 That reasoning missed the exploit chain, because registration never verifies mailbox ownership:
 

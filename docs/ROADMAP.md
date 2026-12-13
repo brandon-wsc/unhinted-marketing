@@ -156,7 +156,7 @@ nodes:
                                        # propose_angles, draft_post, revise_draft,
                                        # plan_image, handoff, query_market_trends,
                                        # read_attachment (ADR 0062/0064)
-  strategy:    angle_gate              # park for user pick when ≥1 angle (ADR 0028/0030; no LLM)
+  strategy:    angle_gate              # park for user pick when ≥1 angle (ADR 0029/0030; no LLM)
   execute:     executor_image_gen      # dispatch image worker (no LLM; async job)
                hold_locked_plan        # image-park caption revise keeps the locked plan
   quality:     grounding_check · reviewer · _reviewer_fail_bump · review_exhausted
@@ -225,7 +225,7 @@ skip. An unmarked turn ends with the agent's inline reply.
 ### Interrupts
 
 - Compile with **`interrupt_before=["angle_gate", "executor_image_gen"]`** ([ADR 0036](./adr/0036-image-direction-new-script.md) — plan runs before the park). Code that asks "is it parked" must check **which** node is next.
-- Angle pick ([ADR 0028](./adr/0028-angle-pick-before-draft.md) / [ADR 0030](./adr/0030-image-format-in-bundled-gate.md)): after `propose_angles` when `brief.angles` ≥ 1, checkpoint pauses at `angle_gate`. Resume via `POST /sessions/{id}/choose-angle` or a typed `POST /messages` (the only park where a message resumes). Non-matching text re-briefs. `GET /messages` returns `recommended_image_format` at this park **and** at the image park.
+- Angle pick ([ADR 0029](./adr/0029-angle-persona-bundled-gate.md) / [ADR 0030](./adr/0030-image-format-in-bundled-gate.md)): after `propose_angles` when `brief.angles` ≥ 1, checkpoint pauses at `angle_gate`. Resume via `POST /sessions/{id}/choose-angle` or a typed `POST /messages` (the only park where a message resumes). Non-matching text re-briefs. `GET /messages` returns `recommended_image_format` at this park **and** at the image park.
 - Image OK ([ADR 0004](./adr/0004-stop-discard-and-image-resume.md) / [ADR 0036](./adr/0036-image-direction-new-script.md)): after the image plan, checkpoint pauses before `executor_image_gen`. Resume via `POST /sessions/{id}/resume-image` (format already locked). `POST /messages` while image-parked revises and re-parks (a direction change writes a new script + plan; a caption-only edit keeps the locked plan).
 - `POST /stop` while parked discards the turn; Stop mid-resume / mid choose-angle re-parks.
 - Copy-only revise that does not need a new image skips the image interrupt and goes to `persist_preview`.
@@ -417,7 +417,7 @@ All metrics stored in PG with provenance before LLM reads them. Session research
 - [x] Migrations: `sessions`, `session_messages`, `preview_drafts`, `tool_receipts`
 - [x] LangGraph graph: CHAT → AGENT → PREVIEW (revise loop) + PostgreSQL checkpointer (`thread_id = session.id`)
 - [x] Session graph: `fast_rule_checker`, `thread_recap`, `session_agent` (tools: research / propose_angles / draft_post / revise_draft / plan_image / handoff), `angle_gate`, `executor_image_gen`, `grounding_check`, `reviewer`, `ack_confirm` (+ `persist_preview` side-effect; not a node) — single topology since [ADR 0064](./adr/0064-legacy-topology-cutover.md)
-- [x] Graph interrupts: `interrupt_before=["angle_gate", "executor_image_gen"]` ([ADR 0036](./adr/0036-image-direction-new-script.md)); angle pick via `POST /choose-angle` or typed message ([ADR 0028](./adr/0028-angle-pick-before-draft.md)); image resume via `POST /resume-image`; Stop discards ([ADR 0004](./adr/0004-stop-discard-and-image-resume.md))
+- [x] Graph interrupts: `interrupt_before=["angle_gate", "executor_image_gen"]` ([ADR 0036](./adr/0036-image-direction-new-script.md)); angle pick via `POST /choose-angle` or typed message ([ADR 0029](./adr/0029-angle-persona-bundled-gate.md)); image resume via `POST /resume-image`; Stop discards ([ADR 0004](./adr/0004-stop-discard-and-image-resume.md))
 - [x] FastAPI: `POST /sessions`, `POST /messages`, `POST /choose-angle`, `POST /resume-image`, `POST /stop`, `GET /events` (SSE)
 - [ ] Image generation worker (`executor_image_gen` dispatches; placeholder/local URL in `preview_drafts` for MVP)
 - [x] `POST /sessions/{id}/confirm` — **traditional handler**, stub platform adapter → writes `tool_receipts` row
@@ -437,7 +437,7 @@ All metrics stored in PG with provenance before LLM reads them. Session research
 - [x] Protected routes; redirect unauthenticated → `/login`
 - [x] Chat UI shell: `useSession` + composer + Streamdown message list (SSE via `fetch` + Bearer)
 - [x] Chat token stream: LiteLLM streaming on `chat` node → SSE `message.delta` → final `message.assistant`
-- [x] Agent UI: SSE `agent.progress` `{node, model_tier, model}` → in-chat action-record trail (persisted on user message `metadata.agent_actions`; hydrate on reopen) + brief / interrupt cards; snapshot `interrupted` restores Generate-image CTA **or** angle-pick card (`draft.awaiting_angle_pick`, [ADR 0028](./adr/0028-angle-pick-before-draft.md)) (no Agent JSON as streamed chat MD)
+- [x] Agent UI: SSE `agent.progress` `{node, model_tier, model}` → in-chat action-record trail (persisted on user message `metadata.agent_actions`; hydrate on reopen) + brief / interrupt cards; snapshot `interrupted` restores Generate-image CTA **or** angle-pick card (`draft.awaiting_angle_pick`, [ADR 0029](./adr/0029-angle-persona-bundled-gate.md)) (no Agent JSON as streamed chat MD)
 - [x] Landing: recommended questions cards (poll or SSE refresh)
 - [x] Preview Mode: split left chat / right IG mock (resizable leftover) + editable fields; paged Preview push page (canonical draft; SSE `preview.updated` + copy)
 - [x] `POST /sessions/{id}/draft` — manual revision (no LLM); sync session.state + graph checkpoint

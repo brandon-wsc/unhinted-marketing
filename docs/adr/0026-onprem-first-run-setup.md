@@ -1,8 +1,7 @@
 # ADR 0026 — On-prem first-run setup, invite-only register, DB instance settings
 
-- **Status:** Accepted
 - **Date:** 2026-09-13
-- **Related:** [ADR 0023](./0023-deployment-mode-flag.md) (`DEPLOYMENT_MODE` branches behavior), [ADR 0005](./0005-platform-roles.md) (platform ladder; first user lands at `SUPERADMIN=9`), [ADR 0025](./0025-db-storage-config-and-portal-migration.md) (env-seeds-DB pattern reused for instance settings), [ADR 0020](./0020-org-byok-keys-models-routing.md) (Fernet-at-rest for the SMTP password)
+- **Related:** [ADR 0023](./0023-deployment-mode-flag.md) (`DEPLOYMENT_MODE` branches behavior), [ADR 0005](./0005-platform-levels-and-llm-records.md) (platform ladder; first user lands at `SUPERADMIN=9`), [ADR 0025](./0025-db-storage-config-and-portal-migration.md) (env-seeds-DB pattern reused for instance settings), [ADR 0020](./0020-org-byok-keys-models-routing.md) (Fernet-at-rest for the SMTP password)
 
 ## Context
 
@@ -70,8 +69,9 @@ the deployment sealed; `useSetup` flips and normal routes take over.
   `403 invite_required`
 
 Invite acceptance semantics are unchanged — the invitee's bootstrap solo org
-is replaced on `POST /invites/{token}/accept`. Cloud registration is
-untouched: open, no invite required.
+is replaced on `POST /invites/{token}/accept`. Cloud registration stays
+open — no invite required — but the account must verify its mailbox before
+it can hold a session ([ADR 0071](./0071-cloud-email-verification.md)).
 
 The login page hides the register link on on-prem unless the visitor carries
 an invite (`?next=/invite/{token}`); the register page redirects on-prem
@@ -94,7 +94,8 @@ via env" hints.
   no restart. Meta's Valid OAuth Redirect URI must match
   `{web_base_url}/api/social/oauth/callback` after a URL change.
 - Anyone hitting an on-prem instance post-setup cannot self-register; access
-  is invite-only by design. Cloud behavior is unchanged.
+  is invite-only by design. Cloud access stays open; the only cloud gate
+  is mailbox verification ([ADR 0071](./0071-cloud-email-verification.md)).
 - `smtp_password` joins BYOK keys under the Fernet KEK — rotating
   `BYOK_ENCRYPTION_KEY` still breaks stored secrets (same as ADR 0020).
 - A second `POST /setup` can never mint another superadmin; privilege

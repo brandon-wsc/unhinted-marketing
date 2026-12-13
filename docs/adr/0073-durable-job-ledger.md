@@ -1,9 +1,6 @@
-# ADR 0073: Durable job ledger
+# ADR 0073 — Durable job ledger
 
-- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Supersedes:** None
-- **Amends:** [ADR 0068](./0068-job-queue-abstraction.md) §§1 and 2. Redis no longer owns authoritative dispatch, retry, dedupe, or completion state.
 - **Refines:** [ADR 0072](./0072-job-completion-commit-ordering.md). The database commit still precedes the destructive broker ack, and the authoritative outcome now lives in the Postgres ledger.
 - **Related:** [ADR 0039](./0039-postgres-job-queue.md), [ADR 0058](./0058-service-wake-hints.md), [ADR 0065](./0065-shared-state-backends.md), [ADR 0066](./0066-short-lived-db-transactions.md), [ADR 0067](./0067-multi-replica-coordination.md)
 

@@ -1,8 +1,6 @@
 # ADR 0035 — Empty Enter interrupts a queued in-flight turn
 
-- **Status:** Accepted
 - **Date:** 2026-09-22
-- **Supersedes:** — (extends [ADR 0016](./0016-queue-send-while-turn-in-flight.md) §1–2; does not change park Send)
 
 ## Context
 
@@ -15,9 +13,9 @@ The intended gesture matches a queue-first interrupt: the first Enter (with text
 1. **Text Enter while in flight still queues** (ADR 0016 §1). It does not Stop and does not `POST /messages`.
 2. **Empty Enter interrupts only when the queue is non-empty and a turn is in flight.** Composer trim is empty, the user is not editing a queued row, and the session is not parked at image OK or the angle pick. That Enter calls `POST /stop` with `mode: "interrupt"`, then the existing drain sends the queue head.
 3. **Empty Enter with an empty queue is a no-op.** It must not Stop.
-4. **Parked gates are unchanged.** Image-park Send still enqueues and must not Stop ([ADR 0031](./0031-queue-send-while-image-parked.md)). Angle-park Send stays a typed pick ([ADR 0028](./0028-angle-pick-before-draft.md)). Empty Enter at either park does not interrupt.
+4. **Parked gates are unchanged.** Image-park Send revises and re-parks; it must not Stop ([ADR 0036](./0036-image-direction-new-script.md)). Angle-park Send stays a typed pick ([ADR 0029](./0029-angle-persona-bundled-gate.md)). Empty Enter at either park does not interrupt.
 5. **`POST /api/sessions/{id}/stop` accepts `{"mode": "discard" | "interrupt"}`** — default `discard`, so the Stop button and existing clients are unchanged. `mode: "interrupt"` **keeps the turn**: the task is cancelled, but the turn's messages stay in the transcript, assistant output that completed graph nodes produced is persisted, and the turn's user message is marked `metadata.interrupted = true`. `session.state` is not restored — it is only written at end-of-turn, so it already holds pre-turn values. The graph thread is still deleted: the next turn rebuilds context from the DB transcript, so the model sees the interrupted exchange.
-6. **Interrupt applies to in-flight `message` turns only.** Parked sessions, `resume_image`, and `choose_angle` turns keep their existing discard / re-park semantics regardless of `mode` (ADR 0004 / 0028 / 0031).
+6. **Interrupt applies to in-flight `message` turns only.** Parked sessions, `resume_image`, and `choose_angle` turns keep their existing discard / re-park semantics regardless of `mode` ([ADR 0004](./0004-stop-discard-and-image-resume.md) / [ADR 0029](./0029-angle-persona-bundled-gate.md) / [ADR 0036](./0036-image-direction-new-script.md)).
 7. **`turn.cancelled` gains `kept: true`** on interrupt cancels. Clients must not prune the turn's messages for that event; `kept` absent/false keeps the discard prune.
 8. **Mid-node streamed tokens are not persisted.** What survives is what completed nodes appended to `values["messages"]` — the same boundary Codex draws.
 9. **No new backend route.** Interrupt is Stop (interrupt mode) plus drain. Shift+Enter stays newline; IME composition still does not submit.

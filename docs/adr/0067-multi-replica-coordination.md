@@ -1,9 +1,6 @@
 # ADR 0067 — Multi-replica coordination: Postgres session leases and Redis pub/sub event bus
 
-- **Status:** Accepted (all slices shipped)
 - **Date:** 2026-11-28
-- **Supersedes:** —
-- **Amends:** — (completes the multi-replica follow-ups named in [ADR 0065](./0065-shared-state-backends.md) and [ADR 0066](./0066-short-lived-db-transactions.md); §4 also supersedes the "global semaphore" mention in [ADR 0018](./0018-recommended-questions-worker-graph.md) §2)
 - **Related:** [ADR 0002](./0002-rest-source-of-truth-sse-enhancement.md) (REST SSOT; SSE enhancement), [ADR 0004](./0004-stop-discard-and-image-resume.md) (Stop discard lifecycle), [ADR 0023](./0023-deployment-mode-flag.md) (Deployment Mode), [ADR 0027](./0027-docker-deploy-packages.md) (all-in-one on-prem compose), [ADR 0035](./0035-queue-then-interrupt.md) (Stop interrupt mode), [ADR 0039](./0039-postgres-job-queue.md) (Postgres job queue), [ADR 0051](./0051-remote-mcp-server.md) (MCP per-grant concurrency), [ADR 0065](./0065-shared-state-backends.md) (Redis non-authoritative boundary), [ADR 0066](./0066-short-lived-db-transactions.md) (short-lived DB transactions)
 
 ## Context
@@ -71,7 +68,7 @@ Landed in three incremental PRs:
 
 Non-goals (deferred to separate PRs per ADR 0066 §6): splitting `execute_publish` (`PUBLISH_INFLIGHT`) and splitting worker `question_graph` transactions.
 
-## Alternatives considered
+## Considered Options
 
 - **Postgres `LISTEN/NOTIFY` for multi-replica SSE (3-tier model):** rejected — 8 KB payload cap, token-delta write load on Postgres, and incompatibility with PgBouncer/Neon transaction poolers.
 - **Redis locks (`SET NX PX`) for turn ownership:** rejected — reverses ADR 0065 §3, loses active locks across Redis restarts, and cannot atomically coordinate `DELETE /sessions` with Postgres transactions.

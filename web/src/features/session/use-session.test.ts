@@ -2761,7 +2761,7 @@ describe("useSession", () => {
     expect(result.current.messages.some((m) => m.id === "a-committed")).toBe(true);
   });
 
-  describe("angle pick gate (ADR 0028)", () => {
+  describe("angle pick gate (ADR 0029)", () => {
     it("sendMessage response parked at angle_gate sets awaitingAnglePick", async () => {
       getRememberedSessionId.mockReturnValue("sess-1");
       apiGetSessionMessages.mockResolvedValue({
@@ -3016,7 +3016,7 @@ describe("useSession", () => {
         "第二個",
         expect.anything(),
       );
-      // route_intent is not consulted on resume turns (ADR 0028 §6).
+      // route_intent is not consulted on resume turns (ADR 0029 §7).
       expect(result.current.agentActions.some((a) => a.node === "route_intent")).toBe(false);
       expect(result.current.awaitingAnglePick).toBe(true);
     });

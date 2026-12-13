@@ -1,8 +1,6 @@
 # ADR 0003 — Confirm / publish without LLM
 
-- **Status:** Accepted
 - **Date:** 2026-07-29
-- **Supersedes:** —
 
 ## Context
 

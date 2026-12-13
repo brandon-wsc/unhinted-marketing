@@ -1,8 +1,6 @@
 # ADR 0040 — Signal-keyed product retrieve (newsjacking path)
 
-- **Status:** Accepted
 - **Date:** 2026-10-06
-- **Supersedes:** — (extends [COLLECT](../knowledge/COLLECT.md) §5; does not change primary/clarify rules)
 
 ## Context
 

@@ -1,9 +1,5 @@
 # ADR 0041 — Member platform-key usage limits and publish approval
 
-## Status
-
-Accepted
-
 ## Context
 
 An org owner today can invite `admin` / `member` users ([ADR 0010](0010-org-membership-invites-and-shared-assets.md)), but there is no per-member governance: every member burns the shared platform LLM key without a cap, and every member can Confirm a publish directly ([ADR 0003](0003-confirm-without-llm.md)). For a real multi-user SME product, owners need two controls: a per-member spend cap on platform-key usage (junior staff shouldn't drain the platform quota), and an optional sign-off step before a member's post goes out (intern drafts need a manager's eyes first).

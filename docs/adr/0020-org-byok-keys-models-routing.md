@@ -1,17 +1,14 @@
 # ADR 0020 — Org BYOK: provider keys, model registry, per-tier routing
 
-- **Status:** Accepted
 - **Date:** 2026-08-30
-- **Supersedes:** ROADMAP's `byok_config` single-table placeholder (replaced by the three-table split in §2)
-- **Related:** [ADR 0005](./0005-platform-levels-and-llm-records.md) (`llm_call_records` gains `key_source` / `key_last4`); [ADR 0010](./0010-org-membership-invites-and-shared-assets.md) (owner/admin editor roles gate BYOK management); [ADR 0019](./0019-pydantic-ai-inner-harness.md) (the Pydantic AI harness consumes the same credential resolver as the LiteLLM router)
-- **Amended by:** [ADR 0021](./0021-org-byok-native-gemini.md) (`provider_type` adds `gemini` and `vertex_ai`; Completions + Images is the surface for `openai` / `anthropic` / `openai_compatible` only). **Compat image path (2026-09-12):** `openai_compatible` (and any custom `api_base`) does **not** always speak OpenAI `POST /v1/images/generations`. When `GET {api_base}/images/models` returns JSON, image gen uses `POST {api_base}/images` with `{model, prompt}` and the catalog id (no LiteLLM `openrouter/` / `openai/` prefix; no DALL·E `size=1024x1024` — catalog size is `1K`/`2K`/`4K` or omit). 404 / error keeps LiteLLM `/images/generations`. Clones stay `openai_compatible` — no `openrouter` provider type. Model registry / env ids are catalog slugs (`bytedance-seed/seedream-4.5`). Org `api_base` still uses the SSRF helper; env `LLM_API_BASE` is operator-trusted.
+- **Related:** [ADR 0005](./0005-platform-levels-and-llm-records.md) (`llm_call_records` gains `key_source` / `key_last4`); [ADR 0010](./0010-org-membership-invites-and-shared-assets.md) (owner/admin editor roles gate BYOK management); [ADR 0060](./0060-langchain-inner-harness.md) (the LangChain harness consumes the same credential resolver as the LiteLLM router)
 
 ## Context
 
 BYOK today is **env-only**: `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `LLM_API_BASE` / `LLM_*_MODEL` in [`internal/config.py`](../../internal/config.py). That works for a single-tenant deployment but not for a multi-org product:
 
 1. **Credentials are process-global.** `configure_litellm()` mutates `litellm.openai_key` / `litellm.anthropic_key` module globals; `has_llm_credentials()` is a global boolean. Two orgs on one deployment cannot use different keys.
-2. **Two resolution paths.** The LiteLLM router ([`internal/llm/router.py`](../../internal/llm/router.py)) and the Pydantic AI harness (`live_harness_model()` in [`internal/session/harness.py`](../../internal/session/harness.py)) each read `settings` directly and each encode provider detection. Per-org resolution must exist **once** and be consumed by both.
+2. **Two resolution paths.** The LiteLLM router ([`internal/llm/router.py`](../../internal/llm/router.py)) and the LangChain harness (`lc_harness_model()` in [`internal/session/harness.py`](../../internal/session/harness.py)) each read `settings` directly and each encode provider detection. Per-org resolution must exist **once** and be consumed by both.
 3. **Key passing is inconsistent.** `_base_kwargs` only attaches `api_key` when `LLM_API_BASE` is set; other paths rely on the global mutation.
 
 Two things make this tractable:
@@ -42,7 +39,7 @@ flowchart LR
     M --> R
 ```
 
-A model is registered **once** against a key; tiers are pure pointers. One model may serve multiple slots (`cheap = medium = deepseek-v4-flash`) without re-entering credentials. Routing slots are **four fixed FK columns** matching `ModelTier` + image — a new tier is a code change anyway (`NODE_MODEL_TIERS`, prompts, cost profiles), so JSONB flexibility buys nothing and FK integrity is worth more. Chat slots must reference `capability=chat` rows; the image slot a `capability=image` row. **That capability match is app-level** (`PUT /routing` validation + resolver skip-to-env on mismatch in `_slot_from_model`). Postgres cannot put a constant in a foreign key without extra capability columns or a trigger; we do not add those. Enum-like columns (`provider_type`, `capability`, `capability_source`) and “`api_base` required when `openai_compatible`” **are** CHECK-constrained. `provider_type` values as of [ADR 0021](./0021-org-byok-native-gemini.md): `openai` \| `anthropic` \| `openai_compatible` \| `gemini` \| `vertex_ai`.
+A model is registered **once** against a key; tiers are pure pointers. One model may serve multiple slots (`cheap = medium = deepseek-v4-flash`) without re-entering credentials. Routing slots are **four fixed FK columns** matching `ModelTier` + image — a new tier is a code change anyway (`NODE_MODEL_TIERS`, prompts, cost profiles), so JSONB flexibility buys nothing and FK integrity is worth more. Chat slots must reference `capability=chat` rows; the image slot a `capability=image` row. **That capability match is app-level** (`PUT /routing` validation + resolver skip-to-env on mismatch in `_slot_from_model`). Postgres cannot put a constant in a foreign key without extra capability columns or a trigger; we do not add those. Enum-like columns (`provider_type`, `capability`, `capability_source`) and “`api_base` required when `openai_compatible`” **are** CHECK-constrained. `provider_type` values are `openai` \| `anthropic` \| `openai_compatible` \| `gemini` \| `vertex_ai` ([ADR 0021](./0021-org-byok-native-gemini.md)). Chat Completions + Images is the surface for `openai` / `anthropic` / `openai_compatible` only; `gemini` and `vertex_ai` use the native Google wire.
 
 ### 2. Encryption at rest
 
@@ -73,6 +70,8 @@ All BYOK endpoints and the UI tab are gated by `require_company_settings_editor`
 
 After a key is entered, the UI tries the provider's model list (`GET /providers/{id}/models` proxy): fetch succeeds → searchable combobox (typing filters the list; a typed id is valid even if it is not listed), and **capability comes from provider modality metadata when available**; fetch unsupported/fails → same combobox with no suggestions + inference pre-fill (`dall-e` / `seedream` / `flux` / `imagen` → image, else chat) + manual override. For `openai` and `openai_compatible`, the proxy also `GET {api_base}/images/models` when that path exists (OpenRouter image-only slugs such as `bytedance-seed/seedream-4.5` are not on `/models`; a 404 there must not drop the chat catalog). A typed id still must not be treated as failed just because the catalog omitted it. Capability is **never auto-probed with live calls** (image probes cost money). Model lists are format-validated, not live-revalidated per message (LibreChat's lesson).
 
+`openai_compatible` (and any custom `api_base`) does not always speak OpenAI `POST /v1/images/generations`. When `GET {api_base}/images/models` returns JSON, image generation uses `POST {api_base}/images` with `{model, prompt}` and the catalog id. Do not send a DALL·E `size=1024x1024`: the catalog size is `1K` / `2K` / `4K`, or omitted. A 404 or error keeps the LiteLLM `/images/generations` path. Clones stay `openai_compatible` — there is no `openrouter` provider type. Model registry and env ids are catalog slugs (`bytedance-seed/seedream-4.5`). Org `api_base` uses the SSRF helper (§8); env `LLM_API_BASE` is operator-trusted.
+
 ### 8. SSRF guard on user-supplied base URLs
 
 `api_base` is user input and the server fetches it (model-list proxy, test probes). A shared HTTP helper blocks private/internal/link-local ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, …), pins the validated address through the request (DNS-rebinding safe), enforces a hard timeout, does not follow redirects to unvalidated targets, and forwards no ambient headers. This is a P0 security prerequisite, not polish.
@@ -98,6 +97,11 @@ Editor-only `?tab=models` in company settings. Add key, Add model, and Routing a
 - **Routing** — four slot dropdowns on the page, filtered by capability, showing effective source ("Company: fable-5" vs "Platform default"). Clearing a slot reverts that slot only. This is the only place slots are assigned.
 
 Credential dialogs (add key, add model, edit/rotate key): overlay click does not dismiss; X / Esc do. Validation and save errors render **inside** the dialog.
+
+## Considered Options
+
+- **Single `byok_config` table (the earlier ROADMAP placeholder).** Rejected: one row cannot express a key shared by several models and a model pointed at by several routing slots without duplicating credentials. The three-table split (§1) keeps keys, models, and slots independent.
+- **Chat Completions + Images as the universal wire.** Rejected for Google: Gemini and Vertex Express need native `generateContent`, and tool loops require round-tripping `thought_signature`. Native provider types carry that without leaking Google specifics into the generic path ([ADR 0021](./0021-org-byok-native-gemini.md)).
 
 ## Consequences
 
