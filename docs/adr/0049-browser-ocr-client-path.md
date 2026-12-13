@@ -1,8 +1,6 @@
 # ADR 0049 — Browser OCR client path for `needs_ocr` attachments
 
-- **Status:** Proposed
 - **Date:** 2026-10-19
-- **Supersedes:** nothing — this is the client half that [ADR 0048](./0048-scanned-pdf-ocr-transcript.md) §6 deliberately left open (transcript contract is unchanged).
 
 ## Context
 

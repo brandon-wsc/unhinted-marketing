@@ -1,8 +1,6 @@
 # ADR 0034 — Relay per-install shared secret (ticket + event signing)
 
-- **Status:** Accepted
 - **Date:** 2026-09-20
-- **Supersedes:** [ADR 0032](./0032-meta-oauth-byo-and-relay.md) §3 REGISTRY value shape and ticket redemption; [ADR 0033](./0033-meta-live-mode-platform-callbacks.md) §3 event-signature key
 - **Related:** [ADR 0020](./0020-org-byok-keys-models-routing.md) (Fernet-at-rest reused for the shared secret)
 
 ## Context

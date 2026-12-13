@@ -1,8 +1,6 @@
 # ADR 0066 — Short-lived DB transactions: never hold a Postgres connection across external I/O
 
-- **Status:** Proposed
 - **Date:** 2026-11-25
-- **Supersedes:** —
 - **Related:** [ADR 0065](./0065-shared-state-backends.md) (shared-state boundary — this ADR is about Postgres, not Redis), [ADR 0004](./0004-stop-discard-and-image-resume.md) (turn discard lifecycle), [ADR 0036](./0036-image-direction-new-script.md) (image park + staged revisions), [ADR 0009](./0009-research-gate-and-tavily-ingest.md) (signal ingest plane)
 
 ## Context
@@ -129,7 +127,7 @@ during the up-to-60s cancel wait.
   broadcast) is the ADR 0065 follow-up; this ADR only removes the DB
   bottleneck and keeps the in-process registry semantics.
 
-## Alternatives considered
+## Considered Options
 
 - **Keep the session open but set `autocommit` / "not-keepable" mode:**
   SQLAlchemy pooling still checks a connection out while a transaction is

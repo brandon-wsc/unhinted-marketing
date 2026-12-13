@@ -283,7 +283,7 @@ export function agentActionsFromMessages(messages: ChatMessage[]): AgentActionRe
   return out;
 }
 
-/** Non-empty angle strings — mirrors backend `offered_angles` (ADR 0028). */
+/** Non-empty angle strings — mirrors backend `offered_angles` (ADR 0029). */
 export function filterOfferedAngles(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((a): a is string => typeof a === "string" && a.trim() !== "");

@@ -136,7 +136,7 @@ export function useSession(
   const [previewAfterMessageId, setPreviewAfterMessageId] = useState<string | null>(null);
   // True while the graph sits at interrupt_before executor_image_plan.
   const [awaitingImageOk, setAwaitingImageOk] = useState(false);
-  // ADR 0028 — true while parked at angle_gate; options from brief.angles.
+  // ADR 0029 — true while parked at angle_gate; options from brief.angles.
   const [awaitingAnglePick, setAwaitingAnglePick] = useState(false);
   const [angleOptions, setAngleOptions] = useState<string[]>([]);
   const [anglePersonas, setAnglePersonas] = useState<AudiencePersonaOption[]>([]);
@@ -1119,8 +1119,8 @@ export function useSession(
         return;
       }
       sendLaunchingRef.current = true;
-      // Image-park Send is a new script (ADR 0036). Angle park is a typed pick (ADR 0028).
-      // A typed reply while angle-parked IS the pick (ADR 0028) — remember it
+      // Image-park Send is a new script (ADR 0036). Angle park is a typed pick (ADR 0029).
+      // A typed reply while angle-parked IS the pick (ADR 0029) — remember it
       // so Retry re-issues the pick; any fresh turn clears the stale one.
       const anglePickText = awaitingAnglePickRef.current ? text : null;
       lastAnglePickRef.current = anglePickText;
@@ -1173,7 +1173,7 @@ export function useSession(
           messagesRef.current = [...messagesRef.current, pending];
           setMessages(messagesRef.current);
           // A typed pick resumes the parked turn — route_intent is not
-          // consulted on resume turns (ADR 0028 §6).
+          // consulted on resume turns (ADR 0029 §7).
           if (anglePickText === null) {
             appendAgentAction({ node: "route_intent", model_tier: null, model: null }, pending.id);
           }
@@ -1516,7 +1516,7 @@ export function useSession(
   );
 
   // Retry at the gate = re-issue the failed pick — never a typed send (that
-  // would be read as a NEW pick/feedback, ADR 0028 §3–4).
+  // would be read as a NEW pick/feedback, ADR 0029 §3, §5).
   const retryAnglePick = useCallback(async () => {
     const pick = lastAnglePickRef.current;
     if (pick === null) return;

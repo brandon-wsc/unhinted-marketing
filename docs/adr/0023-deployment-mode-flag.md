@@ -1,8 +1,6 @@
 # ADR 0023 — Deployment mode flag (cloud vs on-prem), baked at build/start
 
-- **Status:** Accepted
 - **Date:** 2026-09-07
-- **Supersedes:** —
 - **Related:** [ADR 0006](./0006-api-path-prefix-and-spa-proxy.md) (API prefix / SPA proxy), [ADR 0010](./0010-org-membership-invites-and-shared-assets.md) (on-prem as a target environment), [ADR 0024](./0024-media-storage-local-and-s3.md) (first behavior branch on this flag)
 
 ## Context

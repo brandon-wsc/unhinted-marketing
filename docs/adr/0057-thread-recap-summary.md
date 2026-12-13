@@ -1,6 +1,5 @@
 # ADR 0057 — Rolling thread recap for long sessions
 
-- **Status:** Accepted
 - **Date:** 2026-10-26
 
 ## Context

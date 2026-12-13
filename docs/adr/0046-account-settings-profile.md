@@ -1,9 +1,5 @@
 # ADR 0046 — Account settings page + self-service profile
 
-## Status
-
-Accepted
-
 ## Context
 
 `users.display_name` was write-once: set at `POST /api/auth/register` (and the on-prem first-admin `POST /api/setup`), with no API or UI to change it afterwards. There was also no user-level settings surface — `/settings` is company-scoped (voice, products, members, …) and the header user menu only carries language/theme/logout. A profile belongs at account level, not inside company settings, and a one-off menu dialog is too thin for what will grow (password change, sessions, notification prefs).

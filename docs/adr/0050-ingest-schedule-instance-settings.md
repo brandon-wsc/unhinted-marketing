@@ -1,9 +1,5 @@
 # ADR 0050 — Ingest schedule knobs in instance settings
 
-## Status
-
-Accepted
-
 ## Context
 
 The signal-ingest schedule is env-only today: `SCHEDULER_HOT_SEARCH_INTERVAL_MINUTES` (60m), `SCHEDULER_QUESTIONS_INTERVAL_HOURS` (12h), `NEWS_PROMOTE_WINDOW_HOURS` (24h) and `NEWS_PROMOTE_TRENDS_RANK_MAX` (10) are read from `internal.config.settings` — the scheduler once at boot, the promoter per run. Tuning any of them means editing `.env` and restarting processes, which the on-prem operator cannot do from the portal.

@@ -1,8 +1,6 @@
 # ADR 0037 — Demo / local CD tracks `main`; customer installs stay on Releases
 
-- **Status:** Accepted
 - **Date:** 2026-09-26
-- **Supersedes:** —
 - **Related:** [ADR 0023](./0023-deployment-mode-flag.md) (on-prem mode baked at image build), [ADR 0027](./0027-docker-deploy-packages.md) (compose packages + GHCR release assets)
 
 ## Context

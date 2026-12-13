@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-- `POST /api/sessions/{id}/messages` `{content}` — runs a LangGraph turn; parks at the angle gate (`awaiting_angle_pick`, `brief.angles`) per ADR 0028
+- `POST /api/sessions/{id}/messages` `{content}` — runs a LangGraph turn; parks at the angle gate (`awaiting_angle_pick`, `brief.angles`) per ADR 0029
 - `POST /api/sessions/{id}/choose-angle` `{angle_index}` — resumes the parked turn into drafting
 - `GET /api/sessions/{id}/messages` — assistant reply + brief state persisted
 - `GET /api/sessions/{id}/events` — SSE stream of the turn (live deltas; REST stays source of truth per ADR 0002)

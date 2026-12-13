@@ -1,9 +1,5 @@
 # ADR 0052 — UI locales zh-TW / zh-CN; UI locale independent of draft voice
 
-## Status
-
-Accepted
-
 ## Context
 
 The SPA shipped with two locale catalogs — `zh-HK` (default, spoken 粵語 chrome) and `en` — and the 2026-08-22 STATUS decision locked "UI + draft locale is `zh-HK` only". That coupling was fine while the only users were the HK team. Operators in Taiwan / mainland teams need a written-register console, but draft voice is a product contract ([VOICE.md](../VOICE.md)): captions, hashtags, CTA, and pipeline LLM output stay HK Cantonese Traditional no matter who is looking at the screen.

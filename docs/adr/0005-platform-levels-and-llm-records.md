@@ -1,8 +1,6 @@
 # ADR 0005 — Platform privilege levels + LLM call records
 
-- **Status:** Accepted
 - **Date:** 2026-08-03
-- **Supersedes:** — (closes STATUS gap “persist node traces … later”; Trace viewer UI stays deferred)
 
 ## Context
 
@@ -54,11 +52,9 @@ Stored per call: correlation (`session_id` / `user_id` / `company_id`, all nulla
 
 `node_trace_recording()` remains the opt-in test buffer; the per-turn `agent.progress` trail on user-message metadata already lists which nodes ran. Persisting full node-step I/O is a later decision if LLM records prove insufficient.
 
-### 6. Admin API + admin page come after this slice
+### 6. Admin API + admin page
 
-This ADR lands backend only: schema, privilege infra, recording. `GET /admin/llm-calls*` (gated by `require_platform_level(ADMIN)`), superadmin user management, and the web admin page are follow-up slices.
-
-> **Update (2026-08-03):** `/admin/llm-calls*` API and the web `/admin` records page have shipped (plus `drain()` on API shutdown). Trace viewer / node-step persistence → [ADR 0007](./0007-admin-trace-viewer.md). Still open: superadmin user management API, retention/purge policy.
+The slice shipped backend first (schema, privilege infra, recording); the admin surface now exists: `GET /admin/llm-calls*` (gated by `require_platform_level(ADMIN)`), the web `/admin` records page, and `drain()` on API shutdown. The Trace viewer and node-step persistence live in [ADR 0007](./0007-admin-trace-viewer.md). Still open: superadmin user management API, retention/purge policy.
 
 ## Consequences
 

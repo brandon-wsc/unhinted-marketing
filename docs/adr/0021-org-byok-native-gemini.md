@@ -1,9 +1,7 @@
 # ADR 0021 — Org BYOK: native Gemini + Vertex Express
 
-- **Status:** Accepted
 - **Date:** 2026-08-31
-- **Amends:** [ADR 0020](./0020-org-byok-keys-models-routing.md) (`provider_type` enum; Chat Completions + Images surface is no longer universal)
-- **Related:** [ADR 0019](./0019-pydantic-ai-inner-harness.md) (`live_harness_model` gains `GoogleModel` branches; do not add the `openai` extra)
+- **Related:** [ADR 0060](./0060-langchain-inner-harness.md) (`lc_harness_model` gains Google branches)
 
 ## Context
 
@@ -45,7 +43,7 @@ CHECK-constrained. `api_base` remains required **only** for `openai_compatible`.
 - Org rows: `provider_type=gemini`, Fernet key, no base URL field in the UI.
 - Env fallback: `GEMINI_API_KEY`, parallel to `ANTHROPIC_API_KEY`. Model ids that look like `gemini*` / `imagen*` resolve as `gemini` when `LLM_API_BASE` is unset **and** `GEMINI_API_KEY` is set. If the Studio key is unset, Express env (`VERTEX_AI_API_KEY`, or `GOOGLE_API_KEY` + `GOOGLE_GENAI_USE_VERTEXAI=true`) resolves as `vertex_ai`. If none of those are set, the type still defaults to `gemini` (same as before this ADR) with no key.
 - LiteLLM ids are `gemini/{id}` (existing `gemini/` / `imagen/` prefixes kept). Never `openai/` for this type. `effective_api_base` is `None` (AI Studio default).
-- Harness: `GoogleModel` + `GoogleProvider(api_key=…)` (`vertexai=False`). Missing `pydantic-ai-slim[google]` → `LlmProviderError kind=unsupported`.
+- Harness: `ChatGoogleGenerativeAI(vertexai=False, google_api_key=…)` from `langchain-google-genai`. A missing package raises `LlmProviderError kind=unsupported`.
 - Model list: `GET https://generativelanguage.googleapis.com/v1beta/models` with `x-goog-api-key`. Parse `{models:[{name, supportedGenerationMethods}]}`; strip `models/`; Imagen / predict-only / `*-image*` → `capability=image`.
 - Image slot still goes through `litellm.aimage_generation`; inline Gemini b64 is normalized to the existing data-URL path. `litellm.drop_params = True` still drops OpenAI `size` for Imagen.
 
@@ -71,7 +69,7 @@ Vertex **OAuth / service account / ADC / project+location** (post-upgrade full A
 ## Consequences
 
 - Alembic hex revisions recreate `ck_byok_providers_type` to include `'gemini'` then `'vertex_ai'` (do not rewrite earlier CHECK revisions).
-- Resolver, router, probes, and `live_harness_model` branch on `provider_type`.
-- `pydantic-ai-slim[google]` is a direct extra (not the `openai` extra — ADR 0019 conflict stands). `GoogleCloudProvider` lives in that extra.
+- Resolver, router, probes, and `lc_harness_model` branch on `provider_type`.
+- The Google harness path uses `langchain-google-genai` with `ChatGoogleGenerativeAI(vertexai=True, google_api_key=…)` for Vertex Express ([ADR 0060](./0060-langchain-inner-harness.md) §4). `google-genai` stays an explicit dependency for the hand-rolled `vertex_express.py` path. `pydantic-ai-slim` is no longer a dependency.
 - Contracts + TS mirrors regenerated; Settings dropdown gains Gemini and Vertex AI (Express).
 - Changing the native-type rule (§1), merging the two Google hosts into one type, or adding Vertex OAuth requires a superseding ADR.

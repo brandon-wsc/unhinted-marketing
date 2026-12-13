@@ -1,8 +1,6 @@
 # ADR 0006 — API path prefix vs SPA same-origin proxy
 
-- **Status:** Accepted; **migration executed 2026-08-04** (well-known root-path exception: [ADR 0051](./0051-remote-mcp-server.md) §2)
 - **Date:** 2026-08-03
-- **Supersedes:** —
 - **Related:** [ADR 0005](./0005-platform-levels-and-llm-records.md) (admin API + web admin page)
 
 ## Context
@@ -60,9 +58,15 @@ Interim options (any one is enough; prefer clarity over cleverness):
 
 Do **not** treat renaming alone (`/admin` → `/admin-panel`) as sufficient without (1) or (2).
 
-### 3. Migration is a deliberate follow-up, not part of ADR 0005
+### 3. Migration shipped as its own change
 
-Moving to `/api` touches FastAPI routers, OpenAPI export, web `fetch` paths, vite proxy, API tests, and any external clients. Ship as its own change with contract re-export. Backward-compatible dual-mount (`/` + `/api`) is optional for one release if needed; this repo has no public API consumers yet, so a hard cut is acceptable.
+Moving to `/api` touched FastAPI routers, OpenAPI export, web `fetch` paths, the Vite proxy, API tests, and external clients. It shipped as its own change with a contract re-export. The repo had no public API consumers, so the cut was hard: no dual-mount of `/` and `/api`.
+
+## Considered Options
+
+- **Keep growing the vite proxy key list + bypass heuristics** — works in demos, fails the next colliding name, diverges from prod.
+- **HashRouter** — avoids server path issues but worsens URLs/bookmarks; does not teach the API/SPA split for production.
+- **Separate API origin in dev** (`localhost:8000` from the browser) — CORS + cookie/`SameSite` complexity; production will often same-origin again anyway.
 
 ## Consequences
 
@@ -70,25 +74,5 @@ Moving to `/api` touches FastAPI routers, OpenAPI export, web `fetch` paths, vit
 - **Cost:** Mechanical path rewrite across backend + `web/` + docs/contracts; brief churn for anyone with hardcoded URLs.
 - **OpenAPI / contracts:** Paths in `docs/openapi.json` become `/api/…`; regenerate via `python -m scripts.export_contracts`.
 - **SSE:** Event URLs (`/api/sessions/{id}/events`) move with the rest; clients already go through the same origin proxy — update fetch paths only.
-- **Status until done:** Current multi-key vite proxy + careful SPA naming remains the interim rule; document any new SPA route against the proxy prefix list before merge.
-
-## Rejected alternatives (as the durable fix)
-
-- **Keep growing the vite proxy key list + bypass heuristics** — works in demos, fails the next colliding name, diverges from prod.
-- **HashRouter** — avoids server path issues but worsens URLs/bookmarks; does not teach the API/SPA split for production.
-- **Separate API origin in dev** (`localhost:8000` from the browser) — CORS + cookie/`SameSite` complexity; production will often same-origin again anyway.
-
-## Update (2026-08-04) — migration executed
-
-Hard cut (no dual-mount):
-
-- FastAPI: all routers + `/api/health` mounted under `/api` (`cmd/api/main.py`); refresh cookie `Path=/api/auth`
-- Web: `API_BASE = "/api"`; vite proxy is a single `"/api"` → `:8000` rule
-- SPA document route `/admin` kept; refresh now serves the React app (API is `/api/admin/*`)
-- Contracts re-exported; API tests updated
-
-## Update (2026-08-13) — SPA route `/system` (API unchanged)
-
-- UserMenu label **System**; SPA document route `/system` replaces `/admin` for platform ops UI ([STATUS](./STATUS.md) decision 2026-08-13).
-- **HTTP API remains** `/api/admin/*` — platform-level namespace per ADR 0005, not tenant `organization_members.role`.
-- Legacy SPA `/admin` redirects to `/system` (query preserved). No `/api/system` alias in this slice.
+- **Shipped migration:** all routers and `/api/health` are mounted under `/api` (`cmd/api/main.py`), and the refresh cookie uses `Path=/api/auth`. Web sets `API_BASE = "/api"`, and Vite has one proxy rule, `"/api" → :8000`. Contracts were re-exported and API tests updated.
+- **SPA `/system`:** the platform-ops document route moved from `/admin` to `/system`. The HTTP API stays `/api/admin/*` — the platform-level namespace per [ADR 0005](./0005-platform-levels-and-llm-records.md), not tenant `organization_members.role`. Legacy `/admin` redirects to `/system` and preserves the query. There is no `/api/system` alias.

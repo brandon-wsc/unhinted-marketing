@@ -1,9 +1,6 @@
 # ADR 0065 — Shared-state backends: optional Redis behind an in-process default
 
-- **Status:** Proposed
 - **Date:** 2026-11-24
-- **Supersedes:** —
-- **Amends:** — (first shared-state decision; documents the per-process status quo it replaces)
 - **Related:** [ADR 0023](./0023-deployment-mode-flag.md) (process-start mode flags), [ADR 0027](./0027-docker-deploy-packages.md) (all-in-one on-prem compose), [ADR 0018](./0018-recommended-questions-worker-graph.md) (in-process futures ban — the contract this extends to rate limits + caches), [ADR 0051](./0051-remote-mcp-server.md) §13 (per-grant limiter)
 
 ## Context
@@ -74,9 +71,9 @@ API replica.
    a cache miss or a fail-open allow, logged, never an exception into the
    request path. Authoritative state — turn ownership, parked-gate flags,
    approval tokens, pending-turn tracking — is out of scope by design.
-   *(Amended by [ADR 0068](./0068-job-queue-abstraction.md): under
-   `JOB_QUEUE_BACKEND=redis`, Redis additionally holds authoritative
-   queue dispatch state; domain records stay Postgres-authoritative.)*
+   One exception: under `JOB_QUEUE_BACKEND=redis`, Redis carries queue
+   transport and dispatch state; the job ledger and every domain record
+   stay Postgres-authoritative ([ADR 0073](./0073-durable-job-ledger.md)).
 
 4. **Consumers wired now.** `enforce_auth_rate_limit` /
    `enforce_invite_rate_limit` / `enforce_byok_probe_rate_limit` become
@@ -101,7 +98,7 @@ API replica.
    single-process default already provides. `RedisCache` swallows and
    misses. Nothing retries.
 
-## Alternatives considered
+## Considered Options
 
 - **Require Redis for all deployments:** simplest code path, but it
   breaks the one-command on-prem install (ADR 0027) and the NAS demo.

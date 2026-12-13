@@ -1,6 +1,5 @@
 # ADR 0032 — On-prem Meta OAuth: BYO-app default + opt-in hosted relay
 
-- **Status:** Accepted
 - **Date:** 2026-09-20
 - **Related:** [ADR 0022](./0022-real-publish-instagram.md) (Instagram Login connect + `social_accounts`), [ADR 0023](./0023-deployment-mode-flag.md) (cloud vs on-prem), [ADR 0025](./0025-db-storage-config-and-portal-migration.md) (env-seeds-DB pattern), [ADR 0026](./0026-onprem-first-run-setup.md) (`instance_settings` singleton; callback derives from `web_base_url`), [ADR 0020](./0020-org-byok-keys-models-routing.md) (Fernet-at-rest reused for the app secret)
 - **Research:** internal survey of self-hosted products (Postiz, Mixpost, Chatwoot, Cal.com, n8n, GitLab, Discourse, Supabase, Appsmith, Documenso, Activepieces, VS Code, better-auth) against primary docs
@@ -75,7 +74,7 @@ singleton row (ADR 0026), following the `smtp_password` pattern:
   (Appsmith's backlash).
 - The relay is a **Cloudflare Worker** (`relay/` in this repo): Workers Secrets
   hold the vendor app secret, two KV namespaces provide `REGISTRY`
-  (instance_id → base URL) and `TICKETS` (one-time payloads).
+  (instance_id → `{url, secret}`) and `TICKETS` (one-time payloads).
 - Protocol:
   1. `POST /oauth/start` in relay mode returns
      `{relay}/authorize?state={instance_id}:{row_id}:{blob}` — the Worker
@@ -86,11 +85,12 @@ singleton row (ADR 0026), following the `smtp_password` pattern:
   2. Meta redirects to `{relay}/meta/callback`; the Worker runs the same
      exchange as BYO (short → long-lived → `/me` → professional + publish-scope
      checks), stores the result under a UUID in `TICKETS` (60s TTL), and 302s
-     to `{REGISTRY[instance_id]}/api/social/oauth/relay-finish?ticket&state`.
+     to `{REGISTRY[instance_id].url}/api/social/oauth/relay-finish?ticket&state`.
   3. `relay-finish` re-validates pending state + the double-submit CSRF cookie
      exactly like the BYO callback, redeems the ticket server-to-server
-     (read-once delete), verifies `payload.instance_id` matches this install,
-     then upserts `social_accounts` identically.
+     (`GET /ticket/{id}?sig={hmac}` with `sig = HMAC-SHA256(secret, "ticket:{id}")`,
+     read-once delete), verifies `payload.instance_id` matches this install,
+     then upserts `social_accounts` identically ([ADR 0034](./0034-relay-per-install-shared-secret.md) §2).
 - Destinations come only from the server-side registry — raw `state` never
   supplies a URL (open redirect + code leak). v1 registration is a manual
   `wrangler kv key put` allowlist; self-serve registration is deferred.

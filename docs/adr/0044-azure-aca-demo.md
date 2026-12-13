@@ -1,8 +1,6 @@
 # ADR 0044 — Hosted Azure demo: azd + Container Apps + external Postgres
 
-- **Status:** Accepted
 - **Date:** 2026-10-11
-- **Supersedes:** —
 - **Related:** [ADR 0023](./0023-deployment-mode-flag.md) (on-prem mode kept), [ADR 0024](./0024-media-storage-local-and-s3.md) (local media → Azure Files), [ADR 0027](./0027-docker-deploy-packages.md) (compose packages unchanged), [ADR 0037](./0037-demo-local-cd.md) (demo update tracks), [ADR 0039](./0039-postgres-job-queue.md) (worker/scheduler as services)
 
 ## Context
@@ -31,7 +29,7 @@ environment containing the same four roles as the compose package:
 | `web` app — external ingress :80 | `web` | Stock GHCR nginx image; minReplicas=0 |
 | `api` app — internal ingress :8000 | `api` | Not reachable from the internet; minReplicas=0 |
 | `scheduler` **Job** (Schedule trigger) | `scheduler` | Cron `*/15 * * * *` → `cmd.scheduler --once`; bucket dedupe keys make each tick idempotent |
-| `worker` app — no ingress | `worker` | maxReplicas=1; KEDA `postgresql` scaler on the `jobs` table (see §6) |
+| `worker` app — internal ingress :9100 (`/kick`) | `worker` | minReplicas=0, HTTP scaler on the kick listener; no KEDA (see §6) |
 | `migrate` **Job** (Manual trigger) | `migrate` one-shot | `alembic upgrade head`, started by the post-provision hook |
 
 Postgres is **external** — `DATABASE_URL` points at Neon (or any managed
@@ -91,7 +89,8 @@ first billing month proved this: worker + scheduler ran 24/7 at
   `terminationGracePeriodSeconds: 600` lets an in-flight job finish on
   scale-down; anything longer leaves a stale `running` lease for the
   next replica's reclaim sweep. Deferred jobs becoming due while the
-  worker sleeps stall to the next enqueue kick — the hourly hot tick or
+  worker sleeps stall to the next enqueue kick — the next hourly
+  hot-search tick or
   a user action (ADR 0058 §9 accepts this bound for the demo).
 - `scheduler` becomes a scheduled ACA Job (`triggerType: 'Schedule'`,
   cron `*/15 * * * *`) running `cmd.scheduler --once` — the documented
@@ -105,8 +104,8 @@ first billing month proved this: worker + scheduler ran 24/7 at
 
 - `azd up` is the whole bring-up; `azd down` tears it down. Cost is driven by
   replica-hours — web/api scale to zero on ingress idle; the worker scales to
-  zero on the jobs-queue scaler and the scheduler only exists as cron
-  executions (§6). Expect cold starts on first request/job after idle —
+  zero on the kick listener's HTTP scaler and the scheduler only exists as
+  cron executions (§6). Expect cold starts on first request/job after idle —
   first queued job pays ~1–2 min of Python + FastEmbed warmup.
 - First boot seeds `instance_settings` from `WEB_BASE_URL` (ADR 0026) — set
   it to the final public URL before the first boot or fix it later in

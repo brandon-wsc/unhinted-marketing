@@ -360,7 +360,7 @@ async def test_retried_angle_pick_merges_attachment_refs(
 async def test_parked_angle_reply_keeps_attachment_refs(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR 0028: a typed reply while angle-parked is the pick — the row it
+    """ADR 0029: a typed reply while angle-parked is the pick — the row it
     persists must keep its attachment_ids + digest chips (§8)."""
     patch_embedder(monkeypatch, none_embedder)
     set_session_graph(StubSessionGraph(reply="好"))

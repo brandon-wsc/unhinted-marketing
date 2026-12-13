@@ -17,7 +17,7 @@ Settings UI. Env keys stay as the platform-level fallback.
 | Piece | File | Notes |
 |-------|------|-------|
 | LiteLLM router | `internal/llm/router/` | `complete_json` / `complete_text` / `astream_text` / `generate_image`; tiers `cheap/medium/strong`; `LlmProviderError` taxonomy (timeout/auth/rate_limit/unsupported/…) |
-| Pydantic AI harness | `internal/session/harness.py` | `live_harness_model(tier)` builds `OpenAIChatModel` / `AnthropicModel`; shared by chat / research / execute harnesses (ADR 0019) |
+| LangChain harness | `internal/session/harness.py` | `lc_harness_model(resolved)` resolves a `BaseChatModel`; shared by chat / research / execute harnesses (ADR 0060) |
 | Env config | `internal/config.py` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `VERTEX_AI_API_KEY`, `GOOGLE_API_KEY` + `GOOGLE_GENAI_USE_VERTEXAI`, `LLM_API_BASE`, `LLM_*_MODEL`, `LLM_IMAGE_MODEL` |
 | Call records | `internal/llm/recorder.py` | `llm_call_records` already carry `company_id` (ADR 0005) — cost attribution per org is free |
 | ROADMAP placeholder | `docs/ROADMAP.md` | `byok_config` table named; Phase 3 checkbox "BYOK settings page (masked keys, server-side storage)" |
@@ -27,7 +27,7 @@ Settings UI. Env keys stay as the platform-level fallback.
 **Partially.** LiteLLM itself is multi-provider, and we expose three env paths:
 
 1. `OPENAI_API_KEY` — native OpenAI.
-2. `ANTHROPIC_API_KEY` — Claude (router sets `litellm.anthropic_key`; harness builds `AnthropicModel` when the model id looks like Claude).
+2. `ANTHROPIC_API_KEY` — Claude (router sets `litellm.anthropic_key`; harness builds `ChatAnthropic` when the model id looks like Claude).
 3. `LLM_API_BASE` — any OpenAI-compatible endpoint (OpenRouter, DeepSeek, Azure, local gateway); model ids get the `openai/` prefix so LiteLLM uses the compatible client (OpenRouter `org/model` slugs kept).
 
 So DeepSeek / OpenRouter / Claude already work **via env**. Native Gemini (AI Studio) is
@@ -43,7 +43,7 @@ other non-API-key shapes stay out.
 1. **Credentials are process-global.** `configure_litellm()` mutates `litellm.openai_key` /
    `litellm.anthropic_key` module globals, and `has_llm_credentials()` is a global boolean.
    Two orgs on one deployment cannot use different keys; a request can't carry its own key.
-2. **Two resolution paths.** The LiteLLM router and `live_harness_model()` each read
+2. **Two resolution paths.** The LiteLLM router and `lc_harness_model()` each read
    `settings` directly and each encode provider-detection logic. Per-org resolution must be
    implemented **once** and consumed by both, or they will drift.
 3. **Key passing is inconsistent.** `_base_kwargs` only attaches `api_key` when
@@ -57,8 +57,8 @@ None of this blocks the design — the fix is a resolver refactor, not a rewrite
 Everything today runs on **Chat Completions + Images API** — no Responses API anywhere:
 
 - Router: `litellm.acompletion` (`messages` array, streamed deltas) for all chat/JSON calls.
-- Harness: `OpenAIChatModel` / `AnthropicModel` — Pydantic AI's Chat Completions path,
-  not `OpenAIResponsesModel`.
+- Harness: `ChatOpenAI` / `ChatAnthropic` — LangChain's Chat Completions path,
+  no Responses API binding.
 - Images: `GET {api_base}/images/models` 200 JSON → `POST {api_base}/images` (catalog id, httpx, `{model, prompt}` — no DALL·E `size`). Otherwise LiteLLM `aimage_generation` (`/v1/images/generations`). No `openrouter/` model prefix; clones stay `openai_compatible`.
 
 This is BYOK-friendly **by accident, and we now treat it as deliberate**: third-party
@@ -223,7 +223,7 @@ NULL slot (or no row) → env default for that tier (per-slot fallback, decision
   proxy, test probes): resolve host, reject private/internal/link-local ranges, pin the
   validated address through the request (DNS-rebinding safe), hard timeout, no redirect
   following to re-validated targets only, no ambient headers.
-- Actual LLM traffic through LiteLLM/pydantic-ai goes to the same user-supplied base —
+- Actual LLM traffic through LiteLLM or the LangChain harness goes to the same user-supplied base —
   document that the guard covers our probes; LiteLLM calls inherit the org's explicit
   config by design.
 
@@ -239,8 +239,8 @@ NULL slot (or no row) → env default for that tier (per-slot fallback, decision
   nodes stay untouched.
 - Router: `_base_kwargs` / `generate_image` consume the resolved model — pass `api_key` /
   `api_base` explicitly, **stop mutating `litellm` globals** on the org path.
-- Harness: `live_harness_model(tier)` consumes the same resolved model (keeps the
-  OpenAI/Anthropic construction, gains per-org key + base).
+- Harness: `lc_harness_model(resolved)` consumes the same resolved model (builds the
+  LangChain chat model, gains per-org key + base).
 - `has_llm_credentials()` → resolution-aware (`resolve_*` returned a usable key); keep
   the zero-arg env check for CLI/eval scripts.
 - **Env behavior must stay bit-identical when no org rows exist** — this refactor lands

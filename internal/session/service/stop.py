@@ -278,7 +278,7 @@ async def stop_session_turn(
     *,
     mode: str = "discard",
 ) -> dict[str, Any]:
-    """Cancel in-flight turn or discard parked interrupt (ADR 0004 / 0028 / 0035).
+    """Cancel in-flight turn or discard parked interrupt (ADR 0004 / 0029 / 0035).
 
     Stopping mid resume (image or angle) re-parks at that interrupt (CTA
     returns). Stopping a normal message turn or an idle parked session

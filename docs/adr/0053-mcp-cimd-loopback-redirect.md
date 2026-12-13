@@ -1,9 +1,6 @@
 # ADR 0053 — Advertise CIMD; allow any port on http loopback redirects
 
-- **Status:** Accepted
 - **Date:** 2026-10-24
-- **Supersedes:** —
-- **Amends:** [ADR 0051](./0051-remote-mcp-server.md) §2 (authorization-server metadata must advertise Client ID Metadata Documents; `redirect_uri` match gains the RFC 8252 loopback-port exception, including `localhost`)
 
 ## Context
 

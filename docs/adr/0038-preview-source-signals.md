@@ -1,8 +1,6 @@
 # ADR 0038 — Resolved source signals on preview payloads
 
-- **Status:** Accepted
 - **Date:** 2026-10-04
-- **Supersedes:** — (extends [ADR 0001](./0001-preview-canonical-draft.md) canonical draft payload; completes ROADMAP DoD §7 UI half)
 
 ## Context
 

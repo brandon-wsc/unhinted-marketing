@@ -1,9 +1,5 @@
 # ADR 0043 — Publish image public URL: precondition gate, admin surface, provider-URL persist
 
-## Status
-
-Accepted
-
 ## Context
 
 Media storage is local disk on-prem by default and S3 in cloud ([ADR 0024](0024-media-storage-local-and-s3.md), [ADR 0025](0025-db-storage-config-and-portal-migration.md)). Postgres stores the object key, not a URL: browser reads resolve via `resolve_stored_url` (local → relative `/api/media/{key}`, served unauthenticated; S3 → public/CDN URL), and Confirm resolves via `resolve_external_url`, which prefixes `instance_settings.web_base_url` for local keys. Instagram Graph requires a Meta-reachable `image_url` ([ADR 0022](0022-real-publish-instagram.md)); the constraint is documented in PUBLISH_PLAN §4 and the deploy README tunnel note, but never enforced or taught inside the app.

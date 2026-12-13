@@ -1,6 +1,5 @@
 # ADR 0033 — Meta Live mode: deauthorize + data-deletion callbacks
 
-- **Status:** Accepted
 - **Date:** 2026-09-20
 - **Related:** [ADR 0022](./0022-real-publish-instagram.md) (Instagram Login + `social_accounts`), [ADR 0032](./0032-meta-oauth-byo-and-relay.md) (BYO-app default + opt-in relay)
 
@@ -64,17 +63,16 @@ Meta only calls the **vendor** app, so in relay mode the instance never sees a
 - verifies `signed_request` with the vendor secret, then `POST`s
   `{base}/api/social/meta/relay` with
   `{kind: "deauthorize"|"data_deletion", ig_user_id, sig}` where
-  `sig = HMAC_SHA256(key: instance_id, msg: "{kind}:{ig_user_id}")` — the
-  registry slug doubles as a per-install shared secret, so no new config;
+  `sig = HMAC-SHA256(install shared secret, "{kind}:{ig_user_id}")` — the
+  REGISTRY entry's secret signs it ([ADR 0034](./0034-relay-per-install-shared-secret.md) §3);
 - for `data_deletion` proxies the instance's `{url, confirmation_code}`
   back to Meta; with no mapping (connect predates this ADR) it answers a
   static "relay stores no data" status URL itself.
 
-**Accepted limit:** `instance_id` appears in browser-visible OAuth `state`, so
-the relay signature only proves "the relay said so" — a caller who saw a
-connect URL could disconnect that install's IG accounts. Impact is
-self-DoS-class (no token exposure); a per-install secret column in REGISTRY is
-the hardening path if needed.
+**Limit:** `instance_id` appears in browser-visible OAuth `state`, but the
+signature is keyed by the install's shared secret, so a caller who saw a
+connect URL cannot forge a relay call. A missing secret rejects every relayed
+event.
 
 ## Consequences
 

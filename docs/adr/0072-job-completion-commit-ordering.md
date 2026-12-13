@@ -1,9 +1,6 @@
 # ADR 0072 — Job completion commit ordering
 
-- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Supersedes:** —
-- **Amends:** [ADR 0068](./0068-job-queue-abstraction.md) §1 (completion ordering was implicit)
 - **Related:** [ADR 0039](./0039-postgres-job-queue.md), [ADR 0058](./0058-service-wake-hints.md)
 
 ## Context
@@ -26,5 +23,5 @@ ADR 0068 made queue completion backend-neutral through `JobQueue.ack` / `nack`, 
 
 - Postgres keeps atomic domain-write + completion commits.
 - Redis-backed jobs no longer silently disappear when the worker's domain commit fails.
-- Broker redelivery can duplicate a handler after a crash between commit and ack; this is the accepted at-least-once tradeoff until the wider transactional-outbox/durability design lands.
+- Broker redelivery can duplicate a handler after a crash between commit and ack; this is the accepted at-least-once tradeoff. The ledger later takes ownership of the outcome, so Redis no longer decides correctness before the ack ([ADR 0073](./0073-durable-job-ledger.md) §5).
 - Future broker implementations must declare `completion_in_db` honestly rather than relying on `claims_via_db` as a proxy.

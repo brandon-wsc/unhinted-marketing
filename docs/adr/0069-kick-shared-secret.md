@@ -1,9 +1,6 @@
 # ADR 0069 — Kick listener shared-secret token
 
-- **Status:** Accepted
 - **Date:** 2026-11-30
-- **Supersedes:** —
-- **Amends:** [ADR 0058](./0058-service-wake-hints.md) §5 (takes the deferred "optional shared token" decision — the token is now mandatory)
 - **Related:** [ADR 0034](./0034-relay-per-install-shared-secret.md) (per-install shared-secret precedent), [ADR 0067](./0067-multi-replica-coordination.md)
 
 ## Context

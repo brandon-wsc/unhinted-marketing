@@ -330,7 +330,7 @@ def test_route_after_session_agent_follows_marker() -> None:
 
 @pytest.mark.asyncio
 async def test_draft_post_refuses_unpicked_angles(monkeypatch) -> None:
-    """ADR 0028: offered angles must pass the park — the tool fails closed."""
+    """ADR 0029: offered angles must pass the park — the tool fails closed."""
     called = False
 
     async def fake_draft(payload: dict) -> DH.DraftWriteResult:

@@ -24,7 +24,7 @@ A general-purpose chatbot can write a caption from a prompt. Unhinted is built a
 
 - **Starts from Hong Kong signals** — background workers ingest Google Trends HK and RSS news into PostgreSQL, and chat research can add web search results, so drafts begin from what Hong Kong is talking about rather than a blank prompt.
 - **Grounded in your brand** — each company keeps its own brand voice settings and product catalog (pgvector retrieval), and drafts are written against both.
-- **Angle before draft** — the session pauses on a set of editorial angles for you to pick before any copy is written ([ADR 0028](docs/adr/0028-angle-pick-before-draft.md)).
+- **Angle before draft** — the session pauses on a set of editorial angles for you to pick before any copy is written ([ADR 0029](docs/adr/0029-angle-persona-bundled-gate.md)).
 - **Instagram-layout preview** — drafts render in a phone-style Instagram feed mock with caption, hashtags, CTA, and images you can edit before publishing.
 - **Confirm-before-publish, self-hosted** — publishing only happens through an explicit Confirm button and an HTTP endpoint, never from chat ([ADR 0003](docs/adr/0003-confirm-without-llm.md)), on infrastructure you run yourself.
 

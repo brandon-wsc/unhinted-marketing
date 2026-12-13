@@ -1,5 +1,5 @@
 # pyright: reportArgumentType=false
-"""ADR 0028 angle_gate — pick vs feedback, including checkpoint resume."""
+"""ADR 0029 angle_gate — pick vs feedback, including checkpoint resume."""
 
 from __future__ import annotations
 

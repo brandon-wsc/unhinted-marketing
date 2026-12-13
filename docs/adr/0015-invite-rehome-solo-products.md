@@ -1,8 +1,6 @@
 # ADR 0015 — Solo-org invite accept rehomes products to Mine
 
-- **Status:** Accepted
 - **Date:** 2026-08-15
-- **Amends:** [ADR 0013](./0013-invite-accept-replaces-bootstrap-org.md) (fate of the replaced solo org)
 
 ## Context
 

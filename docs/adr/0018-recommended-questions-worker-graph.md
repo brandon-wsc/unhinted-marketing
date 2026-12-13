@@ -1,9 +1,6 @@
 # ADR 0018 — Recommended questions worker graph + fill contract
 
-- **Status:** Accepted
 - **Date:** 2026-08-24
-- **Supersedes:** —
-- **Amends:** the §2 "global semaphore" is superseded by [ADR 0067](./0067-multi-replica-coordination.md) §4 — the global cap lives in the Postgres job claim (`claim_next_job`), not an in-process `asyncio.Semaphore`
 - **Related:** [ADR 0003](./0003-confirm-without-llm.md) (Confirm stays HTTP); [ADR 0009](./0009-research-gate-and-tavily-ingest.md) (Tavily is ingest, persist to PG); [ADR 0007](./0007-admin-trace-viewer.md) (session node-steps stay session-scoped); [ADR 0011](./0011-knowledge-commit-without-llm.md) (org catalog commit stays HTTP)
 
 ## Context
@@ -108,7 +105,7 @@ Node names are locked as the pipeline contract; prompt/threshold internals may t
 ## Consequences
 
 - SPA: treat 202 + poll GET with backoff and a max-attempt cap; show a generating state instead of a vanishing section; a `failed` run shows an error note + retry CTA (POST refresh). Expired cache stays on screen until the scheduler tick — no stale chip, no landing force-run. Rationale on cards should be zh-HK or omitted (today’s English strategist line is not the contract).
-- Cost: miss + ~12h staggered scheduler; POST refresh only for failed-empty retry (and CLI). Per-company lock + global semaphore. Empty GET no longer waits on the next clock.
+- Cost: miss + ~12h staggered scheduler; POST refresh only for failed-empty retry (and CLI). Per-company lock + a global questions cap enforced in the Postgres job claim ([ADR 0067](./0067-multi-replica-coordination.md)). Empty GET no longer waits on the next clock.
 - Session handoff (optional, separable): `POST /api/sessions/{id}/messages` may accept `source_question_id` so the first turn reuses the question's `source_signal_ids` research instead of re-searching; the click target remains `sendMessage`.
 - Graph/prompt tuning of screen/filter does not need a new ADR unless the HTTP fill contract or session-graph boundary changes.
 - Tests: mock LLM/Tavily like session nodes; GET miss without signals still attempts `ensure_signals`; the old 404 empty-contract test is rewritten into the 202/poll contract.

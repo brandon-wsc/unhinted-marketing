@@ -1,8 +1,6 @@
 # ADR 0002 — REST is source of truth; SSE is enhancement
 
-- **Status:** Accepted
 - **Date:** 2026-07-31
-- **Supersedes:** —
 
 ## Context
 

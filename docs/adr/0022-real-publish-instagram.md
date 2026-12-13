@@ -1,6 +1,5 @@
 # ADR 0022 — Real publish: Instagram adapter, org social accounts, receipt status machine
 
-- **Status:** Accepted
 - **Date:** 2026-09-02
 - **Related:** [ADR 0003](./0003-confirm-without-llm.md) (Confirm / publish stay HTTP, zero LLM — unchanged); [ADR 0008](./0008-preview-images-append-only.md) (`media_ids` supply the publish image); [ADR 0020](./0020-org-byok-keys-models-routing.md) (Fernet credential-at-rest pattern reused for platform tokens); [ADR 0024](./0024-media-storage-local-and-s3.md) (Confirm derives publish URL from stored key)
 - **Plan:** [docs/PUBLISH_PLAN.md](../PUBLISH_PLAN.md) (full design: schema, protocol, testing, PR slicing)
@@ -24,12 +23,12 @@ One Alembic hex revision adds `social_accounts`, mirroring the `byok_providers` 
 - Raw tokens are never logged, never serialized to API/SSE/OpenAPI — `token_last4` only, same posture as BYOK keys.
 - Editors connect via Instagram Login on `/settings?tab=instagram` (see Consequences). CLI `python -m cmd.worker connect-social-account …` remains a bootstrap fallback, following the `set-platform-role` pattern.
 
-Explicitly **not** built in the original slice: OAuth connect flow (added 2026-09-05 — see below), token auto-refresh scheduler (long-lived tokens last ~60 days; expiry is handled manually), a multi-platform abstraction layer (`platform` CHECK constraint is enough for one platform), and platform webhooks.
+The OAuth connect flow is §6. **Not** built here: token auto-refresh scheduler (long-lived tokens last ~60 days; expiry is handled manually), a multi-platform abstraction layer (`platform` CHECK constraint is enough for one platform), and platform webhooks.
 
 ### 2. Publish adapter behind a feature flag
 
 - `internal/tools/publish.py` exposes `publish_social_post(PublishSocialPostRequest) -> PublishSocialPostResponse`, consuming the shapes already locked in [`schemas/tools.py`](../../schemas/tools.py).
-- Env `PUBLISH_ADAPTER=stub|instagram`. The app process default is `stub`. CI, dev, and tests never hit Meta unless explicitly opted in. **Amendment (2026-10-03):** the on-prem compose packages (`deploy/docker-compose.yml` and `deploy/docker-compose.external-db.yml`) default the variable to `instagram`, so a customer or demo host does not Confirm into a stub receipt. Set `PUBLISH_ADAPTER=stub` in that install's `.env` to opt out. An unrecognized value now fails the Confirm with a `failed` receipt instead of silently falling back to stub — a mistyped adapter must never fake a publish.
+- Env `PUBLISH_ADAPTER=stub|instagram`. The app process default is `stub`. CI, dev, and tests never hit Meta unless explicitly opted in. The on-prem compose packages (`deploy/docker-compose.yml` and `deploy/docker-compose.external-db.yml`) default the variable to `instagram`, so a customer or demo host does not Confirm into a stub receipt; set `PUBLISH_ADAPTER=stub` in that install's `.env` to opt out. An unrecognized value fails the Confirm with a `failed` receipt instead of silently falling back to stub — a mistyped adapter must never fake a publish.
 - The Instagram adapter implements the Graph two-phase publish on `graph.instagram.com`: `POST /{ig-user-id}/media` (container; requires a publicly reachable `image_url`) then `POST /{ig-user-id}/media_publish`. Token decryption reuses the BYOK Fernet helper ([`internal/llm/keys.py`](../../internal/llm/keys.py)).
 - The publish image is the draft's first `media_ids` entry; Confirm derives a Meta-reachable URL via `resolve_external_url` (object key or leftover baked URL → current `WEB_BASE_URL` / CDN; browser preview uses relative `resolve_stored_url` — [ADR 0024](./0024-media-storage-local-and-s3.md)). Multi-image carousels are deferred. On-prem local disk is unreachable by Meta unless `WEB_BASE_URL` is public; on-prem S3-compatible behind `S3_PUBLIC_BASE_URL` or cloud S3/CDN satisfies it — unit tests mock httpx.
 
@@ -50,12 +49,14 @@ Instagram requires media. Confirm returns **400** for a draft without images, wi
 
 Publishing still happens only in the Confirm handler with a valid per-revision `approval_token` ([ADR 0003](./0003-confirm-without-llm.md)). Chat/LangGraph never publish; publish is never registered as an in-loop tool. Idempotency stays user/session-scoped (IDOR protection unchanged).
 
+### 6. Instagram Login OAuth connect
+
+Editors connect from `/settings?tab=instagram` with an editor popup and poll; connect-state is encrypted and carries a CSRF cookie. The dialog is `https://www.instagram.com/oauth/authorize` (Instagram Login, not Facebook Login). Scopes: `instagram_business_basic`, `instagram_business_content_publish`. Exchange the short-lived token at `api.instagram.com/oauth/access_token`, then `GET graph.instagram.com/access_token?grant_type=ig_exchange_token`. `ig_user_id` comes from `GET graph.instagram.com/me` (`user_id`, else `id`). Publish host is `graph.instagram.com`. Failures: `meta_oauth_not_professional`, `meta_oauth_missing_publish`. `META_APP_ID` / `META_APP_SECRET` are the Instagram App ID and Secret. The Meta callback is `{web_base_url}/api/social/oauth/callback` ([ADR 0026](./0026-onprem-first-run-setup.md)); there is no `META_OAUTH_REDIRECT_URI`. A data migration deletes Facebook-era `social_accounts` rows.
+
 ## Consequences
 
 - New routes surface no token material; the receipt panel exposes `status` / `permalink` / error reason only.
 - Contracts (`docs/contracts/publish-social-post-*.schema.json`) are regenerated via `python -m scripts.export_contracts` when response fields change.
 - `.env.example` gains `PUBLISH_ADAPTER` and `META_GRAPH_API_VERSION`.
-**Added 2026-09-05 — Meta OAuth connect:** editor popup + poll; encrypted connect-state + CSRF cookie. **Update 2026-09-06 — Instagram Login:** dialog is `https://www.instagram.com/oauth/authorize` (not Facebook Login). Scopes: `instagram_business_basic`, `instagram_business_content_publish`. Exchange short-lived token at `api.instagram.com/oauth/access_token`, then `GET graph.instagram.com/access_token?grant_type=ig_exchange_token`. `ig_user_id` from `GET graph.instagram.com/me` (`user_id`, else `id`). Publish host `graph.instagram.com`. Failures: `meta_oauth_not_professional`, `meta_oauth_missing_publish`. `META_APP_ID` / `META_APP_SECRET` are the Instagram App ID / Secret. Data migration deletes Facebook-era `social_accounts` rows. **Amendment (2026-09-19):** the Meta callback is `{web_base_url}/api/social/oauth/callback` ([ADR 0026](./0026-onprem-first-run-setup.md)); there is no `META_OAUTH_REDIRECT_URI`.
-
-- Deferred (each needs its own slice, some a superseding ADR): token auto-refresh, FB/Threads platforms, carousels, per-day publish rate limits (ROADMAP Safety), container-status polling.
+- Deferred (each needs its own slice, some a new ADR): token auto-refresh, FB/Threads platforms, carousels, per-day publish rate limits (ROADMAP Safety), container-status polling.
 - Changing the credential-storage rule (§1), the copy-only rejection (§3), or the Confirm-only publish boundary (§5) requires a superseding ADR; adapter internals and UI arrangement may iterate without one.

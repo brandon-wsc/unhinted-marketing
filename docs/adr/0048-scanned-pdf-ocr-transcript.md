@@ -1,12 +1,10 @@
 # ADR 0048 — Scanned-PDF OCR via client transcript
 
-- **Status:** Proposed
 - **Date:** 2026-10-19
-- **Supersedes:** [ADR 0047](./0047-session-file-attachments.md) §10 in part — a no-text-layer PDF parks at `needs_ocr` instead of terminal `failed`; OCR leaves the §53 deferred non-goal list and lands as a client-first transcript path. Chunking, embedding, grounding and the object-key layout are unchanged.
 
 ## Context
 
-ADR 0047 shipped document ingest as text-layer only: `pypdfium2` extracts per-page text, and a PDF with no extractable text (scans, image-only exports) fails permanently with 「讀唔到字」. Real HK corpora make that a mainstream case, not an edge — scanned menus, printed price lists, receipts and faxed supplier sheets are exactly the docs users want to ground drafts on.
+ADR 0047's document ingest is text-layer only: `pypdfium2` extracts per-page text, and a PDF with no extractable text (scans, image-only exports) cannot produce blocks. Real HK corpora make that a mainstream case, not an edge — scanned menus, printed price lists, receipts and faxed supplier sheets are exactly the docs users want to ground drafts on.
 
 The obvious fix (run OCR in the worker) fights the on-prem floor ([ADR 0047](./0047-session-file-attachments.md) Context): the server is a 2–4-core Celeron where the embedder already costs ~500 MB RSS and runs at ~4–12 chunks/s. Meanwhile the deployment is **asymmetric compute** — the machine uploading the scan is typically a marketing laptop that is an order of magnitude faster, already authenticated, already showing progress UI, and already holding the file.
 

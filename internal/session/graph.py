@@ -19,7 +19,7 @@ from internal.session.state import SessionState
 logger = logging.getLogger(__name__)
 
 # Nodes that pause for human OK (ROADMAP interrupt contract): angle pick
-# (ADR 0028) before drafting; image gen (ADR 0036) after the plan is written.
+# (ADR 0029) before drafting; image gen (ADR 0036) after the plan is written.
 # The plan runs first so the pending script+plan can land before Execute.
 INTERRUPT_BEFORE = ["angle_gate", "executor_image_gen"]
 ANGLE_GATE_NODE = "angle_gate"
@@ -74,7 +74,7 @@ def build_session_graph(*, checkpointer: Any | None = None):
         "session_agent", _with_llm_record_context("session_agent", N.session_agent)
     )
     g.add_node("ack_confirm", _with_llm_record_context("ack_confirm", N.ack_confirm))
-    # ADR 0028: plain routing node — parks for the user's angle pick; no LLM.
+    # ADR 0029: plain routing node — parks for the user's angle pick; no LLM.
     g.add_node("angle_gate", N.angle_gate)
     g.add_node("grounding_check", cast("StateNode[SessionState, None]", N.grounding_check))
     g.add_node("reviewer", _with_llm_record_context("reviewer", N.reviewer))

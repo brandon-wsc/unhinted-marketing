@@ -1,6 +1,5 @@
 # ADR 0063 — Session agent replies land only at END; continuation replies are live-only
 
-- **Status:** Accepted
 - **Date:** 2026-11-21
 - **Related:** [ADR 0062](./0062-session-main-agent.md) (main-agent topology); [ADR 0002](./0002-rest-source-of-truth-sse-enhancement.md) (REST SSOT / SSE enhancement)
 

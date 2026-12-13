@@ -1,9 +1,5 @@
 # ADR 0054 — Comic-line default image style; product scene logic
 
-## Status
-
-Accepted
-
 ## Context
 
 `single` image plans defaulted to `"bright, contemporary, editorial"` and the `IMAGE_PLAN` prompt said nothing about visual language or prop placement. An MCP smoke (2026-10-25) produced a photoreal street shot that read wrong for the brand: sweat / wet-pavement shadows as anchors, a cyan glow on an iced drink, heat haze, and a cup floating in the foreground with no one holding it. `comic_4panel` already used clean-line HK comic art; `single` did not.

@@ -1,8 +1,6 @@
 # ADR 0009 — Unified intent + research gate; Tavily ingest alongside PG
 
-- **Status:** Accepted
 - **Date:** 2026-08-08
-- **Supersedes:** —
 - **Related:** [ADR 0007](./0007-admin-trace-viewer.md) (admin Research tab aggregates gate + ingest)
 
 ## Context
