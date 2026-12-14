@@ -69,8 +69,24 @@ export type SessionEventContext = {
     setConfirmReceipt: Dispatch<SetStateAction<ConfirmSessionResponse | null>>;
     setLlmError: Dispatch<SetStateAction<string | null>>;
     setStopping: Dispatch<SetStateAction<boolean>>;
+    /** ADR 0076 — server lease state; drives `sending` after a reload. */
+    setServerTurnInFlight: (value: boolean) => void;
   };
 };
+
+// ADR 0076 — every content event below is emitted by Tx3, so it ends the turn.
+// Park and cancel events clear only after their park flags are set (queue drain).
+const TURN_END_EVENTS = new Set([
+  "brief.updated",
+  "signals.updated",
+  "draft.copy_updated",
+  "draft.updated",
+  "preview.updated",
+  "confirm.pending",
+  "knowledge.auth_required",
+  "review.failed",
+  "message.assistant",
+]);
 
 // Shared reducer for turn events — SSE delivers them live mid-turn, while the
 // POST /messages response repeats them at the end for the no-SSE path.
@@ -109,6 +125,7 @@ export function applyTurnEvent(
     setSession,
     setLlmError,
     setStopping,
+    setServerTurnInFlight,
   } = ctx.ui;
 
   if (type === "turn.cancelled") {
@@ -151,6 +168,9 @@ export function applyTurnEvent(
         finishRunningActions();
       }
     }
+    // Clear last: a re-parked Stop must set awaitingAnglePickRef before the
+    // queue is allowed to drain.
+    setServerTurnInFlight(false);
     dropInFlight(currentId);
     stoppingRef.current = false;
     setStopping(false);
@@ -171,6 +191,9 @@ export function applyTurnEvent(
       return;
     }
   }
+  if (TURN_END_EVENTS.has(type)) {
+    setServerTurnInFlight(false);
+  }
   if (type === "agent.progress") {
     const progress = parseAgentProgress(data);
     if (progress) appendAgentAction(progress, lastUserMessageId());
@@ -190,6 +213,7 @@ export function applyTurnEvent(
     awaitingAnglePickRef.current = false;
     setAwaitingAnglePick(false);
     setInterruptAfterMessageId(lastUserMessageId());
+    setServerTurnInFlight(false);
     return;
   }
   if (type === "draft.awaiting_angle_pick") {
@@ -203,6 +227,7 @@ export function applyTurnEvent(
     setRecommendedAngleIndex(parseAngleIndex(data.recommended_angle_index));
     setRecommendedImageFormat(parseImageFormat(data.recommended_image_format));
     setInterruptAfterMessageId(lastUserMessageId());
+    setServerTurnInFlight(false);
     return;
   }
   if (type === "draft.copy_updated") {
@@ -290,6 +315,7 @@ export function applySessionSseEvent(
     setInterruptAfterMessageId,
     setStreamingText,
     setMessages,
+    setServerTurnInFlight,
   } = ctx.ui;
 
   if (type === "session.snapshot") {
@@ -373,6 +399,9 @@ export function applySessionSseEvent(
     } else {
       setInterruptAfterMessageId(null);
     }
+    // Clear last: a snapshot that reports the turn gone while parked must set
+    // the park refs before the queue is allowed to drain.
+    setServerTurnInFlight(data.turn_in_flight === true);
     return;
   }
   if (type === "message.delta") {

@@ -8836,6 +8836,11 @@
             "type": "array",
             "title": "Messages"
           },
+          "turn_in_flight": {
+            "type": "boolean",
+            "title": "Turn In Flight",
+            "default": false
+          },
           "brief": {
             "anyOf": [
               {
@@ -13106,6 +13111,11 @@
             },
             "type": "array",
             "title": "Messages"
+          },
+          "turn_in_flight": {
+            "type": "boolean",
+            "title": "Turn In Flight",
+            "default": false
           },
           "brief": {
             "anyOf": [

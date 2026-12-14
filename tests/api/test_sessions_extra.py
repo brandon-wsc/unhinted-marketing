@@ -29,6 +29,26 @@ async def test_get_session_messages(client) -> None:
     assert body["messages"] == []
     assert body["recommended_image_format"] is None
     assert body["awaiting_image_ok"] is False
+    assert body["turn_in_flight"] is False
+
+
+@pytest.mark.asyncio
+async def test_get_session_messages_reports_turn_in_flight(client, monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from internal.session.leases import session_leases
+
+    data = await register_user(client)
+    headers = auth_header(data["access_token"])
+    company_id = data["user"]["organizations"][0]["id"]
+    created = await client.post("/api/sessions", headers=headers, json={"company_id": company_id})
+    session_id = created.json()["id"]
+
+    monkeypatch.setattr(type(session_leases), "is_turn_in_flight", AsyncMock(return_value=True))
+
+    res = await client.get(f"/api/sessions/{session_id}/messages", headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()["turn_in_flight"] is True
 
 
 @pytest.mark.asyncio
@@ -409,6 +429,34 @@ async def test_session_events_snapshot(client, monkeypatch) -> None:
     assert res.status_code == 200
     assert "session.snapshot" in res.text
     assert session_id in res.text
+    assert '"turn_in_flight": false' in res.text
+
+
+@pytest.mark.asyncio
+async def test_session_events_snapshot_reports_turn_in_flight(client, monkeypatch) -> None:
+    from collections.abc import AsyncIterator
+    from unittest.mock import AsyncMock
+
+    from internal.session import events as events_mod
+    from internal.session.leases import session_leases
+
+    async def _empty_subscribe(_session_id: uuid.UUID) -> AsyncIterator[dict]:
+        if False:  # pragma: no cover — make this an async generator
+            yield {}
+        return
+
+    monkeypatch.setattr(events_mod.session_event_bus, "subscribe", _empty_subscribe)
+    monkeypatch.setattr(type(session_leases), "is_turn_in_flight", AsyncMock(return_value=True))
+
+    data = await register_user(client)
+    headers = auth_header(data["access_token"])
+    company_id = data["user"]["organizations"][0]["id"]
+    created = await client.post("/api/sessions", headers=headers, json={"company_id": company_id})
+    session_id = created.json()["id"]
+
+    res = await client.get(f"/api/sessions/{session_id}/events", headers=headers)
+    assert res.status_code == 200
+    assert '"turn_in_flight": true' in res.text
 
 
 @pytest.mark.asyncio

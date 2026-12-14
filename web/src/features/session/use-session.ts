@@ -75,8 +75,14 @@ export { parseBrief } from "./session-helpers";
 
 type SseReadyHandle = { promise: Promise<void>; resolve: () => void };
 
+type TurnInFlightField = { turn_in_flight?: boolean };
+
 // Identical send inside this window is treated as a double-click and dropped.
 const DUP_SEND_WINDOW_MS = 1200;
+
+// ADR 0076 — three missed 15s server heartbeats means the stream is half-open.
+const SSE_STALL_MS = 45_000;
+const SSE_STALL_CHECK_MS = 5_000;
 
 type LiveChatSnapshot = {
   messages: ChatMessage[];
@@ -174,6 +180,7 @@ export function useSession(
   // Current session id for apply-gating (set synchronously on navigate, before paint).
   const sessionIdRef = useRef<string | null>(null);
   const inFlightBySessionRef = useRef(new Map<string, AbortController>());
+  const serverTurnInFlightRef = useRef(false);
   // Execute (resume-image) abort, keyed by session. Not set for a parked revise.
   const imageGenAbortRef = useRef(new Map<string, AbortController>());
   const turnEpochBySessionRef = useRef(new Map<string, number>());
@@ -186,6 +193,7 @@ export function useSession(
   const sseConnectedRef = useRef(false);
   const sseRetryCountRef = useRef(0);
   const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sseLastActivityRef = useRef(0);
   const resyncSeq = useRef(0);
   const composerInputRef = useRef("");
   const editInsertAtRef = useRef<number | null>(null);
@@ -390,11 +398,31 @@ export function useSession(
 
   const syncSendingForCurrent = useCallback(() => {
     const id = sessionIdRef.current;
-    const inflight = !!(id && inFlightBySessionRef.current.has(id));
+    const inflight = !!(
+      id &&
+      (inFlightBySessionRef.current.has(id) || serverTurnInFlightRef.current)
+    );
     sendingRef.current = inflight;
     setSending(inflight);
     setImageGenerating(!!(id && imageGenAbortRef.current.has(id)));
   }, []);
+
+  const applyServerTurnInFlight = useCallback(
+    (value: boolean) => {
+      serverTurnInFlightRef.current = value;
+      syncSendingForCurrent();
+    },
+    [syncSendingForCurrent],
+  );
+
+  const setServerTurnInFlight = useCallback(
+    (value: boolean) => {
+      if (serverTurnInFlightRef.current === value) return;
+      applyServerTurnInFlight(value);
+      if (!value) drainQueueRef.current();
+    },
+    [applyServerTurnInFlight],
+  );
 
   const bumpEpoch = useCallback((id: string) => {
     const next = (turnEpochBySessionRef.current.get(id) ?? 0) + 1;
@@ -412,8 +440,9 @@ export function useSession(
     if (!id) return;
     inFlightBySessionRef.current.delete(id);
     if (sessionIdRef.current === id) {
-      sendingRef.current = false;
-      setSending(false);
+      const stillInFlight = serverTurnInFlightRef.current;
+      sendingRef.current = stillInFlight;
+      setSending(stillInFlight);
     }
   }, []);
 
@@ -437,6 +466,7 @@ export function useSession(
   const resetTransientUi = useCallback(() => {
     turnAnchorRef.current = null;
     suppressLiveTurnEventsRef.current = false;
+    serverTurnInFlightRef.current = false;
     stoppingRef.current = false;
     setStopping(false);
     setStreamingText(null);
@@ -511,6 +541,7 @@ export function useSession(
         setConfirmReceipt,
         setLlmError,
         setStopping,
+        setServerTurnInFlight,
       },
     }),
     [
@@ -521,6 +552,7 @@ export function useSession(
       setAgentActions,
       finishRunningActions,
       appendAgentAction,
+      setServerTurnInFlight,
     ],
   );
 
@@ -548,12 +580,16 @@ export function useSession(
         if (!abort.signal.aborted && sessionIdRef.current === sessionId) {
           const wasRetry = sseRetryCountRef.current > 0;
           sseRetryCountRef.current = 0;
+          sseLastActivityRef.current = Date.now();
           markSseConnected(true);
           resolveReady();
           // Reconnect after a dead stream: the snapshot carries no messages,
           // so turns committed while disconnected need a REST catch-up.
           if (wasRetry) resyncRef.current();
         }
+      },
+      onActivity: () => {
+        if (!abort.signal.aborted) sseLastActivityRef.current = Date.now();
       },
       onEvent: (type, data) => {
         if (abort.signal.aborted || sessionIdRef.current !== sessionId) return;
@@ -573,6 +609,7 @@ export function useSession(
     return () => {
       if (sseAbortRef.current === abort) sseAbortRef.current = null;
       sseReadyRef.current = null;
+      sseLastActivityRef.current = 0;
       markSseConnected(false);
       abort.abort();
       if (sseRetryTimerRef.current) {
@@ -594,20 +631,22 @@ export function useSession(
   // post-reconnect resync — deliberately excludes composer draft (the stash for
   // the session on screen is stale next to what the user is typing right now).
   const hydrateTranscript = useCallback(
-    (res: {
-      session: Session;
-      messages: ChatMessage[];
-      brief?: unknown;
-      awaiting_image_ok?: boolean;
-      awaiting_angle_pick?: boolean;
-      personas?: unknown;
-      recommended_persona?: string | null;
-      recommended_angle_index?: number | null;
-      recommended_image_format?: string | null;
-      forked_from?: ForkOrigin | null;
-    }) => {
+    (
+      res: TurnInFlightField & {
+        session: Session;
+        messages: ChatMessage[];
+        brief?: unknown;
+        awaiting_image_ok?: boolean;
+        awaiting_angle_pick?: boolean;
+        personas?: unknown;
+        recommended_persona?: string | null;
+        recommended_angle_index?: number | null;
+        recommended_image_format?: string | null;
+        forked_from?: ForkOrigin | null;
+      },
+    ) => {
       resetTransientUi();
-      syncSendingForCurrent();
+      applyServerTurnInFlight(res.turn_in_flight === true);
       setMessages(res.messages);
       messagesRef.current = res.messages;
       setSession(res.session);
@@ -653,19 +692,21 @@ export function useSession(
         drainQueueRef.current();
       }
     },
-    [resetTransientUi, syncSendingForCurrent, setAgentActions],
+    [resetTransientUi, applyServerTurnInFlight, setAgentActions],
   );
 
   const applyHydratedSession = useCallback(
-    (res: {
-      session: Session;
-      messages: ChatMessage[];
-      brief?: unknown;
-      awaiting_image_ok?: boolean;
-      awaiting_angle_pick?: boolean;
-      recommended_image_format?: string | null;
-      forked_from?: ForkOrigin | null;
-    }) => {
+    (
+      res: TurnInFlightField & {
+        session: Session;
+        messages: ChatMessage[];
+        brief?: unknown;
+        awaiting_image_ok?: boolean;
+        awaiting_angle_pick?: boolean;
+        recommended_image_format?: string | null;
+        forked_from?: ForkOrigin | null;
+      },
+    ) => {
       disconnectSse();
       sessionIdRef.current = res.session.id;
       applyComposerDraft(readComposerDraft(composerDraftsRef.current, res.session.id));
@@ -718,6 +759,23 @@ export function useSession(
 
   resyncRef.current = () => void resyncCurrentSession();
 
+  // ADR 0076 — a half-open stream never rejects, so heartbeats are the liveness
+  // signal. Silence past three misses forces a reconnect + REST resync.
+  useEffect(() => {
+    if (!sessionId) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "visible" || !sseConnectedRef.current) return;
+      const last = sseLastActivityRef.current;
+      if (!last || Date.now() - last < SSE_STALL_MS) return;
+      sseLastActivityRef.current = Date.now();
+      markSseConnected(false);
+      sseRetryCountRef.current = 0;
+      setSseReconnectNonce((n) => n + 1);
+      resyncRef.current();
+    }, SSE_STALL_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [sessionId, markSseConnected]);
+
   // Tab returns to foreground / network comes back: if the stream is dead,
   // reconnect immediately and resync — SSE does not replay missed events.
   useEffect(() => {
@@ -767,7 +825,7 @@ export function useSession(
         restoreLiveChat(live);
         setSession(res.session);
         setForkedFrom(res.forked_from ?? null);
-        syncSendingForCurrent();
+        applyServerTurnInFlight(res.turn_in_flight === true);
       } else {
         applyHydratedSession(res);
       }
@@ -783,8 +841,8 @@ export function useSession(
       restoreLiveChat,
       applyComposerDraft,
       applyHydratedSession,
+      applyServerTurnInFlight,
       disconnectSse,
-      syncSendingForCurrent,
       refreshHistory,
     ],
   );
@@ -968,6 +1026,7 @@ export function useSession(
       try {
         const stopped = await apiStopSessionTurn(accessToken, sessionId, mode);
         if (!stillOn(sessionId)) return;
+        serverTurnInFlightRef.current = false;
         // Parked discard returns the last accepted preview. A missing key
         // (older responses) leaves the in-memory draft alone.
         if ("preview" in stopped) {

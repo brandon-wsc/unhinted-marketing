@@ -82,6 +82,22 @@ async def test_second_acquire_conflicts_then_expired_reclaims(manager, store) ->
 
 
 @pytest.mark.asyncio
+async def test_is_turn_in_flight_ignores_image_ops_and_expired_leases(manager, store) -> None:
+    turn_sid = uuid.uuid4()
+    op_sid = uuid.uuid4()
+    expired_sid = uuid.uuid4()
+    await manager.acquire(None, turn_sid, kind="message")
+    await manager.acquire(None, op_sid, kind="image_op")
+    await manager.acquire(None, expired_sid, kind="message")
+    store._rows[expired_sid].expires_at = datetime.now(UTC) - timedelta(seconds=1)
+
+    assert await manager.is_turn_in_flight(turn_sid) is True
+    assert await manager.is_turn_in_flight(op_sid) is False
+    assert await manager.is_turn_in_flight(expired_sid) is False
+    assert await manager.is_turn_in_flight(uuid.uuid4()) is False
+
+
+@pytest.mark.asyncio
 async def test_inner_op_borrows_mcp_run_lease(manager, store) -> None:
     """An inner Turn attaches to the MCP Run lease instead of competing."""
     sid = uuid.uuid4()
