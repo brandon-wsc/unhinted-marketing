@@ -19,6 +19,6 @@ Cursor / Codex let the user type and Send without interrupting the running agent
 
 ## Consequences
 
-- Backend busy/parked 409 is unchanged (safety net, multi-tab / other device). Same-tab leave-and-return uses the in-flight map + REST hydrate; `GET /messages` still has no `busy` flag.
+- Backend busy/parked 409 is unchanged (safety net, multi-tab / other device). Same-tab leave-and-return uses the in-flight map + REST hydrate; after a reload, `GET /messages` / `session.snapshot` report `turn_in_flight` so Stop returns and new sends queue again ([ADR 0076](./0076-turn-in-flight-visibility-and-sse-stall-recovery.md)).
 - Optimistic queued items (`local-q-*`) and the textarea draft are client-only until drain runs a normal send.
 - `composerLocked` is only Stop-in-flight (`stopping`), not `sending`.

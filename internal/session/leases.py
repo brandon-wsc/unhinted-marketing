@@ -54,6 +54,9 @@ HEARTBEAT_SECONDS = 15.0
 STOP_HARD_WAIT_SECONDS = 60.0
 RELEASE_POLL_SECONDS = 0.4
 IMAGE_OP_SHUTDOWN_GRACE_SECONDS = 8.0
+_TURN_KINDS: frozenset[LeaseKind] = frozenset(
+    {"message", "resume_image", "choose_angle", "mcp_run"}
+)
 
 
 class LeaseConflictError(RuntimeError):
@@ -556,6 +559,17 @@ class SessionLeaseManager:
                 return True
         row = await self.get(db, session_id)
         return row is not None and not row.expired
+
+    async def is_turn_in_flight(
+        self, session_id: uuid.UUID, *, db: AsyncSession | None = None
+    ) -> bool:
+        """True while a chat/resume/MCP turn owns the lease (ADR 0076).
+
+        ``is_busy`` also covers image ops and deletion, which Stop cannot
+        cancel — the client must not show Stop for those.
+        """
+        row = await self.get(db, session_id)
+        return row is not None and not row.expired and row.kind in _TURN_KINDS
 
     async def acquire(
         self,

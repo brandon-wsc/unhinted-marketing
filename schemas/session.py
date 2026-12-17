@@ -138,6 +138,8 @@ class MessageResponse(BaseModel):
 class SessionMessagesResponse(BaseModel):
     session: SessionResponse
     messages: list[MessageResponse]
+    # ADR 0076 — advisory only; the lease and 409 busy remain authoritative.
+    turn_in_flight: bool = False
     # From sessions.state — so Stop/openSession can restore BriefCard without SSE.
     brief: SessionBriefData | None = None
     awaiting_image_ok: bool = False

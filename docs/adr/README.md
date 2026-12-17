@@ -77,6 +77,7 @@ IDs are permanent and never reused. A gap can mean the decision was never writte
 | [0073](./0073-durable-job-ledger.md) | Durable job ledger |
 | [0074](./0074-deterministic-voice-lint-before-reviewer.md) | Deterministic voice lint before reviewer |
 | [0075](./0075-outbound-knowledge-sources-via-mcp.md) | Outbound Knowledge Sources via read-only MCP |
+| [0076](./0076-turn-in-flight-visibility-and-sse-stall-recovery.md) | In-flight turn visibility and SSE stall recovery |
 
 ## Format
 

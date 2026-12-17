@@ -873,6 +873,7 @@ async def get_session_messages(
     return SessionMessagesResponse(
         session=_session_response(session),
         messages=messages,
+        turn_in_flight=await session_leases.is_turn_in_flight(session.id, db=db),
         brief=_brief_from_state(state),
         awaiting_image_ok=parked_image,
         awaiting_angle_pick=parked_angle,
@@ -921,6 +922,8 @@ async def session_events(
             "session_id": str(session.id),
             "mode": session.mode,
             "status": session.status,
+            # ADR 0076 — advisory; lets a reconnecting/reloaded tab restore Stop.
+            "turn_in_flight": await session_leases.is_turn_in_flight(session.id, db=db),
             "state": state,
             "revision": draft.revision if draft else state.get("revision"),
             "approval_token": draft.approval_token if draft else state.get("approval_token"),

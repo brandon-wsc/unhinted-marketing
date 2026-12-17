@@ -2618,6 +2618,93 @@ describe("useSession", () => {
     }
   });
 
+  it("restores the running turn (Stop + queue) after a reload", async () => {
+    getRememberedSessionId.mockReturnValue("sess-1");
+    apiGetSessionMessages.mockResolvedValue({
+      session: sessionFixture,
+      messages: [msgA],
+      turn_in_flight: true,
+    });
+    subscribeSessionEvents.mockImplementation(({ onOpen }: { onOpen?: () => void }) => {
+      onOpen?.();
+      return new Promise<void>(() => {});
+    });
+
+    const { result } = renderHook(() => useSession("co-1"));
+    await waitFor(() => expect(result.current.session?.id).toBe("sess-1"));
+    expect(result.current.sending).toBe(true);
+
+    act(() => {
+      void result.current.sendMessage("next instruction");
+    });
+    await waitFor(() => expect(result.current.queuedMessages).toHaveLength(1));
+    expect(apiPostSessionMessage).not.toHaveBeenCalled();
+  });
+
+  it("clears the restored running turn when a snapshot says it finished", async () => {
+    getRememberedSessionId.mockReturnValue("sess-1");
+    apiGetSessionMessages.mockResolvedValue({
+      session: sessionFixture,
+      messages: [msgA],
+      turn_in_flight: true,
+    });
+    const handlers = new Map<string, (type: string, data: Record<string, unknown>) => void>();
+    subscribeSessionEvents.mockImplementation(
+      (opts: {
+        sessionId: string;
+        onOpen?: () => void;
+        onEvent: (t: string, d: Record<string, unknown>) => void;
+      }) => {
+        handlers.set(opts.sessionId, opts.onEvent);
+        opts.onOpen?.();
+        return new Promise<void>(() => {});
+      },
+    );
+
+    const { result } = renderHook(() => useSession("co-1"));
+    await waitFor(() => expect(result.current.session?.id).toBe("sess-1"));
+    expect(result.current.sending).toBe(true);
+
+    await act(async () => {
+      handlers.get("sess-1")?.("session.snapshot", { turn_in_flight: false, state: {} });
+    });
+    expect(result.current.sending).toBe(false);
+  });
+
+  it("reconnects and resyncs when the stream goes silent past the heartbeat window", async () => {
+    getRememberedSessionId.mockReturnValue("sess-1");
+    apiGetSessionMessages.mockResolvedValue({ session: sessionFixture, messages: [msgA] });
+    subscribeSessionEvents.mockImplementation(({ onOpen }: { onOpen?: () => void }) => {
+      onOpen?.();
+      return new Promise<void>(() => {});
+    });
+
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useSession("co-1"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(result.current.session?.id).toBe("sess-1");
+      expect(result.current.sseConnected).toBe(true);
+      expect(subscribeSessionEvents).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40_000);
+      });
+      expect(subscribeSessionEvents).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(subscribeSessionEvents).toHaveBeenCalledTimes(2);
+      expect(apiGetSessionMessages).toHaveBeenCalledTimes(2);
+      expect(result.current.sseConnected).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("resync keeps the optimistic message while a send is in flight", async () => {
     getRememberedSessionId.mockReturnValue("sess-1");
     apiGetSessionMessages

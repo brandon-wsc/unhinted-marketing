@@ -33,6 +33,8 @@ This document summarizes **what exists today** vs the [ROADMAP](./ROADMAP.md). F
 | Chat history (hydrate + Gemini sidebar) | ✅ Done — list / pin / rename / delete; desktop sidebar + mobile record page |
 | pgvector on dev DB | ✅ Done (PG 18.4 · `pgvector/pgvector:pg18`; enable with `CREATE EXTENSION vector`) |
 
+**Decision (2026-12-14) — In-flight turn visibility + SSE stall recovery:** → [ADR 0076](./adr/0076-turn-in-flight-visibility-and-sse-stall-recovery.md). `GET /api/sessions/{id}/messages` and `session.snapshot` now carry `turn_in_flight` from the session lease (turn kinds only — image ops/deleting excluded), so a tab reloaded mid-turn restores Stop and queues sends instead of appearing idle and firing into 409. The client also stamps every SSE frame (heartbeats included) and treats 45 s of silence on a connected stream as half-open: mark disconnected, reconnect, REST resync. Advisory only — the lease and 409 remain the write authority.
+
 **Decision (2026-09-02) — Real publish: Instagram adapter + org social accounts:** → [ADR 0022](./adr/0022-real-publish-instagram.md) · plan: [PUBLISH_PLAN.md](./PUBLISH_PLAN.md)
 **Update (2026-09-05) — Meta OAuth connect added:** editor `/settings?tab=instagram` connects via popup + poll; manual token paste removed. Callback URL → `{WEB_BASE_URL}/api/social/oauth/callback`.
 **Update (2026-09-06) — Instagram Login:** Business Login for Instagram (`instagram.com/oauth/authorize` + `graph.instagram.com`); Facebook Login / Page lookup removed. Alembic wipe of Facebook-era `social_accounts` rows.

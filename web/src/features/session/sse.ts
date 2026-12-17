@@ -15,6 +15,8 @@ type SubscribeOptions = {
   signal: AbortSignal;
   onEvent: (type: string, data: Record<string, unknown>) => void;
   onOpen?: () => void;
+  /** Any frame, heartbeats included — proof the stream is still alive (ADR 0076). */
+  onActivity?: () => void;
 };
 
 // Native EventSource cannot send Authorization headers, so SSE goes through fetch.
@@ -26,6 +28,7 @@ export function subscribeSessionEvents({
   signal,
   onEvent,
   onOpen,
+  onActivity,
 }: SubscribeOptions): Promise<void> {
   return fetchEventSource(`${API_BASE}/sessions/${sessionId}/events`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -37,6 +40,7 @@ export function subscribeSessionEvents({
       onOpen?.();
     },
     onmessage(msg) {
+      onActivity?.();
       if (msg.event === "heartbeat") return;
       let data: Record<string, unknown> = {};
       try {

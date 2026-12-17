@@ -2871,6 +2871,11 @@ export type components = {
             session: components["schemas"]["SessionResponse"];
             /** Messages */
             messages: components["schemas"]["schemas__session__MessageResponse"][];
+            /**
+             * Turn In Flight
+             * @default false
+             */
+            turn_in_flight: boolean;
             brief?: components["schemas"]["SessionBriefData"] | null;
             /**
              * Awaiting Image Ok
@@ -4457,6 +4462,11 @@ export type components = {
             session: components["schemas"]["SessionResponse"];
             /** Messages */
             messages: components["schemas"]["schemas__session__MessageResponse"][];
+            /**
+             * Turn In Flight
+             * @default false
+             */
+            turn_in_flight: boolean;
             brief?: components["schemas"]["SessionBriefData"] | null;
             /**
              * Awaiting Image Ok
