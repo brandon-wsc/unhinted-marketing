@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -51,9 +51,14 @@ async def list_user_sessions(
     *,
     user_id: uuid.UUID,
     company_id: uuid.UUID | None = None,
+    company_ids: Sequence[uuid.UUID] | None = None,
     limit: int = 40,
 ) -> list[tuple[Session, str | None]]:
-    """Return sessions pinned-first then newest, with display title."""
+    """Return sessions pinned-first then newest, with display title.
+
+    ``company_ids`` restricts to the caller's live memberships (None = no
+    membership filter, for internal/admin callers).
+    """
     first_user = (
         select(SessionMessage.content)
         .where(
@@ -68,6 +73,8 @@ async def list_user_sessions(
     stmt = select(Session, first_user).where(Session.user_id == user_id)
     if company_id is not None:
         stmt = stmt.where(Session.company_id == company_id)
+    if company_ids is not None:
+        stmt = stmt.where(Session.company_id.in_(company_ids))
     stmt = stmt.order_by(desc(Session.pinned), desc(Session.updated_at)).limit(limit)
     rows = (await db.execute(stmt)).all()
     return [(row[0], row[1]) for row in rows]
@@ -81,6 +88,7 @@ async def search_user_sessions(
     user_id: uuid.UUID,
     q: str,
     company_id: uuid.UUID | None = None,
+    company_ids: Sequence[uuid.UUID] | None = None,
     limit: int = 40,
 ) -> list[tuple[Session, str | None, str | None, dict | None]]:
     """Search everything the user can see in a session (case-insensitive):
@@ -148,6 +156,8 @@ async def search_user_sessions(
     )
     if company_id is not None:
         stmt = stmt.where(Session.company_id == company_id)
+    if company_ids is not None:
+        stmt = stmt.where(Session.company_id.in_(company_ids))
     rows = (await db.execute(stmt)).all()
     return [(row[0], row[1], row[2], row[3]) for row in rows]
 
