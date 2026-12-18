@@ -129,6 +129,8 @@ jobs:
       # Mechanizes ADR 0010 §6: id-scoped routes must reach a live org-membership guard.
       - name: Route auth reaches live membership
         run: python -m scripts.check_route_auth
+      - name: No blocking sync calls inside async def
+        run: python -m scripts.check_async_blocking
       - name: Semgrep web api-transport boundary
         run: semgrep scan --config .semgrep/ --error web/src
 

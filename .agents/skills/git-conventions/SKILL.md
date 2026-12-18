@@ -60,7 +60,7 @@ Opening a PR — run order, title/body/merge method, self-verified evidence, sel
 ## When reviewing changes
 
 - Flag chat/LLM paths that publish, confirm, or upsert org catalog products; those are HTTP-only (ADR 0003, ADR 0011). `python -m scripts.check_zone_boundary` gates the import-level version of this; `# zone-boundary-allow: <reason>` is the suppression convention.
-- Flag blocking sync calls (CPU-bound work like ONNX embeds, sync I/O) inside `async def` routes/deps — wrap with `asyncio.to_thread` / `run_in_threadpool`.
+- Blocking sync calls (CPU-bound work like ONNX embeds, sync I/O) inside `async def` routes/deps — wrap with `asyncio.to_thread` / `run_in_threadpool`; `python -m scripts.check_async_blocking` gates direct blocking calls.
 - Flag a second knowledge store or a second streaming-markdown stack.
 - Flag hand-rolled Alembic revision IDs and parallel `Button`/`Input`/`Dialog` outside `web/src/components/ui`.
 - Leave formatting and lint to CI.
