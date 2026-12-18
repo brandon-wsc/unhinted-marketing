@@ -16,9 +16,14 @@ matching guard, directly or through helpers in the same module:
         ``company_id``) → ``require_company_access`` /
         ``require_company_settings_editor`` / ``user_has_org_access``
     R3  ``{attachment_id}`` route → ``user_has_org_access``
+    R4  a public route (no user/platform guard) → ``enforce_*rate_limit``, or
+        an explicit ``PUBLIC_ROUTES_ALLOW`` entry with a reason. Auth routes
+        forgot the limiter twice (verify-email, OAuth authorize/token), so a
+        new unauthenticated endpoint must make the choice consciously.
 
-Platform-gated routes (``AdminUser``) are exempt: they read across companies
-by design (ADR 0005) and gate on platform level instead.
+Platform-gated routes (``AdminUser`` / ``AdminRead`` / ``SuperAdmin``) are
+exempt: they read across companies by design (ADR 0005) and gate on platform
+level instead.
 
 Run: ``python -m scripts.check_route_auth``
 """
@@ -60,6 +65,36 @@ COMPANY_GUARDS = frozenset(
     }
 )
 ATTACHMENT_GUARDS = frozenset({"user_has_org_access"})
+AUTH_GUARDS = frozenset(
+    {
+        "get_current_user",
+        "require_platform_level",
+        "require_company_access",
+        "require_company_settings_editor",
+        "require_owned_session",
+        "user_has_org_access",
+    }
+)
+PUBLIC_ROUTES_ALLOW: dict[tuple[str, str], str] = {
+    ("auth.py", "logout"): "clears the refresh cookie only; no credential issued",
+    ("invites.py", "preview_company_invite"): (
+        "read-only preview by bearer invite token; registration is rate-limited (ADR 0070)"
+    ),
+    ("knowledge_sources.py", "knowledge_source_oauth_callback"): (
+        "CSRF/state-verified OAuth callback (ADR 0075)"
+    ),
+    ("mcp.py", "protected_resource_metadata"): "static OAuth discovery document",
+    ("mcp.py", "authorization_server_metadata"): "static OAuth discovery document",
+    ("media.py", "get_media"): "local-store media download (ADR 0024)",
+    ("meta.py", "get_meta"): "static instance metadata",
+    ("setup.py", "setup_status"): "pre-setup status probe; setup POST is rate-limited",
+    ("social.py", "oauth_callback"): "OAuth state/CSRF-verified callback",
+    ("social.py", "oauth_relay_finish"): "one-time relay ticket, state/CSRF-verified",
+    ("social.py", "meta_deauthorize"): "HMAC-signed Meta callback (ADR 0033)",
+    ("social.py", "meta_data_deletion"): "HMAC-signed Meta callback (ADR 0033)",
+    ("social.py", "meta_data_deletion_status"): "confirmation-code lookup, no mutation",
+    ("social.py", "meta_relay_event"): "relay-signed platform event (ADR 0033 §3)",
+}
 
 
 @dataclass(frozen=True)
@@ -146,12 +181,29 @@ def _param_names(fn: RouteFn) -> set[str]:
     return {arg.arg for arg in _params(fn)}
 
 
-def _platform_gated(fn: RouteFn) -> bool:
+def _platform_alias_names(tree: ast.Module) -> frozenset[str]:
+    names: set[str] = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        value = node.value
+        if value is None or "require_platform_level" not in ast.unparse(value):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names.update(
+            target.id for target in targets if isinstance(target, ast.Name)
+        )
+    return frozenset(names)
+
+
+def _platform_gated(fn: RouteFn, aliases: frozenset[str]) -> bool:
     for arg in _params(fn):
         if arg.annotation is None:
             continue
         text = ast.unparse(arg.annotation)
         if "require_platform_level" in text or "AdminUser" in text:
+            return True
+        if any(re.search(rf"\b{re.escape(alias)}\b", text) for alias in aliases):
             return True
     return False
 
@@ -268,24 +320,53 @@ def _check_attachment_rule(
     )
 
 
+def _is_rate_limited(reach: set[str]) -> bool:
+    return any(
+        name.startswith("enforce_") and name.endswith("_rate_limit")
+        for name in reach
+    )
+
+
+def _check_public_rule(
+    fn: RouteFn, filename: str, reach: set[str]
+) -> Finding | None:
+    if reach & AUTH_GUARDS or _is_rate_limited(reach):
+        return None
+    if (Path(filename).name, fn.name) in PUBLIC_ROUTES_ALLOW:
+        return None
+    return Finding(
+        filename,
+        fn.lineno,
+        fn.name,
+        f"route {fn.name!r} is public (no user/platform auth) and does not reach "
+        "enforce_auth_rate_limit — rate-limit public endpoints or add it to "
+        "PUBLIC_ROUTES_ALLOW with a reason",
+    )
+
+
 def check_source(source: str, filename: str) -> list[Finding]:
     tree = ast.parse(source, filename=filename)
     callees = _callees(tree)
     prefixes = _router_prefixes(tree)
+    platform_aliases = _platform_alias_names(tree)
     findings: list[Finding] = []
     for node in tree.body:
         if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             continue
         paths = _route_paths(node, prefixes)
-        if not paths or _platform_gated(node):
+        if not paths:
             continue
+        platform = _platform_gated(node, platform_aliases)
         reach = _reachable(node.name, callees)
+        if platform:
+            continue
         findings.extend(
             finding
             for finding in (
                 _check_session_rule(node, filename, paths, reach),
                 _check_company_rule(node, filename, paths, reach),
                 _check_attachment_rule(node, filename, paths, reach),
+                _check_public_rule(node, filename, reach),
             )
             if finding is not None
         )

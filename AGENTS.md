@@ -47,6 +47,7 @@ Nested [`web/AGENTS.md`](web/AGENTS.md) and [`migrations/AGENTS.md`](migrations/
 | Confirm ≠ chat; publish only via HTTP Confirm | `check_zone_boundary` (R4 bans `PublishSocialPost*` in the zone); semgrep keeps `/confirm` inside `features/session/api.ts`; confirm tests |
 | Org catalog ≠ chat; graph scope | `check_zone_boundary` R1–R3 |
 | Live org membership on every scoped route | `check_route_auth` R0–R3 |
+| Public routes rate-limited or allowlisted | `check_route_auth` R4 + `PUBLIC_ROUTES_ALLOW` |
 | No blocking sync calls inside `async def` | `check_async_blocking` |
 | Contract surface edits carry docs | `check_contract_drift` |
 | Contract mirrors / generated TS are fresh | `check_contracts_fresh` + TS codegen diff |
