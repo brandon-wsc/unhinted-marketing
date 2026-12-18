@@ -11,9 +11,10 @@ matching guard, directly or through helpers in the same module:
         ``user_has_org_access``; ``enforce_member_token_limit`` reads
         ``get_org_membership`` and denies with ``SessionAccessDeniedError``
     R1  ``{session_id}`` route → ``require_owned_session``
-    R2  handler takes ``company_id`` (path or query param) →
-        ``require_company_access`` / ``require_company_settings_editor`` /
-        ``user_has_org_access``
+    R2  handler carries a company scope (router prefix or path ``{company_id}``,
+        a ``*company_id*`` parameter, or a request-body schema with
+        ``company_id``) → ``require_company_access`` /
+        ``require_company_settings_editor`` / ``user_has_org_access``
     R3  ``{attachment_id}`` route → ``user_has_org_access``
 
 Platform-gated routes (``AdminUser``) are exempt: they read across companies
@@ -25,12 +26,14 @@ Run: ``python -m scripts.check_route_auth``
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ROUTES_DIR = ROOT / "cmd" / "api" / "routes"
+SCHEMAS_DIR = ROOT / "schemas"
 
 GUARD_EXPECTATIONS: dict[str, dict[str, frozenset[str]]] = {
     "internal/session/guards.py": {
@@ -70,22 +73,77 @@ class Finding:
 RouteFn = ast.AsyncFunctionDef | ast.FunctionDef
 
 
-def _route_paths(fn: RouteFn) -> list[str]:
-    paths: list[str] = []
-    for deco in fn.decorator_list:
-        if not isinstance(deco, ast.Call) or not isinstance(deco.func, ast.Attribute):
+def _schema_company_models() -> frozenset[str]:
+    names: set[str] = set()
+    for path in SCHEMAS_DIR.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            has_company_id = any(
+                isinstance(body, ast.AnnAssign)
+                and isinstance(body.target, ast.Name)
+                and body.target.id == "company_id"
+                for body in node.body
+            )
+            if has_company_id:
+                names.add(node.name)
+    return frozenset(names)
+
+
+COMPANY_BODY_MODELS = _schema_company_models()
+
+
+def _router_prefixes(tree: ast.Module) -> dict[str, str]:
+    prefixes: dict[str, str] = {}
+    for node in tree.body:
+        if not (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and _call_name(node.value) == "APIRouter"
+        ):
             continue
-        if deco.func.attr not in ROUTE_METHODS or not deco.args:
-            continue
-        first = deco.args[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            paths.append(first.value)
-    return paths
+        prefix = ""
+        for kw in node.value.keywords:
+            if (
+                kw.arg == "prefix"
+                and isinstance(kw.value, ast.Constant)
+                and isinstance(kw.value.value, str)
+            ):
+                prefix = kw.value.value
+        prefixes[node.targets[0].id] = prefix
+    return prefixes
+
+
+def _decorator_path(deco: ast.expr, prefixes: dict[str, str]) -> str | None:
+    if not isinstance(deco, ast.Call) or not isinstance(deco.func, ast.Attribute):
+        return None
+    if deco.func.attr not in ROUTE_METHODS or not deco.args:
+        return None
+    first = deco.args[0]
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+        return None
+    owner = deco.func.value
+    prefix = prefixes.get(owner.id, "") if isinstance(owner, ast.Name) else ""
+    return f"{prefix}{first.value}"
+
+
+def _route_paths(fn: RouteFn, prefixes: dict[str, str]) -> list[str]:
+    return [
+        path
+        for deco in fn.decorator_list
+        if (path := _decorator_path(deco, prefixes)) is not None
+    ]
+
+
+def _params(fn: RouteFn) -> list[ast.arg]:
+    return [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
 
 
 def _param_names(fn: RouteFn) -> set[str]:
-    args = [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
-    return {arg.arg for arg in args}
+    return {arg.arg for arg in _params(fn)}
 
 
 def _platform_gated(fn: RouteFn) -> bool:
@@ -167,13 +225,24 @@ def _check_session_rule(
     )
 
 
+def _takes_company_id(fn: RouteFn, paths: list[str]) -> bool:
+    if any("{company_id}" in path for path in paths):
+        return True
+    if any("company_id" in name for name in _param_names(fn)):
+        return True
+    annotation = " ".join(
+        ast.unparse(arg.annotation) for arg in _params(fn) if arg.annotation is not None
+    )
+    return any(
+        re.search(rf"\b{re.escape(model)}\b", annotation) is not None
+        for model in COMPANY_BODY_MODELS
+    )
+
+
 def _check_company_rule(
     fn: RouteFn, filename: str, paths: list[str], reach: set[str]
 ) -> Finding | None:
-    takes_company = "company_id" in _param_names(fn) or any(
-        "{company_id}" in path for path in paths
-    )
-    if not takes_company or reach & COMPANY_GUARDS:
+    if not _takes_company_id(fn, paths) or reach & COMPANY_GUARDS:
         return None
     return Finding(
         filename,
@@ -203,11 +272,12 @@ def _check_attachment_rule(
 def check_source(source: str, filename: str) -> list[Finding]:
     tree = ast.parse(source, filename=filename)
     callees = _callees(tree)
+    prefixes = _router_prefixes(tree)
     findings: list[Finding] = []
     for node in tree.body:
         if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             continue
-        paths = _route_paths(node)
+        paths = _route_paths(node, prefixes)
         if not paths or _platform_gated(node):
             continue
         reach = _reachable(node.name, callees)

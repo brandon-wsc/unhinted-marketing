@@ -38,6 +38,33 @@ async def list_products(company_id, user):
     await require_company_access(company_id, user, None)
 '''
 
+COMPANY_PREFIX_NO_GUARD = '''
+router = APIRouter(prefix="/companies/{company_id}/things")
+
+
+@router.get("/list")
+async def list_things():
+    return []
+'''
+
+COMPANY_ALIAS_NO_GUARD = '''
+@router.get("/things")
+async def list_things(_company_id, user):
+    return []
+'''
+
+COMPANY_BODY_NO_GUARD = '''
+@router.post("/sessions")
+async def create_session(body: CreateSessionRequest, user):
+    return {}
+'''
+
+PLAIN_BODY_ROUTE = '''
+@router.post("/messages")
+async def post_message(body: PlainRequest, user):
+    return {}
+'''
+
 ATTACHMENT_NO_GUARD = '''
 @router.get("/{attachment_id}/download")
 async def download_attachment(attachment_id, user):
@@ -104,6 +131,28 @@ def test_company_route_without_membership_check_is_flagged():
 
 def test_company_route_with_access_dependency_passes():
     assert check_source(COMPANY_WITH_ACCESS, "synthetic.py") == []
+
+
+def test_router_prefix_company_scope_is_flagged():
+    findings = check_source(COMPANY_PREFIX_NO_GUARD, "synthetic.py")
+    assert len(findings) == 1
+    assert "require_company_access" in findings[0].message
+
+
+def test_aliased_company_id_param_is_flagged():
+    findings = check_source(COMPANY_ALIAS_NO_GUARD, "synthetic.py")
+    assert len(findings) == 1
+    assert "require_company_access" in findings[0].message
+
+
+def test_body_schema_with_company_id_is_flagged():
+    findings = check_source(COMPANY_BODY_NO_GUARD, "synthetic.py")
+    assert len(findings) == 1
+    assert "require_company_access" in findings[0].message
+
+
+def test_body_schema_without_company_id_is_not_flagged():
+    assert check_source(PLAIN_BODY_ROUTE, "synthetic.py") == []
 
 
 def test_attachment_route_without_membership_check_is_flagged():
