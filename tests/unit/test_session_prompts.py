@@ -7,6 +7,8 @@ from internal.session.prompts import (
     EXECUTOR_POST,
     QUERY_GENERATOR,
     REVIEWER,
+    SESSION_AGENT,
+    THREAD_RECAP,
     TREND_SEARCH,
 )
 
@@ -55,6 +57,23 @@ def test_writer_prompts_keep_banned_term_guidance() -> None:
         assert "衝流量" in prompt
         assert "種草" in prompt
         assert "like" in prompt
+
+
+def test_session_agent_prompt_documents_native_history_layout() -> None:
+    assert "final message is the JSON state block" in SESSION_AGENT
+    assert "latest is the user's current text" in SESSION_AGENT
+    assert "thread_summary" in SESSION_AGENT
+    assert "saved to the transcript" in SESSION_AGENT
+    assert "do not repeat what you already said" in SESSION_AGENT
+
+
+def test_thread_recap_prompt_is_structured_working_memory() -> None:
+    assert "working memory" in THREAD_RECAP
+    assert "6–12 short bullet lines" in THREAD_RECAP
+    assert "newer messages override older ones" in THREAD_RECAP
+    assert "Never invent" in THREAD_RECAP
+    assert "Return the text only" in THREAD_RECAP
+    assert "no JSON" in THREAD_RECAP
 
 
 def test_reviewer_prompt_drops_lexical_list_and_keeps_semantic_craft() -> None:

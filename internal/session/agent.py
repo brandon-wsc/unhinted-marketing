@@ -350,6 +350,7 @@ async def stream_session_agent(
     user_prompt: str,
     session_id: uuid.UUID | None,
     deps: SessionAgentDeps,
+    history: Sequence[dict[str, Any]] = (),
     extra_tools: Sequence[Any] = (),
 ) -> str | None:
     """Run the main agent, fan out message.delta, return the final text."""
@@ -363,6 +364,7 @@ async def stream_session_agent(
         user_prompt=user_prompt,
         session_id=session_id,
         deps=deps,
+        history=H.to_lc_history(history),
         extra_tools=[
             research_tool(deps),
             propose_angles_tool(deps),

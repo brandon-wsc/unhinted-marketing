@@ -28,6 +28,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
+    BaseMessage,
     HumanMessage,
     SystemMessage,
 )
@@ -386,6 +387,33 @@ def chat_tools(deps: ChatDeps, extra_tools: Sequence[Any] = ()) -> list[Any]:
     )
 
 
+HISTORY_MSG_CHARS = 2000
+
+
+def to_lc_history(
+    rows: Sequence[dict[str, Any]], *, char_cap: int = HISTORY_MSG_CHARS
+) -> list[BaseMessage]:
+    """Coalesce stored transcript rows into native history starting from the first user turn."""
+    merged: list[tuple[str, str]] = []
+    for row in rows or ():
+        role = str(row.get("role") or "")
+        if role not in ("user", "assistant"):
+            continue
+        content = str(row.get("content") or "").strip()[:char_cap]
+        if not content:
+            continue
+        if merged and merged[-1][0] == role:
+            merged[-1] = (role, f"{merged[-1][1]}\n\n{content}")
+        else:
+            merged.append((role, content))
+    if merged and merged[0][0] != "user":
+        merged.pop(0)
+    return [
+        HumanMessage(content=content) if role == "user" else AIMessage(content=content)
+        for role, content in merged
+    ]
+
+
 async def _publish_deltas(
     session_id: uuid.UUID, pending: list[str], *, force: bool = False
 ) -> None:
@@ -534,6 +562,7 @@ def _estimate_prompt_and_completions(
     acc: AIMessageChunk | None,
     *,
     aborted: bool = False,
+    history: Sequence[Any] = (),
 ) -> tuple[Sequence[Any], Sequence[Any]]:
     """Prompt/completion split for the usage estimate.
 
@@ -543,9 +572,10 @@ def _estimate_prompt_and_completions(
     everything the in-flight round was sent; the merged partial ``acc``
     is its reply (ADR 0061 §2 — sent messages + merged partial).
     """
+    sent_fallback = [*history, HumanMessage(content=user_prompt)]
     if aborted:
         return (
-            [SystemMessage(content=system), *final_messages],
+            [SystemMessage(content=system), *(final_messages or sent_fallback)],
             [message_chunk_to_message(acc)] if acc is not None else [],
         )
     last_ai = _last_ai(final_messages)
@@ -555,7 +585,7 @@ def _estimate_prompt_and_completions(
             [last_ai],
         )
     return (
-        [SystemMessage(content=system), HumanMessage(content=user_prompt)],
+        [SystemMessage(content=system), *sent_fallback],
         [message_chunk_to_message(acc)] if acc is not None else [],
     )
 
@@ -636,6 +666,7 @@ async def _stream_chat_reply_lc(
     deps: ChatDeps,
     extra_tools: Sequence[Any],
     system: str = prompts.CHAT,
+    history: Sequence[Any] = (),
 ) -> str | None:
     """``create_agent`` chat loop streamed via ``stream_mode="messages"``."""
     agent = create_agent(
@@ -657,7 +688,7 @@ async def _stream_chat_reply_lc(
         user=user_prompt,
     ) as rec:
         agen = agent.astream(
-            {"messages": [HumanMessage(content=user_prompt)]},
+            {"messages": [*history, HumanMessage(content=user_prompt)]},
             stream_mode=["messages", "values"],
             config={"recursion_limit": _RECURSION_LIMIT},
         )
@@ -680,6 +711,7 @@ async def _stream_chat_reply_lc(
             prompt_messages, completions = _estimate_prompt_and_completions(
                 system, user_prompt, final_messages, acc_box[0],
                 aborted=not stream_done,
+                history=history,
             )
             _estimate_if_no_usage(
                 chat, usage, messages=prompt_messages, completion_messages=completions
