@@ -32,7 +32,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ROUTES_DIR = ROOT / "cmd" / "api" / "routes"
 
-# R0: shared guards that must keep their live membership check.
 GUARD_EXPECTATIONS: dict[str, dict[str, frozenset[str]]] = {
     "internal/session/guards.py": {
         "require_owned_session": frozenset({"user_has_org_access"}),
@@ -109,13 +108,16 @@ def _call_name(call: ast.Call) -> str | None:
 
 
 def _arg_names(arg: ast.expr) -> set[str]:
-    names = {node.id for node in ast.walk(arg) if isinstance(node, ast.Name)}
-    names |= {node.attr for node in ast.walk(arg) if isinstance(node, ast.Attribute)}
-    names |= {
-        name
-        for node in ast.walk(arg)
-        if isinstance(node, ast.Call) and (name := _call_name(node)) is not None
-    }
+    names: set[str] = set()
+    for node in ast.walk(arg):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.Call):
+            name = _call_name(node)
+            if name is not None:
+                names.add(name)
     return names
 
 
@@ -139,7 +141,6 @@ def _callees(tree: ast.Module) -> dict[str, set[str]]:
 
 
 def _reachable(handler: str, callees: dict[str, set[str]]) -> set[str]:
-    """Callees reachable from ``handler`` through same-module helpers."""
     seen: set[str] = set()
     stack = list(callees.get(handler, ()))
     while stack:
@@ -152,18 +153,15 @@ def _reachable(handler: str, callees: dict[str, set[str]]) -> set[str]:
     return seen
 
 
-def _handler_finding(fn: RouteFn, filename: str, message: str) -> Finding:
-    return Finding(filename, fn.lineno, fn.name, message)
-
-
 def _check_session_rule(
     fn: RouteFn, filename: str, paths: list[str], reach: set[str]
 ) -> Finding | None:
     if not any("{session_id}" in path for path in paths) or reach & SESSION_GUARDS:
         return None
-    return _handler_finding(
-        fn,
+    return Finding(
         filename,
+        fn.lineno,
+        fn.name,
         f"route {paths[0]!r} takes {{session_id}} but does not reach require_owned_session "
         "— sessions must re-check live org membership (ADR 0010 §6)",
     )
@@ -177,9 +175,10 @@ def _check_company_rule(
     )
     if not takes_company or reach & COMPANY_GUARDS:
         return None
-    return _handler_finding(
-        fn,
+    return Finding(
         filename,
+        fn.lineno,
+        fn.name,
         f"route {paths[0]!r} takes company_id but does not reach require_company_access / "
         "require_company_settings_editor / user_has_org_access — company scope must "
         "re-check live membership (ADR 0010 §6)",
@@ -191,9 +190,10 @@ def _check_attachment_rule(
 ) -> Finding | None:
     if not any("{attachment_id}" in path for path in paths) or reach & ATTACHMENT_GUARDS:
         return None
-    return _handler_finding(
-        fn,
+    return Finding(
         filename,
+        fn.lineno,
+        fn.name,
         f"route {paths[0]!r} takes {{attachment_id}} but does not reach "
         "user_has_org_access — attachment access must re-check live org "
         "membership (ADR 0010 §6)",
@@ -201,7 +201,6 @@ def _check_attachment_rule(
 
 
 def check_source(source: str, filename: str) -> list[Finding]:
-    """Run the route auth rules over one route module's source."""
     tree = ast.parse(source, filename=filename)
     callees = _callees(tree)
     findings: list[Finding] = []
@@ -227,7 +226,6 @@ def check_source(source: str, filename: str) -> list[Finding]:
 def check_guards(
     source: str, filename: str, expectations: dict[str, frozenset[str]]
 ) -> list[Finding]:
-    """R0: every named shared guard reaches its required live-check symbols."""
     tree = ast.parse(source, filename=filename)
     callees = _callees(tree)
     lines = {

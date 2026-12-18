@@ -68,11 +68,31 @@ async def test_member_cannot_open_teammate_session(
     assert res.status_code == 403
 
 
+async def _member_with_owned_session(
+    client: AsyncClient, db_session: AsyncSession
+) -> tuple[dict, str, dict, str]:
+    owner = await register_user(client, email=f"own-{uuid.uuid4().hex[:8]}@example.com")
+    company_id = owner["user"]["organizations"][0]["id"]
+    member = await register_user(client, email=f"mem-{uuid.uuid4().hex[:8]}@example.com")
+    await join_org(
+        db_session,
+        user_id=uuid.UUID(member["user"]["id"]),
+        company_id=uuid.UUID(company_id),
+        role="member",
+    )
+    created = await client.post(
+        "/api/sessions",
+        headers=auth_header(member["access_token"]),
+        json={"company_id": company_id},
+    )
+    assert created.status_code == 201, created.text
+    return owner, company_id, member, created.json()["id"]
+
+
 @pytest.mark.asyncio
 async def test_removed_member_loses_session_access(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Revoking org membership cuts the user's sessions on the next request."""
     from internal.tools.publish import STUB_STATUS, PublishOutcome
 
     publish_calls: list[dict] = []
@@ -83,25 +103,12 @@ async def test_removed_member_loses_session_access(
 
     monkeypatch.setattr("internal.tools.publish.publish_social_post", _spy)
 
-    owner = await register_user(client, email=f"own-{uuid.uuid4().hex[:8]}@example.com")
-    company_id = owner["user"]["organizations"][0]["id"]
+    owner, company_id, member, session_id = await _member_with_owned_session(
+        client, db_session
+    )
     owner_headers = auth_header(owner["access_token"])
-
-    member = await register_user(client, email=f"mem-{uuid.uuid4().hex[:8]}@example.com")
-    member_id = member["user"]["id"]
-    await join_org(
-        db_session,
-        user_id=uuid.UUID(member_id),
-        company_id=uuid.UUID(company_id),
-        role="member",
-    )
     member_headers = auth_header(member["access_token"])
-
-    created = await client.post(
-        "/api/sessions", headers=member_headers, json={"company_id": company_id}
-    )
-    assert created.status_code == 201, created.text
-    session_id = created.json()["id"]
+    member_id = member["user"]["id"]
 
     before = await client.get(f"/api/sessions/{session_id}/messages", headers=member_headers)
     assert before.status_code == 200, before.text
@@ -111,7 +118,6 @@ async def test_removed_member_loses_session_access(
     )
     assert removed.status_code == 204, removed.text
 
-    # Every session read/write/action path refuses on the next request.
     assert (
         await client.get(f"/api/sessions/{session_id}/messages", headers=member_headers)
     ).status_code == 403
@@ -155,7 +161,6 @@ async def test_removed_member_loses_session_access(
     ).status_code == 403
     assert publish_calls == []
 
-    # List + search drop the revoked company's sessions too.
     listed = await client.get("/api/sessions", headers=member_headers)
     assert listed.status_code == 200, listed.text
     assert session_id not in {row["id"] for row in listed.json()["sessions"]}
@@ -170,26 +175,12 @@ async def test_removed_member_loses_session_access(
 async def test_readded_member_regains_session_access(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """Membership is re-checked live, so re-joining restores access."""
-    owner = await register_user(client, email=f"own-{uuid.uuid4().hex[:8]}@example.com")
-    company_id = owner["user"]["organizations"][0]["id"]
+    owner, company_id, member, session_id = await _member_with_owned_session(
+        client, db_session
+    )
     owner_headers = auth_header(owner["access_token"])
-
-    member = await register_user(client, email=f"mem-{uuid.uuid4().hex[:8]}@example.com")
-    member_id = member["user"]["id"]
-    await join_org(
-        db_session,
-        user_id=uuid.UUID(member_id),
-        company_id=uuid.UUID(company_id),
-        role="member",
-    )
     member_headers = auth_header(member["access_token"])
-
-    created = await client.post(
-        "/api/sessions", headers=member_headers, json={"company_id": company_id}
-    )
-    assert created.status_code == 201, created.text
-    session_id = created.json()["id"]
+    member_id = member["user"]["id"]
 
     assert (
         await client.delete(

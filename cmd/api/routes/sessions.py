@@ -262,16 +262,14 @@ async def list_sessions(
     """
     if company_id is not None and not await repos.user_has_org_access(db, user.id, company_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-    # Live memberships only — sessions in a company the user was removed from
-    # stay out of the list (same rule as require_owned_session).
-    company_ids = [m.organization_id for m in user.memberships]
+    member_company_ids = [m.organization_id for m in user.memberships]
     query = (q or "").strip()
     if query:
         rows = await repos.search_user_sessions(
             db,
             user_id=user.id,
             company_id=company_id,
-            company_ids=company_ids,
+            member_company_ids=member_company_ids,
             q=query,
             limit=limit,
         )
@@ -300,7 +298,11 @@ async def list_sessions(
             ]
         )
     rows = await repos.list_user_sessions(
-        db, user_id=user.id, company_id=company_id, company_ids=company_ids, limit=limit
+        db,
+        user_id=user.id,
+        company_id=company_id,
+        member_company_ids=member_company_ids,
+        limit=limit,
     )
     return SessionListResponse(
         sessions=[

@@ -50,15 +50,11 @@ async def list_user_sessions(
     db: AsyncSession,
     *,
     user_id: uuid.UUID,
+    member_company_ids: Sequence[uuid.UUID],
     company_id: uuid.UUID | None = None,
-    company_ids: Sequence[uuid.UUID] | None = None,
     limit: int = 40,
 ) -> list[tuple[Session, str | None]]:
-    """Return sessions pinned-first then newest, with display title.
-
-    ``company_ids`` restricts to the caller's live memberships (None = no
-    membership filter, for internal/admin callers).
-    """
+    """Return sessions pinned-first then newest, with display title."""
     first_user = (
         select(SessionMessage.content)
         .where(
@@ -70,11 +66,12 @@ async def list_user_sessions(
         .correlate(Session)
         .scalar_subquery()
     )
-    stmt = select(Session, first_user).where(Session.user_id == user_id)
+    stmt = select(Session, first_user).where(
+        Session.user_id == user_id,
+        Session.company_id.in_(member_company_ids),
+    )
     if company_id is not None:
         stmt = stmt.where(Session.company_id == company_id)
-    if company_ids is not None:
-        stmt = stmt.where(Session.company_id.in_(company_ids))
     stmt = stmt.order_by(desc(Session.pinned), desc(Session.updated_at)).limit(limit)
     rows = (await db.execute(stmt)).all()
     return [(row[0], row[1]) for row in rows]
@@ -87,8 +84,8 @@ async def search_user_sessions(
     *,
     user_id: uuid.UUID,
     q: str,
+    member_company_ids: Sequence[uuid.UUID],
     company_id: uuid.UUID | None = None,
-    company_ids: Sequence[uuid.UUID] | None = None,
     limit: int = 40,
 ) -> list[tuple[Session, str | None, str | None, dict | None]]:
     """Search everything the user can see in a session (case-insensitive):
@@ -154,10 +151,9 @@ async def search_user_sessions(
         .order_by(desc(Session.updated_at))
         .limit(limit)
     )
+    stmt = stmt.where(Session.company_id.in_(member_company_ids))
     if company_id is not None:
         stmt = stmt.where(Session.company_id == company_id)
-    if company_ids is not None:
-        stmt = stmt.where(Session.company_id.in_(company_ids))
     rows = (await db.execute(stmt)).all()
     return [(row[0], row[1], row[2], row[3]) for row in rows]
 
