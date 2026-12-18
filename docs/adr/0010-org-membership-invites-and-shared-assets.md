@@ -67,6 +67,8 @@ Shared across the org: **org-scope products** and **company voice** (status quo)
 
 `require_company_access` already queries membership per request — no caching. Removing a member immediately cuts access to **company resources** (products, voice, settings, invites) on the next request. Their own sessions (rows keyed by `user_id`) still exist in the DB, but any path that requires company membership will **403**. No JWT/session-token revocation needed; refresh tokens stay user-global. This closes the STATUS hardening item "re-check org membership on session access after revoke" by making it an invariant, not a TODO.
 
+Session routes enforce the same per-request check through `require_owned_session` (`internal/session/guards.py`), which re-queries membership on `session.company_id`. `python -m scripts.check_route_auth` fails the lint job when a route carrying `{session_id}`, a company scope (router prefix or path `{company_id}`, a `company_id` parameter, or a request-body schema with `company_id`), or `{attachment_id}` does not reach a live membership guard.
+
 ### 7. Role semantics unchanged for publishing
 
 Settings write stays owner/admin (existing). **Confirm/publish stays open to all org members** for MVP — small-team marketing tool; only the session owner has that draft, and Confirm is still gated by `approval_token` per revision (ADR 0003). Revisit a publish-role gate together with K6 Approvals if real teams ask for it.

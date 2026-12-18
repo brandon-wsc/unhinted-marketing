@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -50,6 +50,7 @@ async def list_user_sessions(
     db: AsyncSession,
     *,
     user_id: uuid.UUID,
+    member_company_ids: Sequence[uuid.UUID],
     company_id: uuid.UUID | None = None,
     limit: int = 40,
 ) -> list[tuple[Session, str | None]]:
@@ -65,7 +66,10 @@ async def list_user_sessions(
         .correlate(Session)
         .scalar_subquery()
     )
-    stmt = select(Session, first_user).where(Session.user_id == user_id)
+    stmt = select(Session, first_user).where(
+        Session.user_id == user_id,
+        Session.company_id.in_(member_company_ids),
+    )
     if company_id is not None:
         stmt = stmt.where(Session.company_id == company_id)
     stmt = stmt.order_by(desc(Session.pinned), desc(Session.updated_at)).limit(limit)
@@ -80,6 +84,7 @@ async def search_user_sessions(
     *,
     user_id: uuid.UUID,
     q: str,
+    member_company_ids: Sequence[uuid.UUID],
     company_id: uuid.UUID | None = None,
     limit: int = 40,
 ) -> list[tuple[Session, str | None, str | None, dict | None]]:
@@ -146,6 +151,7 @@ async def search_user_sessions(
         .order_by(desc(Session.updated_at))
         .limit(limit)
     )
+    stmt = stmt.where(Session.company_id.in_(member_company_ids))
     if company_id is not None:
         stmt = stmt.where(Session.company_id == company_id)
     rows = (await db.execute(stmt)).all()

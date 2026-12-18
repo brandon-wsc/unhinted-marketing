@@ -126,6 +126,9 @@ jobs:
       # LLM zone may reach publish, confirm, or org-catalog commit paths.
       - name: LLM-zone commit boundary
         run: python -m scripts.check_zone_boundary
+      # Mechanizes ADR 0010 §6: id-scoped routes must reach a live org-membership guard.
+      - name: Route auth reaches live membership
+        run: python -m scripts.check_route_auth
       - name: Semgrep web api-transport boundary
         run: semgrep scan --config .semgrep/ --error web/src
 

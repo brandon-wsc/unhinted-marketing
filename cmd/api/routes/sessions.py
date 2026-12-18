@@ -262,10 +262,16 @@ async def list_sessions(
     """
     if company_id is not None and not await repos.user_has_org_access(db, user.id, company_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    member_company_ids = [m.organization_id for m in user.memberships]
     query = (q or "").strip()
     if query:
         rows = await repos.search_user_sessions(
-            db, user_id=user.id, company_id=company_id, q=query, limit=limit
+            db,
+            user_id=user.id,
+            company_id=company_id,
+            member_company_ids=member_company_ids,
+            q=query,
+            limit=limit,
         )
         return SessionListResponse(
             sessions=[
@@ -291,7 +297,13 @@ async def list_sessions(
                 for session, preview, match_content, draft_copy in rows
             ]
         )
-    rows = await repos.list_user_sessions(db, user_id=user.id, company_id=company_id, limit=limit)
+    rows = await repos.list_user_sessions(
+        db,
+        user_id=user.id,
+        company_id=company_id,
+        member_company_ids=member_company_ids,
+        limit=limit,
+    )
     return SessionListResponse(
         sessions=[
             SessionListItem(
@@ -1377,7 +1389,9 @@ async def _member_confirm_needs_approval(
     db: AsyncSession, user: User, session: Session
 ) -> bool:
     membership = await repos.get_org_membership(db, user.id, session.company_id)
-    if membership is None or membership.role != "member":
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    if membership.role != "member":
         return False
     company = await repos.get_company(db, session.company_id)
     return member_publish_requires_approval(company.profile if company else None)
