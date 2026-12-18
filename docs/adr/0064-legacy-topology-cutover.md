@@ -1,7 +1,7 @@
 # ADR 0064 — Legacy session topology cutover: delete the route_intent pipeline
 
 - **Date:** 2026-11-22
-- **Related:** [ADR 0062](./0062-session-main-agent.md) (main-agent topology — this ADR completes it); [ADR 0063](./0063-session-agent-end-replies.md); [ADR 0029](./0029-angle-persona-bundled-gate.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park)
+- **Related:** [ADR 0062](./0062-session-main-agent.md) (main-agent topology — this ADR completes it); [ADR 0077](./0077-session-context-continuity.md); [ADR 0029](./0029-angle-persona-bundled-gate.md) (angle park); [ADR 0036](./0036-image-direction-new-script.md) (image park)
 
 ## Context
 
@@ -26,7 +26,7 @@ Delete the legacy topology outright. There is one session graph again — the AD
 | `load_context`, `trend_searcher`, `product_matcher`, `brainstormer` | `propose_angles` tool (`DH.run_propose_angles`) |
 | `executor_post`, `edit_copy` | `draft_post` / `revise_draft` tools |
 | `executor_image_plan` | `plan_image` tool |
-| `chat` | `session_agent` inline reply at END |
+| `chat` | `session_agent` inline reply (persisted on every turn, ADR 0077) |
 | `IntentRoute`, `ResearchFlags` (io.py), `ROUTE_INTENT` (prompts.py) | gone — `session_agent` writes `intent` on handoff |
 
 Kept unchanged: `fast_rule_checker` (confirm intercept), `thread_recap`, `session_agent`, `angle_gate`, `grounding_check`, `reviewer`, `_reviewer_fail_bump`, `hold_locked_plan`, `executor_image_gen`, `persist_preview`, `ack_confirm`, `review_exhausted`. Both `interrupt_before` parks unchanged.

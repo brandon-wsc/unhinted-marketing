@@ -260,7 +260,7 @@ awaiting_image_ok     # bool — mirrored into sessions.state when graph is park
 | Node / tool | Type | Writes | SSE (if any) |
 |------|------|--------|--------------|
 | `fast_rule_checker` | deterministic (+ cheap semantic gate) | `research_rule_pass`, `confirm_intent`, `research.semantic_route` | — |
-| `thread_recap` | LLM (cheap, ≥8-msg gap only) | `thread_summary`, `summary_upto` | — |
+| `thread_recap` | LLM (medium, ≥12-msg gap only) | `thread_summary`, `summary_upto` | — |
 | `session_agent` | LLM agent loop | reply, `agent_next` handoff, tool state slices | `message.delta` (tokens) → `message.assistant`; `llm.failed` on provider/transport errors; `agent.progress` per tool |
 | ↳ `research` tool | LLM (cheap) + deterministic merge | `research.search_queries`, `source_signal_ids`, `signals_trusted` | `signals.updated` |
 | ↳ `propose_angles` tool | LLM (medium) | `brief`, `mode=AGENT`, `ranked_signals`, `primary_product` | `agent.progress` → `brief.updated` |
