@@ -1,0 +1,116 @@
+"""Route auth check (scripts/check_route_auth.py) — ADR 0010 §6 live membership."""
+
+from __future__ import annotations
+
+from scripts.check_route_auth import (
+    GUARD_EXPECTATIONS,
+    ROOT,
+    check_guards,
+    check_source,
+    route_files,
+)
+
+SESSION_NO_GUARD = '''
+@router.get("/{session_id}")
+async def get_session(session_id, user):
+    return {"ok": True}
+'''
+
+SESSION_VIA_HELPER = '''
+async def _require_owned_session(db, session_id, user):
+    return await require_owned_session(db, session_id, user.id)
+
+
+@router.get("/{session_id}")
+async def get_session(session_id, user):
+    await _require_owned_session(None, session_id, user)
+'''
+
+COMPANY_NO_GUARD = '''
+@router.get("/{company_id}/products")
+async def list_products(company_id, user):
+    return []
+'''
+
+COMPANY_WITH_ACCESS = '''
+@router.get("/{company_id}/products")
+async def list_products(company_id, user):
+    await require_company_access(company_id, user, None)
+'''
+
+ATTACHMENT_NO_GUARD = '''
+@router.get("/{attachment_id}/download")
+async def download_attachment(attachment_id, user):
+    return b""
+'''
+
+ADMIN_PLATFORM_ROUTE = '''
+@router.get("/sessions/{session_id}/trace")
+async def session_trace(session_id, _admin: AdminUser):
+    return {}
+'''
+
+LEGACY_OWNED_SESSION_GUARD = '''
+async def require_owned_session(db, session_id, user_id, *, company_id=None):
+    session = await repos.get_session(db, session_id)
+    if session is None or session.user_id != user_id:
+        raise SessionAccessDeniedError()
+    return session
+'''
+
+
+def test_repo_guards_pass():
+    for rel, expectations in GUARD_EXPECTATIONS.items():
+        source = (ROOT / rel).read_text(encoding="utf-8")
+        assert check_guards(source, rel, expectations) == []
+
+
+def test_owned_session_guard_without_membership_is_flagged():
+    """The pre-fix guard checked ownership only; R0 must reject that shape."""
+    findings = check_guards(
+        LEGACY_OWNED_SESSION_GUARD,
+        "internal/session/guards.py",
+        {"require_owned_session": frozenset({"user_has_org_access"})},
+    )
+    assert len(findings) == 1
+    assert "user_has_org_access" in findings[0].message
+
+
+def test_repo_routes_pass():
+    failures = []
+    for path in route_files():
+        rel = path.relative_to(ROOT).as_posix()
+        findings = check_source(path.read_text(encoding="utf-8"), rel)
+        failures.extend(f"{f.file}:{f.line} {f.handler}: {f.message}" for f in findings)
+    assert failures == []
+
+
+def test_session_route_without_guard_is_flagged():
+    findings = check_source(SESSION_NO_GUARD, "synthetic.py")
+    assert len(findings) == 1
+    assert "require_owned_session" in findings[0].message
+    assert findings[0].handler == "get_session"
+
+
+def test_session_route_with_helper_guard_passes():
+    assert check_source(SESSION_VIA_HELPER, "synthetic.py") == []
+
+
+def test_company_route_without_membership_check_is_flagged():
+    findings = check_source(COMPANY_NO_GUARD, "synthetic.py")
+    assert len(findings) == 1
+    assert "require_company_access" in findings[0].message
+
+
+def test_company_route_with_access_dependency_passes():
+    assert check_source(COMPANY_WITH_ACCESS, "synthetic.py") == []
+
+
+def test_attachment_route_without_membership_check_is_flagged():
+    findings = check_source(ATTACHMENT_NO_GUARD, "synthetic.py")
+    assert len(findings) == 1
+    assert "user_has_org_access" in findings[0].message
+
+
+def test_platform_admin_route_is_exempt():
+    assert check_source(ADMIN_PLATFORM_ROUTE, "synthetic.py") == []
