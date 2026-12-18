@@ -27,6 +27,7 @@ python -m scripts.eval_cost_from_records  # prod llm_call_records p50/p95 + ttft
 python -m scripts.check_zone_boundary   # LLM-zone commit boundary — hard boundaries 1/4/5 as a gate
 python -m scripts.check_route_auth     # live-membership guards + public-route rate limits (CI gate)
 python -m scripts.check_async_blocking # blocking sync calls inside async def are banned (CI gate)
+python -m scripts.check_outbound_http  # raw outbound HTTP clients only via guarded helpers (CI gate)
 python -m scripts.check_agents_commands # documented commands in AGENTS.md + .agents/skills/ must resolve (CI gate)
 python -m scripts.check_contract_drift <base> <head>  # contract-surface diffs need docs/adr|STATUS (CI gate)
 cd scripts/typescript_gen && npm install && npm run generate  # session TS mirrors

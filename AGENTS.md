@@ -49,6 +49,7 @@ Nested [`web/AGENTS.md`](web/AGENTS.md) and [`migrations/AGENTS.md`](migrations/
 | Live org membership on every scoped route | `check_route_auth` R0–R3 |
 | Public routes rate-limited or allowlisted | `check_route_auth` R4 + `PUBLIC_ROUTES_ALLOW` |
 | No blocking sync calls inside `async def` | `check_async_blocking` |
+| User/external outbound HTTP uses guarded helpers | `check_outbound_http` + `OUTBOUND_ALLOW` |
 | Contract surface edits carry docs | `check_contract_drift` |
 | Contract mirrors / generated TS are fresh | `check_contracts_fresh` + TS codegen diff |
 | Web HTTP goes through api modules | semgrep `.semgrep/web-boundary.yml` |
