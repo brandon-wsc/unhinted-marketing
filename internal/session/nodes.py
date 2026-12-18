@@ -392,7 +392,7 @@ async def thread_recap(state: SessionState) -> dict[str, Any]:
     )
     try:
         summary = await complete_text(
-            tier=NODE_MODEL_TIERS["thread_recap"] or ModelTier.CHEAP,
+            tier=NODE_MODEL_TIERS["thread_recap"] or ModelTier.MEDIUM,
             system=prompts.THREAD_RECAP,
             user=payload,
         )

@@ -562,7 +562,7 @@ def _estimate_prompt_and_completions(
     acc: AIMessageChunk | None,
     *,
     aborted: bool = False,
-    history: Sequence[Any] = (),
+    history: Sequence[BaseMessage] = (),
 ) -> tuple[Sequence[Any], Sequence[Any]]:
     """Prompt/completion split for the usage estimate.
 
@@ -666,7 +666,7 @@ async def _stream_chat_reply_lc(
     deps: ChatDeps,
     extra_tools: Sequence[Any],
     system: str = prompts.CHAT,
-    history: Sequence[Any] = (),
+    history: Sequence[BaseMessage] = (),
 ) -> str | None:
     """``create_agent`` chat loop streamed via ``stream_mode="messages"``."""
     agent = create_agent(
