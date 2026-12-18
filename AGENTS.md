@@ -40,6 +40,23 @@ Nested [`web/AGENTS.md`](web/AGENTS.md) and [`migrations/AGENTS.md`](migrations/
 5. **Graph scope** — LangGraph = session LLM zone. Preview persist / confirm are outside LLM publish.
 6. **Stop ≠ blind resume** — Parked image OK resumes only via `POST /resume-image` ([ADR 0004](docs/adr/0004-stop-discard-and-image-resume.md)). Parked angle pick resumes via `POST /choose-angle` or a typed `POST /messages` ([ADR 0029](docs/adr/0029-angle-persona-bundled-gate.md)); Stop discards a parked turn, but Stop mid-resume / mid choose-angle re-parks. In-flight Send queues locally (max 3) and holds while the angle park is up ([ADR 0016](docs/adr/0016-queue-send-while-turn-in-flight.md)); in-flight empty Enter with a non-empty queue interrupts (`POST /stop` `mode: "interrupt"` — turn kept) then drains ([ADR 0035](docs/adr/0035-queue-then-interrupt.md)). Image-park explicit Send revises and re-parks — a direction change writes a new script + plan; a caption-only edit keeps the locked plan. It must not Stop and must not blind-resume ([ADR 0036](docs/adr/0036-image-direction-new-script.md)). Chat/JSON LLM calls stream + `aclose` on cancel (best-effort upstream abort).
 
+## Enforced rails (rule → gate)
+
+| Rule | Enforced by |
+|------|-------------|
+| Confirm ≠ chat; publish only via HTTP Confirm | `check_zone_boundary` (R4 bans `PublishSocialPost*` in the zone); semgrep keeps `/confirm` inside `features/session/api.ts`; confirm tests |
+| Org catalog ≠ chat; graph scope | `check_zone_boundary` R1–R3 |
+| Live org membership on every scoped route | `check_route_auth` R0–R3 |
+| Public routes rate-limited or allowlisted | `check_route_auth` R4 + `PUBLIC_ROUTES_ALLOW` |
+| No blocking sync calls inside `async def` | `check_async_blocking` |
+| User/external outbound HTTP uses guarded helpers | `check_outbound_http` + `OUTBOUND_ALLOW` |
+| Contract surface edits carry docs | `check_contract_drift` |
+| Contract mirrors / generated TS are fresh | `check_contracts_fresh` + TS codegen diff |
+| Web HTTP goes through api modules | semgrep `.semgrep/web-boundary.yml` |
+| Agent doc commands resolve | `check_agents_commands` |
+| PR titles/branches, dependency audit, secrets | CI `conventions`, `deps`, `secrets` jobs |
+| No narrating comments; two-axis review | local `pr-gate` hook stamps (`comment-sicko`, `code-review`) — not CI-enforced |
+
 ## Before changing behavior
 
 1. Check whether an ADR or STATUS Decision already locks the behavior.

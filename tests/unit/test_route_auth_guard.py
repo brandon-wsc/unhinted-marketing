@@ -12,7 +12,7 @@ from scripts.check_route_auth import (
 
 SESSION_NO_GUARD = '''
 @router.get("/{session_id}")
-async def get_session(session_id, user):
+async def get_session(session_id, user=Depends(get_current_user)):
     return {"ok": True}
 '''
 
@@ -22,19 +22,19 @@ async def _require_owned_session(db, session_id, user):
 
 
 @router.get("/{session_id}")
-async def get_session(session_id, user):
+async def get_session(session_id, user=Depends(get_current_user)):
     await _require_owned_session(None, session_id, user)
 '''
 
 COMPANY_NO_GUARD = '''
 @router.get("/{company_id}/products")
-async def list_products(company_id, user):
+async def list_products(company_id, user=Depends(get_current_user)):
     return []
 '''
 
 COMPANY_WITH_ACCESS = '''
 @router.get("/{company_id}/products")
-async def list_products(company_id, user):
+async def list_products(company_id, user=Depends(get_current_user)):
     await require_company_access(company_id, user, None)
 '''
 
@@ -43,31 +43,31 @@ router = APIRouter(prefix="/companies/{company_id}/things")
 
 
 @router.get("/list")
-async def list_things():
+async def list_things(user=Depends(get_current_user)):
     return []
 '''
 
 COMPANY_ALIAS_NO_GUARD = '''
 @router.get("/things")
-async def list_things(_company_id, user):
+async def list_things(_company_id, user=Depends(get_current_user)):
     return []
 '''
 
 COMPANY_BODY_NO_GUARD = '''
 @router.post("/sessions")
-async def create_session(body: CreateSessionRequest, user):
+async def create_session(body: CreateSessionRequest, user=Depends(get_current_user)):
     return {}
 '''
 
 PLAIN_BODY_ROUTE = '''
 @router.post("/messages")
-async def post_message(body: PlainRequest, user):
+async def post_message(body: PlainRequest, user=Depends(get_current_user)):
     return {}
 '''
 
 ATTACHMENT_NO_GUARD = '''
 @router.get("/{attachment_id}/download")
-async def download_attachment(attachment_id, user):
+async def download_attachment(attachment_id, user=Depends(get_current_user)):
     return b""
 '''
 
@@ -162,3 +162,50 @@ def test_attachment_route_without_membership_check_is_flagged():
 
 def test_platform_admin_route_is_exempt():
     assert check_source(ADMIN_PLATFORM_ROUTE, "synthetic.py") == []
+
+
+PUBLIC_NO_RATE_LIMIT = '''
+@router.post("/verify-email")
+async def verify_email(body: VerifyEmailRequest, db=Depends(get_db)):
+    return {}
+'''
+
+PUBLIC_RATE_LIMITED = '''
+@router.post("/verify-email")
+async def verify_email(request, db=Depends(get_db)):
+    await enforce_auth_rate_limit(request, bucket="verify_email")
+    return {}
+'''
+
+ALLOWLISTED_LOGOUT = '''
+@router.post("/logout")
+async def logout(db=Depends(get_db)):
+    return {}
+'''
+
+PLATFORM_ALIAS_ROUTE = '''
+AdminRead = Annotated[User, Depends(require_platform_level(PlatformLevel.ADMIN))]
+
+
+@router.get("/instance/settings")
+async def get_instance_settings(_admin: AdminRead, db=Depends(get_db)):
+    return {}
+'''
+
+
+def test_public_route_without_rate_limit_is_flagged():
+    findings = check_source(PUBLIC_NO_RATE_LIMIT, "synthetic.py")
+    assert len(findings) == 1
+    assert "enforce_auth_rate_limit" in findings[0].message
+
+
+def test_public_route_with_rate_limit_passes():
+    assert check_source(PUBLIC_RATE_LIMITED, "synthetic.py") == []
+
+
+def test_allowlisted_public_route_passes():
+    assert check_source(ALLOWLISTED_LOGOUT, "cmd/api/routes/auth.py") == []
+
+
+def test_platform_alias_route_is_exempt_from_public_rule():
+    assert check_source(PLATFORM_ALIAS_ROUTE, "synthetic.py") == []
