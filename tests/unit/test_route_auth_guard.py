@@ -93,7 +93,6 @@ def test_repo_guards_pass():
 
 
 def test_owned_session_guard_without_membership_is_flagged():
-    """The pre-fix guard checked ownership only; R0 must reject that shape."""
     findings = check_guards(
         LEGACY_OWNED_SESSION_GUARD,
         "internal/session/guards.py",

@@ -147,8 +147,7 @@ def _param_names(fn: RouteFn) -> set[str]:
 
 
 def _platform_gated(fn: RouteFn) -> bool:
-    args = [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
-    for arg in args:
+    for arg in _params(fn):
         if arg.annotation is None:
             continue
         text = ast.unparse(arg.annotation)
