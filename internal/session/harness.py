@@ -28,7 +28,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
-    BaseMessage,
+    AnyMessage,
     HumanMessage,
     SystemMessage,
 )
@@ -392,7 +392,7 @@ HISTORY_MSG_CHARS = 2000
 
 def to_lc_history(
     rows: Sequence[dict[str, Any]], *, char_cap: int = HISTORY_MSG_CHARS
-) -> list[BaseMessage]:
+) -> list[AnyMessage]:
     """Coalesce stored transcript rows into native history starting from the first user turn."""
     merged: list[tuple[str, str]] = []
     for row in rows or ():
@@ -562,7 +562,7 @@ def _estimate_prompt_and_completions(
     acc: AIMessageChunk | None,
     *,
     aborted: bool = False,
-    history: Sequence[BaseMessage] = (),
+    history: Sequence[AnyMessage] = (),
 ) -> tuple[Sequence[Any], Sequence[Any]]:
     """Prompt/completion split for the usage estimate.
 
@@ -666,7 +666,7 @@ async def _stream_chat_reply_lc(
     deps: ChatDeps,
     extra_tools: Sequence[Any],
     system: str = prompts.CHAT,
-    history: Sequence[BaseMessage] = (),
+    history: Sequence[AnyMessage] = (),
 ) -> str | None:
     """``create_agent`` chat loop streamed via ``stream_mode="messages"``."""
     agent = create_agent(
