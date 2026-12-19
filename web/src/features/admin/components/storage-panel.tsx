@@ -128,9 +128,7 @@ export function StoragePanel() {
           const cfg = await apiGetStorageConfig(accessToken);
           applyConfig(cfg);
           if (!shouldPoll(cfg.migration?.state)) stopPolling();
-        } catch {
-          // Keep polling through transient errors.
-        }
+        } catch {}
       },
       { intervalMs: STORAGE_POLL_MS },
     );
