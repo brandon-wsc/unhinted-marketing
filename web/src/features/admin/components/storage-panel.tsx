@@ -34,10 +34,6 @@ import { useFlash } from "@/hooks/use-flash";
 import { usePolling } from "@/hooks/use-polling";
 import { mapApiError } from "@/lib/map-api-error";
 
-type StoragePanelProps = {
-  companyId: string;
-};
-
 type FormState = {
   bucket: string;
   endpoint_url: string;
@@ -103,7 +99,7 @@ function shouldPoll(state: StorageMigrationState | undefined): boolean {
   return Boolean(state && LOCKED_STATES.has(state));
 }
 
-export function StoragePanel({ companyId }: StoragePanelProps) {
+export function StoragePanel() {
   const { t } = useTranslation();
   const { accessToken } = useAuth();
   const [busy, setBusy] = useState(false);
@@ -120,16 +116,16 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
   }, []);
 
   const load = useCallback(async () => {
-    const cfg = await apiGetStorageConfig(accessToken, companyId);
+    const cfg = await apiGetStorageConfig(accessToken);
     applyConfig(cfg);
     return cfg;
-  }, [accessToken, applyConfig, companyId]);
+  }, [accessToken, applyConfig]);
 
   const startPolling = useCallback(() => {
     startPoll(
       async () => {
         try {
-          const cfg = await apiGetStorageConfig(accessToken, companyId);
+          const cfg = await apiGetStorageConfig(accessToken);
           applyConfig(cfg);
           if (!shouldPoll(cfg.migration?.state)) stopPolling();
         } catch {
@@ -138,7 +134,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
       },
       { intervalMs: STORAGE_POLL_MS },
     );
-  }, [accessToken, applyConfig, companyId, startPoll, stopPolling]);
+  }, [accessToken, applyConfig, startPoll, stopPolling]);
 
   const { loading, error, setError } = useAsyncData(
     load,
@@ -152,8 +148,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     },
   );
 
-  // Stop polling when leaving the panel or switching company.
-  useEffect(() => () => stopPolling(), [stopPolling, companyId]);
+  useEffect(() => () => stopPolling(), [stopPolling]);
 
   const migration = config?.migration ?? null;
   const state = migration?.state;
@@ -181,7 +176,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     setError(null);
     setFlash(null);
     try {
-      const cfg = await apiPutStorageConfig(accessToken, companyId, updateBody(form));
+      const cfg = await apiPutStorageConfig(accessToken, updateBody(form));
       applyConfig(cfg);
       setFlash("saved");
     } catch (err) {
@@ -199,7 +194,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     setError(null);
     setFlash(null);
     try {
-      const result = await apiTestStorageConnection(accessToken, companyId, updateBody(form));
+      const result = await apiTestStorageConnection(accessToken, updateBody(form));
       if (result.ok) {
         setFlash("tested");
       } else {
@@ -219,7 +214,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     setError(null);
     setFlash(null);
     try {
-      await apiStartStorageMigration(accessToken, companyId);
+      await apiStartStorageMigration(accessToken);
       const cfg = await load();
       if (shouldPoll(cfg.migration?.state)) startPolling();
     } catch (err) {
@@ -236,7 +231,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     setBusy(true);
     setError(null);
     try {
-      await apiFlipStorageMigration(accessToken, companyId, migration.id);
+      await apiFlipStorageMigration(accessToken, migration.id);
       setFlipOpen(false);
       const cfg = await load();
       if (shouldPoll(cfg.migration?.state)) startPolling();
@@ -254,7 +249,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     setBusy(true);
     setError(null);
     try {
-      await apiRollbackStorageMigration(accessToken, companyId, migration.id);
+      await apiRollbackStorageMigration(accessToken, migration.id);
       await load();
     } catch (err) {
       setError(
@@ -270,7 +265,7 @@ export function StoragePanel({ companyId }: StoragePanelProps) {
     setBusy(true);
     setError(null);
     try {
-      await apiCleanStorageMigration(accessToken, companyId, migration.id);
+      await apiCleanStorageMigration(accessToken, migration.id);
       setCleanOpen(false);
       const cfg = await load();
       if (shouldPoll(cfg.migration?.state)) startPolling();

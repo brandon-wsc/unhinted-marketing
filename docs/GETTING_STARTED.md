@@ -143,10 +143,10 @@ All public JSON/SSE routes are under `/api` ([ADR 0006](./adr/0006-api-path-pref
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/media/{key}` | Unauthenticated stream of a local-store object (path traversal rejected). S3-backed objects are fetched from the public/CDN URL instead |
-| GET / PUT | `/api/companies/{id}/storage/config` | Active media backend (editor). Secret last4 only |
-| POST | `/api/companies/{id}/storage/test` | Probe S3 without saving |
-| POST / GET | `/api/companies/{id}/storage/migrations` · `/migrations/current` | Start migrate; poll progress |
-| POST | `/api/companies/{id}/storage/migrations/{id}/flip` · `/rollback` · `/clean` | Human gates |
+| GET / PUT | `/api/instance/storage/config` | Active media backend (GET platform admin; PUT system admin). Secret last4 only |
+| POST | `/api/instance/storage/test` | Probe S3 without saving (system admin) |
+| POST / GET | `/api/instance/storage/migrations` · `/migrations/current` | Start migrate (system admin); poll progress |
+| POST | `/api/instance/storage/migrations/{id}/flip` · `/rollback` · `/clean` | Human gates (system admin) |
 
 Full auth and session specs: [ROADMAP.md](./ROADMAP.md); what’s shipped: [STATUS.md](./STATUS.md). Agent SSOT map: [AGENTS.md](../AGENTS.md). Refresh OpenAPI / JSON Schema mirrors: `python -m scripts.export_contracts`; regenerate FE session TS mirrors: `cd scripts/typescript_gen && npm install && npm run generate`.
 

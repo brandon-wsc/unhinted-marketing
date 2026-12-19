@@ -965,30 +965,21 @@ export type StorageTestResult = {
   error: string | null;
 };
 
-function storagePath(companyId: string, suffix = "") {
-  return `${API_BASE}/companies/${companyId}/storage${suffix}`;
+function storagePath(suffix = "") {
+  return `${API_BASE}/instance/storage${suffix}`;
 }
 
-export async function apiGetStorageConfig(
-  accessToken: string | null,
-  companyId: string,
-): Promise<StorageConfig> {
-  return apiJson<StorageConfig>(
-    accessToken,
-    storagePath(companyId, "/config"),
-    undefined,
-    statusErrorMapper,
-  );
+export async function apiGetStorageConfig(accessToken: string | null): Promise<StorageConfig> {
+  return apiJson<StorageConfig>(accessToken, storagePath("/config"), undefined, statusErrorMapper);
 }
 
 export async function apiPutStorageConfig(
   accessToken: string | null,
-  companyId: string,
   body: StorageConfigUpdate,
 ): Promise<StorageConfig> {
   return apiJson<StorageConfig>(
     accessToken,
-    storagePath(companyId, "/config"),
+    storagePath("/config"),
     { method: "PUT", json: body },
     statusErrorMapper,
   );
@@ -996,12 +987,11 @@ export async function apiPutStorageConfig(
 
 export async function apiTestStorageConnection(
   accessToken: string | null,
-  companyId: string,
   body: StorageConfigUpdate,
 ): Promise<StorageTestResult> {
   return apiJson<StorageTestResult>(
     accessToken,
-    storagePath(companyId, "/test"),
+    storagePath("/test"),
     { method: "POST", json: body },
     statusErrorMapper,
   );
@@ -1009,11 +999,10 @@ export async function apiTestStorageConnection(
 
 export async function apiStartStorageMigration(
   accessToken: string | null,
-  companyId: string,
 ): Promise<StorageMigration> {
   return apiJson<StorageMigration>(
     accessToken,
-    storagePath(companyId, "/migrations"),
+    storagePath("/migrations"),
     { method: "POST" },
     statusErrorMapper,
   );
@@ -1021,12 +1010,11 @@ export async function apiStartStorageMigration(
 
 export async function apiFlipStorageMigration(
   accessToken: string | null,
-  companyId: string,
   migrationId: string,
 ): Promise<StorageMigration> {
   return apiJson<StorageMigration>(
     accessToken,
-    storagePath(companyId, `/migrations/${migrationId}/flip`),
+    storagePath(`/migrations/${migrationId}/flip`),
     { method: "POST" },
     statusErrorMapper,
   );
@@ -1034,12 +1022,11 @@ export async function apiFlipStorageMigration(
 
 export async function apiRollbackStorageMigration(
   accessToken: string | null,
-  companyId: string,
   migrationId: string,
 ): Promise<StorageMigration> {
   return apiJson<StorageMigration>(
     accessToken,
-    storagePath(companyId, `/migrations/${migrationId}/rollback`),
+    storagePath(`/migrations/${migrationId}/rollback`),
     { method: "POST" },
     statusErrorMapper,
   );
@@ -1047,12 +1034,11 @@ export async function apiRollbackStorageMigration(
 
 export async function apiCleanStorageMigration(
   accessToken: string | null,
-  companyId: string,
   migrationId: string,
 ): Promise<StorageMigration> {
   return apiJson<StorageMigration>(
     accessToken,
-    storagePath(companyId, `/migrations/${migrationId}/clean`),
+    storagePath(`/migrations/${migrationId}/clean`),
     { method: "POST" },
     statusErrorMapper,
   );

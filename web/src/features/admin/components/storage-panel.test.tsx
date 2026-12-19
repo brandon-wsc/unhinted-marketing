@@ -2,16 +2,16 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  formatStorageBytes,
+  STORAGE_POLL_MS,
+  StoragePanel,
+} from "@/features/admin/components/storage-panel";
 import type {
   StorageConfig,
   StorageMigration,
   StorageMigrationState,
 } from "@/features/company-settings/api";
-import {
-  formatStorageBytes,
-  STORAGE_POLL_MS,
-  StoragePanel,
-} from "@/features/company-settings/components/storage-panel";
 
 const { api } = vi.hoisted(() => ({
   api: {
@@ -80,7 +80,7 @@ function localConfig(extra: Partial<StorageConfig> = {}): StorageConfig {
 function renderPanel() {
   return render(
     <MemoryRouter>
-      <StoragePanel companyId="c1" />
+      <StoragePanel />
     </MemoryRouter>,
   );
 }
@@ -132,11 +132,10 @@ describe("StoragePanel", () => {
     await waitFor(() => {
       expect(api.apiPutStorageConfig).toHaveBeenCalledWith(
         "tok",
-        "c1",
         expect.objectContaining({ bucket: "media" }),
       );
     });
-    expect(api.apiPutStorageConfig.mock.calls[0][2]).not.toHaveProperty("secret_key");
+    expect(api.apiPutStorageConfig.mock.calls[0][1]).not.toHaveProperty("secret_key");
   });
 
   it("disables Start until object storage can migrate", async () => {
@@ -163,7 +162,7 @@ describe("StoragePanel", () => {
     });
     await user.click(screen.getByRole("button", { name: "settings.storage.start" }));
     await waitFor(() => {
-      expect(api.apiStartStorageMigration).toHaveBeenCalledWith("tok", "c1");
+      expect(api.apiStartStorageMigration).toHaveBeenCalledWith("tok");
     });
     await waitFor(() => {
       expect(screen.getByText("settings.storage.copyingTitle")).toBeInTheDocument();
@@ -224,7 +223,7 @@ describe("StoragePanel", () => {
     expect(within(dialog).getByText("settings.storage.flipTitle")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "settings.storage.flip" }));
     await waitFor(() => {
-      expect(api.apiFlipStorageMigration).toHaveBeenCalledWith("tok", "c1", "m1");
+      expect(api.apiFlipStorageMigration).toHaveBeenCalledWith("tok", "m1");
     });
     await waitFor(() => {
       expect(screen.getByText("settings.storage.graceHint")).toBeInTheDocument();
@@ -248,7 +247,7 @@ describe("StoragePanel", () => {
     });
     await user.click(screen.getByRole("button", { name: "settings.storage.rollback" }));
     await waitFor(() => {
-      expect(api.apiRollbackStorageMigration).toHaveBeenCalledWith("tok", "c1", "m1");
+      expect(api.apiRollbackStorageMigration).toHaveBeenCalledWith("tok", "m1");
     });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
@@ -278,7 +277,7 @@ describe("StoragePanel", () => {
     expect(within(dialog).getByText("settings.storage.cleanTitle")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "settings.storage.clean" }));
     await waitFor(() => {
-      expect(api.apiCleanStorageMigration).toHaveBeenCalledWith("tok", "c1", "m1");
+      expect(api.apiCleanStorageMigration).toHaveBeenCalledWith("tok", "m1");
     });
     await waitFor(() => {
       expect(screen.getByText("settings.storage.doneHint")).toBeInTheDocument();

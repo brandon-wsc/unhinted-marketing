@@ -519,8 +519,7 @@
       "knowledge-sources": "知識來源",
       "approvals": "審批",
       "models": "模型",
-      "instagram": "Instagram",
-      "storage": "儲存"
+      "instagram": "Instagram"
     },
     "noCompany": {
       "title": "未有公司",
@@ -1099,7 +1098,8 @@
       "steps": "Node steps",
       "research": "Research",
       "trace": "Session Trace",
-      "instance": "Instance"
+      "instance": "Instance",
+      "storage": "儲存"
     },
     "filters": {
       "node": "節點",

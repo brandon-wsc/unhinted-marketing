@@ -519,8 +519,7 @@
       "knowledge-sources": "Knowledge Sources",
       "approvals": "Approvals",
       "models": "Models",
-      "instagram": "Instagram",
-      "storage": "Storage"
+      "instagram": "Instagram"
     },
     "noCompany": {
       "title": "No company yet",
@@ -1099,7 +1098,8 @@
       "steps": "Node steps",
       "research": "Research",
       "trace": "Session Trace",
-      "instance": "Instance"
+      "instance": "Instance",
+      "storage": "Storage"
     },
     "filters": {
       "node": "Node",

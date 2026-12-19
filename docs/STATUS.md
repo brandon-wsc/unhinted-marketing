@@ -60,7 +60,7 @@ This document summarizes **what exists today** vs the [ROADMAP](./ROADMAP.md). F
 - **Postgres stores the object key** — `preview_images.url` / `preview_drafts.image_url` hold `sessions/{id}/r{revision}-{hex}.{ext}` (or leftover provider/`placeholder://` URLs). HTTP/SSE emit a fetchable `url` via `resolve_stored_url` (local: relative `/api/media/{key}`). Confirm / Instagram Graph use `resolve_external_url` (prefixes `WEB_BASE_URL`). Unauthenticated `GET /api/media/{key}` streams local files
 - **Always persist real bytes** — uploads and `data:` generation results always write the store; `placeholder` / no-credentials stay mock URLs (not a storage fallback)
 - **Eager GC on session delete** — after commit, refcount keys against remaining preview rows (forks share URLs; [ADR 0017](./adr/0017-session-fork.md)); refcount-zero keys deleted best-effort. No sweeper. Signed/private URLs stay hardening
-- **Portal local→S3 migrate** — editor HTTP under `/api/companies/{id}/storage` + `/settings?tab=storage`; dual-write so reads/writes never block; human flip gate; rollback free until local cleanup
+- **System-admin local→S3 migrate** — platform admin HTTP under `/api/instance/storage` + `/system?tab=storage`; dual-write so reads/writes never block; human flip gate; rollback free until local cleanup
 
 **Decision (2026-09-10) — DB-backed storage config + portal local→S3 migration:** → [ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md). Dual-write from migrate start until cleanup; leased in-process copy; `ready_to_flip` is a human gate. Deployment-wide flip (schema has unused `company_id` for a later per-company bucket ADR).
 
@@ -435,7 +435,7 @@ Backend session loop is **UI-ready**. Graph contract locked in [ROADMAP.md](./RO
 ### Backend (`cmd/api`)
 
 - **Health:** `GET /api/health` → `{"status":"ok"}`
-- **Media:** `GET /api/media/{key}` — unauthenticated local-store stream; S3 objects use the public/CDN URL ([ADR 0024](./adr/0024-media-storage-local-and-s3.md)). Editor `GET/PUT /api/companies/{id}/storage/config` + migrate/flip/rollback/clean ([ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md))
+- **Media:** `GET /api/media/{key}` — unauthenticated local-store stream; S3 objects use the public/CDN URL ([ADR 0024](./adr/0024-media-storage-local-and-s3.md)). Platform admin `GET/PUT /api/instance/storage/config` + migrate/flip/rollback/clean ([ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md))
 - **Auth:** Full email/password flow with JWT access token (15 min) + refresh token (7 days, httpOnly cookie on `/api/auth`)
 - **Signals:** `GET /api/signals/top` — latest HK market signals from PostgreSQL
 - **Questions:** `GET /api/companies/{id}/recommended-questions` — 200 cache / 202 generating (ADR 0018 fill); `POST …/refresh` failed-empty retry (CLI `--force` / scheduler for routine fill)

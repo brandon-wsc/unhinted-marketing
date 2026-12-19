@@ -9,14 +9,21 @@ import { LlmCallRecords } from "@/features/admin/components/llm-call-records";
 import { NodeStepsPanel } from "@/features/admin/components/node-steps";
 import { ResearchPanel } from "@/features/admin/components/research-panel";
 import { SessionTracePanel } from "@/features/admin/components/session-trace";
-import { isAdmin } from "@/lib/platform-level";
+import { StoragePanel } from "@/features/admin/components/storage-panel";
+import { isAdmin, isSuperAdmin } from "@/lib/platform-level";
 
-type SystemTab = "llm" | "steps" | "trace" | "research" | "instance";
+type SystemTab = "llm" | "steps" | "trace" | "research" | "instance" | "storage";
 
 const TAB_SCROLL_CLASS = "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]";
 
 function parseTab(raw: string | null): SystemTab {
-  if (raw === "steps" || raw === "trace" || raw === "research" || raw === "instance") {
+  if (
+    raw === "steps" ||
+    raw === "trace" ||
+    raw === "research" ||
+    raw === "instance" ||
+    raw === "storage"
+  ) {
     return raw;
   }
   return "llm";
@@ -74,12 +81,15 @@ export function SystemPage() {
     );
   }
 
+  const superAdmin = isSuperAdmin(user.platform_level);
+  const activeTab = tab === "storage" && !superAdmin ? "llm" : tab;
+
   return (
     <AppShell mainClassName="overflow-hidden">
       <div className="mx-auto flex h-full w-full max-w-7xl flex-col px-4 py-6 sm:px-6">
         <h1 className="mb-4 shrink-0 text-lg font-semibold text-foreground">{t("system.title")}</h1>
         <Tabs
-          value={tab}
+          value={activeTab}
           onValueChange={(value) => setTab(parseTab(value))}
           className="flex min-h-0 flex-1 flex-col"
         >
@@ -89,6 +99,7 @@ export function SystemPage() {
             <TabsTrigger value="research">{t("admin.tabs.research")}</TabsTrigger>
             <TabsTrigger value="trace">{t("admin.tabs.trace")}</TabsTrigger>
             <TabsTrigger value="instance">{t("admin.tabs.instance")}</TabsTrigger>
+            {superAdmin && <TabsTrigger value="storage">{t("admin.tabs.storage")}</TabsTrigger>}
           </TabsList>
           <TabsContent value="llm" className={TAB_SCROLL_CLASS}>
             <LlmCallRecords
@@ -119,6 +130,11 @@ export function SystemPage() {
           <TabsContent value="instance" className={TAB_SCROLL_CLASS}>
             <InstancePanel />
           </TabsContent>
+          {superAdmin && (
+            <TabsContent value="storage" className={TAB_SCROLL_CLASS}>
+              <StoragePanel />
+            </TabsContent>
+          )}
         </Tabs>
       </div>
     </AppShell>

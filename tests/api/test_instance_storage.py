@@ -1,4 +1,4 @@
-"""Company storage config + local→S3 migrate HTTP API (ADR 0025)."""
+"""Deployment storage config + local→S3 migrate HTTP API (ADR 0025)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from internal.config import settings
 from internal.media import storage as S
 from internal.media.config import load_snapshot, reset_snapshot_cache
 from internal.memory import repos
-from tests.api.helpers import auth_header, join_org, register_user
+from tests.api.helpers import auth_header, register_user
 
 SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 KEY = "sessions/abc/r1-abcd1234.png"
@@ -51,8 +51,7 @@ class FakeS3:
         self.objects.pop(kwargs["Key"], None)
 
 
-def _base(company_id: str) -> str:
-    return f"/api/companies/{company_id}/storage"
+BASE = "/api/instance/storage"
 
 
 def _assert_no_secret(payload: Any) -> None:
@@ -76,37 +75,50 @@ def fake_s3(monkeypatch: pytest.MonkeyPatch) -> FakeS3:
 
 @pytest.mark.asyncio
 async def test_storage_unauthenticated(client: AsyncClient) -> None:
-    res = await client.get(f"/api/companies/{uuid.uuid4()}/storage/config")
+    res = await client.get(f"{BASE}/config")
     assert res.status_code == 401
 
 
 @pytest.mark.asyncio
-async def test_storage_member_forbidden(
-    client: AsyncClient, db_session: AsyncSession
-) -> None:
+async def test_storage_company_owner_forbidden(client: AsyncClient) -> None:
     owner = await register_user(client, email=f"own-{uuid.uuid4().hex[:8]}@example.com")
-    company_id = owner["user"]["organizations"][0]["id"]
-    member = await register_user(client, email=f"mem-{uuid.uuid4().hex[:8]}@example.com")
-    await join_org(
-        db_session,
-        user_id=uuid.UUID(member["user"]["id"]),
-        company_id=uuid.UUID(company_id),
-        role="member",
+    headers = auth_header(owner["access_token"])
+    assert (await client.get(f"{BASE}/config", headers=headers)).status_code == 403
+    put = await client.put(
+        f"{BASE}/config",
+        headers=headers,
+        json={"bucket": "unhinted-media", "secret_key": SECRET},
     )
-    res = await client.get(
-        f"{_base(company_id)}/config",
-        headers=auth_header(member["access_token"]),
+    assert put.status_code == 403
+    test = await client.post(
+        f"{BASE}/test",
+        headers=headers,
+        json={"bucket": "unhinted-media", "endpoint_url": "https://s3.example.test"},
     )
-    assert res.status_code == 403
+    assert test.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_storage_platform_admin_read_only(client: AsyncClient) -> None:
+    admin = await register_user(client, platform_level=6)
+    headers = auth_header(admin["access_token"])
+    got = await client.get(f"{BASE}/config", headers=headers)
+    assert got.status_code == 200
+    put = await client.put(
+        f"{BASE}/config",
+        headers=headers,
+        json={"bucket": "unhinted-media", "secret_key": SECRET},
+    )
+    assert put.status_code == 403
 
 
 @pytest.mark.asyncio
 async def test_put_config_never_leaks_secret(client: AsyncClient, fake_s3: FakeS3) -> None:
-    data = await register_user(client)
+    data = await register_user(client, platform_level=9)
     headers = auth_header(data["access_token"])
     company_id = data["user"]["organizations"][0]["id"]
     put = await client.put(
-        f"{_base(company_id)}/config",
+        f"{BASE}/config",
         headers=headers,
         json={
             "bucket": "unhinted-media",
@@ -124,13 +136,13 @@ async def test_put_config_never_leaks_secret(client: AsyncClient, fake_s3: FakeS
     assert body["secret_last4"] == SECRET[-4:]
     assert body["can_migrate"] is True
 
-    got = await client.get(f"{_base(company_id)}/config", headers=headers)
+    got = await client.get(f"{BASE}/config", headers=headers)
     assert got.status_code == 200
     _assert_no_secret(got.json())
     assert got.json()["secret_last4"] == SECRET[-4:]
 
     again = await client.put(
-        f"{_base(company_id)}/config",
+        f"{BASE}/config",
         headers=headers,
         json={
             "bucket": "unhinted-media-2",
@@ -147,11 +159,11 @@ async def test_put_config_never_leaks_secret(client: AsyncClient, fake_s3: FakeS
 
 @pytest.mark.asyncio
 async def test_test_connection_ok(client: AsyncClient, fake_s3: FakeS3) -> None:
-    data = await register_user(client)
+    data = await register_user(client, platform_level=9)
     headers = auth_header(data["access_token"])
     company_id = data["user"]["organizations"][0]["id"]
     res = await client.post(
-        f"{_base(company_id)}/test",
+        f"{BASE}/test",
         headers=headers,
         json={
             "bucket": "unhinted-media",
@@ -171,13 +183,13 @@ async def test_migrate_copy_flip_rollback_clean(
     db_session: AsyncSession,
     fake_s3: FakeS3,
 ) -> None:
-    data = await register_user(client)
+    data = await register_user(client, platform_level=9)
     headers = auth_header(data["access_token"])
     company_id = data["user"]["organizations"][0]["id"]
     user_id = uuid.UUID(data["user"]["id"])
 
     saved = await client.put(
-        f"{_base(company_id)}/config",
+        f"{BASE}/config",
         headers=headers,
         json={
             "bucket": "unhinted-media",
@@ -206,13 +218,13 @@ async def test_migrate_copy_flip_rollback_clean(
     )
     await db_session.commit()
 
-    started = await client.post(f"{_base(company_id)}/migrations", headers=headers)
+    started = await client.post(f"{BASE}/migrations", headers=headers)
     assert started.status_code == 201, started.text
     migration_id = started.json()["id"]
 
     current = None
     for _ in range(40):
-        res = await client.get(f"{_base(company_id)}/migrations/current", headers=headers)
+        res = await client.get(f"{BASE}/migrations/current", headers=headers)
         assert res.status_code == 200, res.text
         current = res.json()
         if current["state"] in {"ready_to_flip", "failed"}:
@@ -222,37 +234,37 @@ async def test_migrate_copy_flip_rollback_clean(
     assert current["state"] == "ready_to_flip", current
     assert KEY in fake_s3.objects
 
-    conflict = await client.post(f"{_base(company_id)}/migrations", headers=headers)
+    conflict = await client.post(f"{BASE}/migrations", headers=headers)
     assert conflict.status_code == 409
 
     flipped = await client.post(
-        f"{_base(company_id)}/migrations/{migration_id}/flip",
+        f"{BASE}/migrations/{migration_id}/flip",
         headers=headers,
     )
     assert flipped.status_code == 200, flipped.text
     assert flipped.json()["state"] == "completed"
-    cfg = await client.get(f"{_base(company_id)}/config", headers=headers)
+    cfg = await client.get(f"{BASE}/config", headers=headers)
     assert cfg.json()["backend"] == "s3"
     reset_snapshot_cache()
     await load_snapshot(db_session)
     assert S.media_backend() == "s3"
 
     rolled = await client.post(
-        f"{_base(company_id)}/migrations/{migration_id}/rollback",
+        f"{BASE}/migrations/{migration_id}/rollback",
         headers=headers,
     )
     assert rolled.status_code == 200, rolled.text
     assert rolled.json()["state"] == "ready_to_flip"
-    cfg = await client.get(f"{_base(company_id)}/config", headers=headers)
+    cfg = await client.get(f"{BASE}/config", headers=headers)
     assert cfg.json()["backend"] == "local"
 
     flipped_again = await client.post(
-        f"{_base(company_id)}/migrations/{migration_id}/flip",
+        f"{BASE}/migrations/{migration_id}/flip",
         headers=headers,
     )
     assert flipped_again.status_code == 200, flipped_again.text
     cleaned = await client.post(
-        f"{_base(company_id)}/migrations/{migration_id}/clean",
+        f"{BASE}/migrations/{migration_id}/clean",
         headers=headers,
     )
     assert cleaned.status_code == 200, cleaned.text
