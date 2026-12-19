@@ -16,7 +16,7 @@ rewrites URLs (GitLab, Discourse). Nextcloud's trap — enabling primary
 We already store **object keys** in Postgres and derive URLs at read
 (ADR 0024 §3). That means a local→S3 copy can keep the same keys and flip
 without rewriting any media row. The remaining gap is: config must live in
-the DB so the portal can drive the switch, and the copy must not block
+the DB so the system admin can drive the switch, and the copy must not block
 reads or writes.
 
 ## Decision
@@ -108,7 +108,7 @@ window.
 
 ## Consequences
 
-- Operators who started on local disk migrate from the portal with no
+- Operators who started on local disk migrate from `/system?tab=storage` with no
   restart and no downtime.
 - ADR 0024 §2–§5 stay: object keys in Postgres, URL derive at read, always
   persist real bytes, eager GC on session delete.
