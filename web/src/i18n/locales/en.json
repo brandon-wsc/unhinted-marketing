@@ -492,7 +492,7 @@
       "imageRequired": "Instagram posts need an image. Add one, then confirm.",
       "notConnected": "No Instagram account connected. Add a token in company settings.",
       "mediaUrlNoBase": "No site URL is set — publishing needs a public HTTPS address. Ask an admin to set it under Platform → Instance.",
-      "mediaUrlNotPublic": "The image URL is on a private address Instagram's servers can't reach. Ask an admin for a public HTTPS Instance URL (Platform → Instance) or a public storage URL (Settings → Storage).",
+      "mediaUrlNotPublic": "The image URL is on a private address Instagram's servers can't reach. Ask a system admin for a public HTTPS Instance URL (Platform → Instance) or a public storage URL (Platform → Storage).",
       "mediaUrlNotHttps": "The image URL isn't HTTPS — Instagram needs a public HTTPS address. Ask an admin to update the Instance URL or the storage public URL.",
       "planFailed": "Failed to save the image plan. Please try again.",
       "regenFailed": "Failed to regenerate the image. Please try again.",
@@ -790,7 +790,7 @@
     "instagram": {
       "title": "Instagram",
       "subtitle": "Connect the professional account Confirm publishes to.",
-      "publishUrlHint": "Publishing also needs Instagram's servers to fetch the post image — the Instance URL must be a public HTTPS address, or storage needs a public URL (Settings → Storage).",
+      "publishUrlHint": "Publishing also needs Instagram's servers to fetch the post image — the Instance URL must be a public HTTPS address, or storage needs a public URL (Platform → Storage).",
       "igUserId": "Instagram user ID",
       "expiresAt": "Expires (optional)",
       "pickDate": "Pick a date",

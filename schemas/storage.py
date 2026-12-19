@@ -1,4 +1,4 @@
-"""Company media storage config + migrate API shapes (ADR 0025)."""
+"""Deployment media storage config + migrate API shapes (ADR 0025)."""
 
 from __future__ import annotations
 

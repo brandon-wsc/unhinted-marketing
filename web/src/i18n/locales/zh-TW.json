@@ -492,7 +492,7 @@
       "imageRequired": "Instagram 貼文需要圖片，請新增圖片後再確認。",
       "notConnected": "尚未連接 Instagram。請到公司設定貼上 token。",
       "mediaUrlNoBase": "尚未設定網站網址——發佈需要公開 HTTPS 位址。請 admin 到 Platform → Instance 設定。",
-      "mediaUrlNotPublic": "圖片 URL 是內部網路位址，Instagram 伺服器無法存取。請 admin 在 Platform → Instance 設定公開 HTTPS 網址，或在 Settings → Storage 設定 public URL。",
+      "mediaUrlNotPublic": "圖片 URL 是內部網路位址，Instagram 伺服器無法存取。請系統管理員在 Platform → Instance 設定公開 HTTPS 網址，或在 Platform → Storage 設定 public URL。",
       "mediaUrlNotHttps": "圖片 URL 不是 HTTPS——Instagram 需要公開 HTTPS 位址。請 admin 更新 Instance URL 或 storage public URL。",
       "planFailed": "圖片計畫儲存失敗，請再試一次。",
       "regenFailed": "重新生成圖片失敗，請再試一次。",
@@ -790,7 +790,7 @@
     "instagram": {
       "title": "Instagram",
       "subtitle": "確認發佈時會使用這個專業帳號。",
-      "publishUrlHint": "發佈還需要 Instagram 伺服器能存取圖片——Instance URL 必須是公開 HTTPS，或在 Settings → Storage 使用 public URL。",
+      "publishUrlHint": "發佈還需要 Instagram 伺服器能存取圖片——Instance URL 必須是公開 HTTPS，或在 Platform → Storage 使用 public URL。",
       "igUserId": "Instagram 使用者 ID",
       "expiresAt": "到期（選填）",
       "pickDate": "選擇日期",

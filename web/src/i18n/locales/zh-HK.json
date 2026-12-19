@@ -492,7 +492,7 @@
       "imageRequired": "Instagram 出帖要有圖，加張圖再開確認。",
       "notConnected": "未連接 Instagram。去公司設定貼 token。",
       "mediaUrlNoBase": "未設定網站網址 — 出帖需要一個公開 HTTPS 地址。請 admin 去 Platform → Instance 設定。",
-      "mediaUrlNotPublic": "圖片 URL 係內網地址，Instagram 伺服器拉唔到。請 admin 喺 Platform → Instance 設定公開 HTTPS 網址，或者喺 Settings → Storage 設定 public URL。",
+      "mediaUrlNotPublic": "圖片 URL 係內網地址，Instagram 伺服器拉唔到。請系統管理員喺 Platform → Instance 設定公開 HTTPS 網址，或者喺 Platform → Storage 設定 public URL。",
       "mediaUrlNotHttps": "圖片 URL 唔係 HTTPS — Instagram 需要公開 HTTPS 地址。請 admin 更新 Instance URL 或者 storage public URL。",
       "planFailed": "圖像計劃儲存唔到喎，再試一次。",
       "regenFailed": "再出圖失敗，再試一次。",
@@ -790,7 +790,7 @@
     "instagram": {
       "title": "Instagram",
       "subtitle": "確認出帖會用呢個專業帳號。",
-      "publishUrlHint": "出帖仲需要 Instagram 伺服器拉到張圖 — Instance URL 要係公開 HTTPS，或者喺 Settings → Storage 用 public URL。",
+      "publishUrlHint": "出帖仲需要 Instagram 伺服器拉到張圖 — Instance URL 要係公開 HTTPS，或者喺 Platform → Storage 用 public URL。",
       "igUserId": "Instagram 用戶 ID",
       "expiresAt": "到期（可選）",
       "pickDate": "揀日期",

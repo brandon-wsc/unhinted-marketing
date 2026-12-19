@@ -116,7 +116,6 @@ async def test_storage_platform_admin_read_only(client: AsyncClient) -> None:
 async def test_put_config_never_leaks_secret(client: AsyncClient, fake_s3: FakeS3) -> None:
     data = await register_user(client, platform_level=9)
     headers = auth_header(data["access_token"])
-    company_id = data["user"]["organizations"][0]["id"]
     put = await client.put(
         f"{BASE}/config",
         headers=headers,
@@ -161,7 +160,6 @@ async def test_put_config_never_leaks_secret(client: AsyncClient, fake_s3: FakeS
 async def test_test_connection_ok(client: AsyncClient, fake_s3: FakeS3) -> None:
     data = await register_user(client, platform_level=9)
     headers = auth_header(data["access_token"])
-    company_id = data["user"]["organizations"][0]["id"]
     res = await client.post(
         f"{BASE}/test",
         headers=headers,
@@ -185,8 +183,8 @@ async def test_migrate_copy_flip_rollback_clean(
 ) -> None:
     data = await register_user(client, platform_level=9)
     headers = auth_header(data["access_token"])
-    company_id = data["user"]["organizations"][0]["id"]
     user_id = uuid.UUID(data["user"]["id"])
+    company_id = data["user"]["organizations"][0]["id"]
 
     saved = await client.put(
         f"{BASE}/config",

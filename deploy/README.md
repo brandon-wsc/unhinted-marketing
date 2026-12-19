@@ -197,7 +197,7 @@ losing `BYOK_ENCRYPTION_KEY`, ADR 0020).
   public HTTPS `WEB_BASE_URL` plus `META_*` (ADR 0022). The app process
   default used by dev and CI stays `stub`.
 - **Media** — local disk under `appdata` by default (ADR 0024); optional S3
-  env seeds the first `storage_configs` row, then Settings → Storage in the app
+  env seeds the first `storage_configs` row, then Platform → Storage in the app
   is the source of truth (ADR 0025).
 - **Optional Redis (`--profile redis`)** — single-replica installs run on
   Postgres alone with `REDIS_URL` unset. For high-concurrency multi-replica API
