@@ -493,7 +493,7 @@
       "notConnected": "No Instagram account connected. Add a token in company settings.",
       "mediaUrlNoBase": "No site URL is set — publishing needs a public HTTPS address. Ask an admin to set it under Platform → Instance.",
       "mediaUrlNotPublic": "The image URL is on a private address Instagram's servers can't reach. Ask a system admin for a public HTTPS Instance URL (Platform → Instance) or a public storage URL (Platform → Storage).",
-      "mediaUrlNotHttps": "The image URL isn't HTTPS — Instagram needs a public HTTPS address. Ask an admin to update the Instance URL or the storage public URL.",
+      "mediaUrlNotHttps": "The image URL isn't HTTPS — Instagram needs a public HTTPS address. Ask a system admin to update the Instance URL (Platform → Instance) or storage public URL (Platform → Storage).",
       "planFailed": "Failed to save the image plan. Please try again.",
       "regenFailed": "Failed to regenerate the image. Please try again.",
       "addFailed": "Failed to add an image. Please try again.",

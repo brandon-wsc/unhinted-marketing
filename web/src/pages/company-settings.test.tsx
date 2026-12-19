@@ -114,6 +114,12 @@ describe("CompanySettingsPage Instagram tab", () => {
     expect(screen.getByText("instagram-panel")).toBeInTheDocument();
   });
 
+  it("has no Storage tab and falls back to voice for old bookmarks", () => {
+    renderSettings("/settings?tab=storage");
+    expect(screen.queryByRole("button", { name: "settings.nav.storage" })).not.toBeInTheDocument();
+    expect(screen.getByText("voice-panel")).toBeInTheDocument();
+  });
+
   it("hides the Instagram tab for members and falls back to voice", () => {
     auth.user = editorUser("member");
     renderSettings("/settings?tab=instagram");

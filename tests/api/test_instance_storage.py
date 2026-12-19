@@ -16,7 +16,7 @@ from internal.config import settings
 from internal.media import storage as S
 from internal.media.config import load_snapshot, reset_snapshot_cache
 from internal.memory import repos
-from tests.api.helpers import auth_header, register_user
+from tests.api.helpers import auth_header, join_org, register_user
 
 SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 KEY = "sessions/abc/r1-abcd1234.png"
@@ -80,10 +80,54 @@ async def test_storage_unauthenticated(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_storage_company_owner_forbidden(client: AsyncClient) -> None:
+async def test_storage_company_roles_forbidden(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
     owner = await register_user(client, email=f"own-{uuid.uuid4().hex[:8]}@example.com")
-    headers = auth_header(owner["access_token"])
-    assert (await client.get(f"{BASE}/config", headers=headers)).status_code == 403
+    company_id = uuid.UUID(owner["user"]["organizations"][0]["id"])
+    users = [owner]
+    for role in ("admin", "member"):
+        other = await register_user(client, email=f"{role}-{uuid.uuid4().hex[:8]}@example.com")
+        await join_org(
+            db_session,
+            user_id=uuid.UUID(other["user"]["id"]),
+            company_id=company_id,
+            role=role,
+        )
+        users.append(other)
+    migration_id = uuid.uuid4()
+    for user in users:
+        headers = auth_header(user["access_token"])
+        for path in ("/config", "/migrations/current"):
+            assert (await client.get(f"{BASE}{path}", headers=headers)).status_code == 403
+        put = await client.put(
+            f"{BASE}/config",
+            headers=headers,
+            json={"bucket": "unhinted-media", "secret_key": SECRET},
+        )
+        assert put.status_code == 403
+        test = await client.post(
+            f"{BASE}/test",
+            headers=headers,
+            json={"bucket": "unhinted-media", "endpoint_url": "https://s3.example.test"},
+        )
+        assert test.status_code == 403
+        assert (await client.post(f"{BASE}/migrations", headers=headers)).status_code == 403
+        for action in ("flip", "rollback", "clean"):
+            res = await client.post(
+                f"{BASE}/migrations/{migration_id}/{action}", headers=headers
+            )
+            assert res.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_storage_platform_admin_read_only(client: AsyncClient) -> None:
+    admin = await register_user(client, platform_level=6)
+    headers = auth_header(admin["access_token"])
+    assert (await client.get(f"{BASE}/config", headers=headers)).status_code == 200
+    assert (
+        await client.get(f"{BASE}/migrations/current", headers=headers)
+    ).status_code == 200
     put = await client.put(
         f"{BASE}/config",
         headers=headers,
@@ -96,20 +140,13 @@ async def test_storage_company_owner_forbidden(client: AsyncClient) -> None:
         json={"bucket": "unhinted-media", "endpoint_url": "https://s3.example.test"},
     )
     assert test.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_storage_platform_admin_read_only(client: AsyncClient) -> None:
-    admin = await register_user(client, platform_level=6)
-    headers = auth_header(admin["access_token"])
-    got = await client.get(f"{BASE}/config", headers=headers)
-    assert got.status_code == 200
-    put = await client.put(
-        f"{BASE}/config",
-        headers=headers,
-        json={"bucket": "unhinted-media", "secret_key": SECRET},
-    )
-    assert put.status_code == 403
+    assert (await client.post(f"{BASE}/migrations", headers=headers)).status_code == 403
+    migration_id = uuid.uuid4()
+    for action in ("flip", "rollback", "clean"):
+        res = await client.post(
+            f"{BASE}/migrations/{migration_id}/{action}", headers=headers
+        )
+        assert res.status_code == 403
 
 
 @pytest.mark.asyncio

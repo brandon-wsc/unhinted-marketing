@@ -493,7 +493,7 @@
       "notConnected": "尚未连接 Instagram。请到公司设置粘贴 token。",
       "mediaUrlNoBase": "尚未设置网站地址——发布需要公开 HTTPS 地址。请 admin 到 Platform → Instance 设置。",
       "mediaUrlNotPublic": "图片 URL 是内网地址，Instagram 服务器无法访问。请系统管理员在 Platform → Instance 设置公开 HTTPS 地址，或在 Platform → Storage 设置 public URL。",
-      "mediaUrlNotHttps": "图片 URL 不是 HTTPS——Instagram 需要公开 HTTPS 地址。请 admin 更新 Instance URL 或 storage public URL。",
+      "mediaUrlNotHttps": "图片 URL 不是 HTTPS——Instagram 需要公开 HTTPS 地址。请系统管理员更新 Instance URL（Platform → Instance）或 storage public URL（Platform → Storage）。",
       "planFailed": "图片计划保存失败，请再试一次。",
       "regenFailed": "重新生成图片失败，请再试一次。",
       "addFailed": "新增图片失败，请再试一次。",
