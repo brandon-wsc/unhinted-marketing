@@ -11,7 +11,6 @@ import { KnowledgeSourcesPanel } from "@/features/company-settings/components/kn
 import { MembersPanel } from "@/features/company-settings/components/members-panel";
 import { ProductsPanel } from "@/features/company-settings/components/products-panel";
 import { SettingsNavItem } from "@/features/company-settings/components/settings-nav-item";
-import { StoragePanel } from "@/features/company-settings/components/storage-panel";
 import { VoiceForm } from "@/features/company-settings/components/voice-form";
 import { useHorizontalOverflow } from "@/hooks/use-horizontal-overflow";
 
@@ -22,8 +21,7 @@ type SettingsTab =
   | "knowledge-sources"
   | "approvals"
   | "models"
-  | "instagram"
-  | "storage";
+  | "instagram";
 
 function parseTab(raw: string | null, ksConnected: string | null): SettingsTab {
   if (raw === "api-keys") return "models";
@@ -33,8 +31,7 @@ function parseTab(raw: string | null, ksConnected: string | null): SettingsTab {
     raw === "knowledge-sources" ||
     raw === "approvals" ||
     raw === "models" ||
-    raw === "instagram" ||
-    raw === "storage"
+    raw === "instagram"
   ) {
     return raw;
   }
@@ -111,19 +108,9 @@ export function CompanySettingsPage() {
 
   const editor = canManageTeam(org?.role);
   const nav: SettingsTab[] = editor
-    ? [
-        "voice",
-        "products",
-        "members",
-        "knowledge-sources",
-        "approvals",
-        "models",
-        "instagram",
-        "storage",
-      ]
+    ? ["voice", "products", "members", "knowledge-sources", "approvals", "models", "instagram"]
     : ["voice", "products", "members", "knowledge-sources"];
-  const editorOnly =
-    tab === "approvals" || tab === "models" || tab === "instagram" || tab === "storage";
+  const editorOnly = tab === "approvals" || tab === "models" || tab === "instagram";
   const activeTab = editorOnly && !editor ? "voice" : tab;
 
   return (
@@ -179,7 +166,6 @@ export function CompanySettingsPage() {
           {activeTab === "approvals" && <ApprovalsPanel companyId={companyId} />}
           {activeTab === "models" && <ApiKeysPanel companyId={companyId} />}
           {activeTab === "instagram" && <InstagramPanel companyId={companyId} />}
-          {activeTab === "storage" && <StoragePanel companyId={companyId} />}
         </div>
       </div>
     </AppShell>

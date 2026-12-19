@@ -60,7 +60,7 @@ This document summarizes **what exists today** vs the [ROADMAP](./ROADMAP.md). F
 - **Postgres stores the object key** — `preview_images.url` / `preview_drafts.image_url` hold `sessions/{id}/r{revision}-{hex}.{ext}` (or leftover provider/`placeholder://` URLs). HTTP/SSE emit a fetchable `url` via `resolve_stored_url` (local: relative `/api/media/{key}`). Confirm / Instagram Graph use `resolve_external_url` (prefixes `WEB_BASE_URL`). Unauthenticated `GET /api/media/{key}` streams local files
 - **Always persist real bytes** — uploads and `data:` generation results always write the store; `placeholder` / no-credentials stay mock URLs (not a storage fallback)
 - **Eager GC on session delete** — after commit, refcount keys against remaining preview rows (forks share URLs; [ADR 0017](./adr/0017-session-fork.md)); refcount-zero keys deleted best-effort. No sweeper. Signed/private URLs stay hardening
-- **Portal local→S3 migrate** — editor HTTP under `/api/companies/{id}/storage` + `/settings?tab=storage`; dual-write so reads/writes never block; human flip gate; rollback free until local cleanup
+- **System-admin local→S3 migrate** — platform HTTP under `/api/instance/storage` (ADMIN+ read, SUPERADMIN write) + `/system?tab=storage`; dual-write so reads/writes never block; human flip gate; rollback free until local cleanup
 
 **Decision (2026-09-10) — DB-backed storage config + portal local→S3 migration:** → [ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md). Dual-write from migrate start until cleanup; leased in-process copy; `ready_to_flip` is a human gate. Deployment-wide flip (schema has unused `company_id` for a later per-company bucket ADR).
 
@@ -425,7 +425,7 @@ Backend session loop is **UI-ready**. Graph contract locked in [ROADMAP.md](./RO
 | Admin Trace viewer (node-steps + session) | ✅ | [ADR 0007](./adr/0007-admin-trace-viewer.md) — `session_node_steps` + `turn_id`; admin tabs Node steps / Session Trace |
 | Meta Graph API hot search | ⏸ | Next after core UI |
 | BYOK settings page | ✅ | Editor-only keys / models / routing tab ([ADR 0020](./adr/0020-org-byok-keys-models-routing.md), native Gemini + Vertex Express [ADR 0021](./adr/0021-org-byok-native-gemini.md)) |
-| Storage settings page | ✅ | Editor-only `/settings?tab=storage` — S3 form + migrate copy → flip → rollback → clean ([ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md)) |
+| Storage settings page | ✅ | System-admin `/system?tab=storage` (platform SUPERADMIN) — S3 form + migrate copy → flip → rollback → clean ([ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md)) |
 | Trace viewer | ✅ | Admin Session Trace tab ([ADR 0007](./adr/0007-admin-trace-viewer.md)) — not end-user UI |
 
 ---
@@ -435,7 +435,7 @@ Backend session loop is **UI-ready**. Graph contract locked in [ROADMAP.md](./RO
 ### Backend (`cmd/api`)
 
 - **Health:** `GET /api/health` → `{"status":"ok"}`
-- **Media:** `GET /api/media/{key}` — unauthenticated local-store stream; S3 objects use the public/CDN URL ([ADR 0024](./adr/0024-media-storage-local-and-s3.md)). Editor `GET/PUT /api/companies/{id}/storage/config` + migrate/flip/rollback/clean ([ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md))
+- **Media:** `GET /api/media/{key}` — unauthenticated local-store stream; S3 objects use the public/CDN URL ([ADR 0024](./adr/0024-media-storage-local-and-s3.md)). Platform ADMIN+ `GET /api/instance/storage/config` + `/migrations/current`; platform SUPERADMIN `PUT /config` + `/test` + migrate/flip/rollback/clean ([ADR 0025](./adr/0025-db-storage-config-and-portal-migration.md))
 - **Auth:** Full email/password flow with JWT access token (15 min) + refresh token (7 days, httpOnly cookie on `/api/auth`)
 - **Signals:** `GET /api/signals/top` — latest HK market signals from PostgreSQL
 - **Questions:** `GET /api/companies/{id}/recommended-questions` — 200 cache / 202 generating (ADR 0018 fill); `POST …/refresh` failed-empty retry (CLI `--force` / scheduler for routine fill)
@@ -511,9 +511,9 @@ Set `OPENAI_API_KEY` (and optional `LLM_API_BASE`) in `.env` for LLM paths; with
 | `/register` | Sign up + default workspace (on-prem: invite token required after setup) |
 | `/setup` | On-prem first-run wizard — first user becomes SUPERADMIN ([ADR 0026](./adr/0026-onprem-first-run-setup.md)) |
 | `/` | Protected **chat workspace** — split: history + chat (+ preview); paged: Record / Chat / Preview |
-| `/settings` | Company settings — Voice · Products (Org \| Mine) · Members · Approvals · Models · Instagram · Storage |
+| `/settings` | Company settings — Voice · Products (Org \| Mine) · Members · Approvals · Models · Instagram |
 | `/invite/:token` | Invite accept (public page; POST accept requires auth) |
-| `/system` | Platform ops (level ≥ 6) — LLM calls / node steps / session trace / Instance settings (edit ≥ 9); `/admin` redirects here |
+| `/system` | Platform ops (level ≥ 6) — LLM calls / node steps / session trace / Instance settings (edit ≥ 9) / Storage (superadmin); `/admin` redirects here |
 
 **UI system:** shadcn under `components/ui/` + semantic tokens in `index.css`; harness-desk values from [`docs/design/`](./design/) **applied**; layers in [`.agents/skills/web-ui-system`](../.agents/skills/web-ui-system/SKILL.md). Auth composes `ui/*` + `FormField` / `PasswordBox`; app chrome in `components/` (`AppShell`, `AuthLayout`, `IconButton`, `UserMenu`). Session shell uses content-width `split`/`paged` (`session-layout.ts`); split chat|preview is resizable. Lint/format: Biome (`web/biome.json`; `pnpm run lint`).
 

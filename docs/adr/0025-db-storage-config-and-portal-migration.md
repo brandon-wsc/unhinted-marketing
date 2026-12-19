@@ -16,7 +16,7 @@ rewrites URLs (GitLab, Discourse). Nextcloud's trap — enabling primary
 We already store **object keys** in Postgres and derive URLs at read
 (ADR 0024 §3). That means a local→S3 copy can keep the same keys and flip
 without rewriting any media row. The remaining gap is: config must live in
-the DB so the portal can drive the switch, and the copy must not block
+the DB so the system admin can drive the switch, and the copy must not block
 reads or writes.
 
 ## Decision
@@ -26,15 +26,15 @@ reads or writes.
 `storage_configs` is the only source of truth for the active media backend.
 Env `S3_*` vars may insert the first row on boot (`seeded_from_env`) when no
 row exists; after that they are ignored. Incomplete env no longer fails at
-process start. Portal `/storage/test` probes the target with put + head +
-delete.
+process start. System-admin `/api/instance/storage/test` probes the target
+with put + head + delete.
 
 `DEPLOYMENT_MODE` still selects the family ([ADR 0023](./0023-deployment-mode-flag.md)):
 
-- **`onprem`:** default backend `local` under `MEDIA_ROOT`. Portal may save
+- **`onprem`:** default backend `local` under `MEDIA_ROOT`. System admin may save
   an S3-compatible target (bucket + endpoint) and migrate.
 - **`cloud`:** backend is `s3`. Bucket is required on the active config
-  (seeded from env on first boot, or saved in the portal). Local disk is not
+  (seeded from env on first boot, or saved in system settings). Local disk is not
   a cloud option.
 
 Credentials reuse the BYOK Fernet KEK (`secret_key_encrypted`). Responses
@@ -82,7 +82,7 @@ any state → failed (retryable from checkpoint)
   transient S3 failures). `missing == 0` → `ready_to_flip`. Persistent
   target-unreachable stays in `verifying` with backoff; the app keeps
   serving from local.
-- **ready_to_flip:** human gate in company settings.
+- **ready_to_flip:** human gate in system settings (`/system?tab=storage`).
 - **flipping:** one transaction activates the S3 config row.
 - **cleaning:** optional, human-triggered, may wait days. Deletes local
   files whose key is in `migration_done_keys` (whitelist). Ends dual-write.
@@ -92,12 +92,15 @@ any state → failed (retryable from checkpoint)
 Config cache is a 5–10s TTL. Staleness is safe because both stores hold
 all bytes during the dual-write window.
 
-### 5. Portal, not env, drives the switch
+### 5. System admin, not env, drives the switch
 
-Company-settings editors (`owner` / `admin`) save S3 settings, test
-connection, start migration, watch progress, flip, roll back, and clean.
-Routes live under `/api/companies/{id}/storage/…`. Chat phrases never
-trigger migrate or flip.
+The bucket serves the whole deployment, so it is a platform-level resource,
+never company-tenant RBAC. Platform `ADMIN+` may read config and migration
+progress; platform `SUPERADMIN` saves S3 settings, tests connection, starts
+migration, flips, rolls back, and cleans. Company owners/admins and members
+get 403. Routes live under `/api/instance/storage/…` (beside
+`/api/instance/settings`) and the panel lives on the `/system` page. Chat
+phrases never trigger migrate or flip.
 
 `GET /api/media/{key}` may keep serving local leftovers while a migration
 is `completed` (pre-cleaning) so bookmarked local URLs survive the grace
@@ -105,7 +108,7 @@ window.
 
 ## Consequences
 
-- Operators who started on local disk migrate from the portal with no
+- Operators who started on local disk migrate from `/system?tab=storage` with no
   restart and no downtime.
 - ADR 0024 §2–§5 stay: object keys in Postgres, URL derive at read, always
   persist real bytes, eager GC on session delete.

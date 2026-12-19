@@ -35,10 +35,11 @@ otherwise leak files forever).
 No `STORAGE_BACKEND` flag. `DEPLOYMENT_MODE` picks the family, and the active
 backend plus its credentials live in `storage_configs`
 ([ADR 0025](./0025-db-storage-config-and-portal-migration.md)). Env `S3_*`
-seeds the first row on boot only; after that the portal owns the switch.
+seeds the first row on boot only; after that the system admin console
+(`/system?tab=storage`) owns the switch.
 
 - **`onprem` (default):** local filesystem store under `MEDIA_ROOT` (default
-  `data/media`). The portal may save an S3-compatible target (bucket +
+  `data/media`). A platform superadmin may save an S3-compatible target (bucket +
   endpoint) and migrate.
 - **`cloud`:** S3. The active config requires a bucket; local disk is not a
   cloud option. `S3_ENDPOINT_URL` is honored here too — a custom endpoint is

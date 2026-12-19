@@ -1,4 +1,4 @@
-"""Company media storage config + local→S3 migrate (ADR 0025). Editor-only."""
+"""Deployment media storage config + local→S3 migrate (ADR 0025)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from internal.auth.org import require_company_settings_editor
+from internal.auth.roles import PlatformLevel, require_platform_level
 from internal.config import settings
 from internal.llm.keys import ByokEncryptionError, encrypt_key, mask_key
 from internal.media.config import load_snapshot
@@ -24,7 +24,7 @@ from internal.media.migrate import (
 from internal.media.storage import MediaStorageError
 from internal.memory import repos
 from internal.memory.database import get_db
-from internal.memory.models import StorageConfig
+from internal.memory.models import StorageConfig, User
 from schemas.storage import (
     StorageConfigOut,
     StorageConfigUpdate,
@@ -33,7 +33,10 @@ from schemas.storage import (
     StorageTestResult,
 )
 
-router = APIRouter(prefix="/companies/{company_id}/storage", tags=["storage"])
+router = APIRouter(prefix="/instance/storage", tags=["storage"])
+
+StorageRead = Annotated[User, Depends(require_platform_level(PlatformLevel.ADMIN))]
+StorageAdmin = Annotated[User, Depends(require_platform_level(PlatformLevel.SUPERADMIN))]
 
 
 def _http_migrate(exc: StorageMigrateError, code: int = status.HTTP_409_CONFLICT) -> HTTPException:
@@ -135,7 +138,7 @@ async def _upsert_s3_target(db: AsyncSession, body: StorageConfigUpdate) -> Stor
 
 @router.get("/config", response_model=StorageConfigOut)
 async def get_storage_config(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _reader: StorageRead,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageConfigOut:
     await load_snapshot(db)
@@ -144,7 +147,7 @@ async def get_storage_config(
 
 @router.put("/config", response_model=StorageConfigOut)
 async def put_storage_config(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _admin: StorageAdmin,
     body: StorageConfigUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageConfigOut:
@@ -162,7 +165,7 @@ async def put_storage_config(
 
 @router.post("/test", response_model=StorageTestResult)
 async def test_storage_connection(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _admin: StorageAdmin,
     body: StorageTestRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageTestResult:
@@ -199,7 +202,7 @@ async def test_storage_connection(
 
 @router.get("/migrations/current", response_model=StorageMigrationOut | None)
 async def get_current_migration(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _reader: StorageRead,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageMigrationOut | None:
     row = await repos.get_open_storage_migration(db)
@@ -235,7 +238,7 @@ async def _prepare_local_to_s3(db: AsyncSession) -> tuple[StorageConfig, Storage
 
 @router.post("/migrations", response_model=StorageMigrationOut, status_code=status.HTTP_201_CREATED)
 async def start_migration(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _admin: StorageAdmin,
     db: Annotated[AsyncSession, Depends(get_db)],
     background_tasks: BackgroundTasks,
 ) -> StorageMigrationOut:
@@ -255,7 +258,7 @@ async def start_migration(
 
 @router.post("/migrations/{migration_id}/flip", response_model=StorageMigrationOut)
 async def flip_storage_migration(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _admin: StorageAdmin,
     migration_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageMigrationOut:
@@ -270,7 +273,7 @@ async def flip_storage_migration(
 
 @router.post("/migrations/{migration_id}/rollback", response_model=StorageMigrationOut)
 async def rollback_storage_migration(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _admin: StorageAdmin,
     migration_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageMigrationOut:
@@ -285,7 +288,7 @@ async def rollback_storage_migration(
 
 @router.post("/migrations/{migration_id}/clean", response_model=StorageMigrationOut)
 async def clean_storage_migration(
-    company_id: Annotated[uuid.UUID, Depends(require_company_settings_editor)],
+    _admin: StorageAdmin,
     migration_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageMigrationOut:

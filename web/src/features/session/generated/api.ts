@@ -821,7 +821,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/config": {
+    "/api/instance/storage/config": {
         parameters: {
             query?: never;
             header?: never;
@@ -829,9 +829,9 @@ export type paths = {
             cookie?: never;
         };
         /** Get Storage Config */
-        get: operations["get_storage_config_api_companies__company_id__storage_config_get"];
+        get: operations["get_storage_config_api_instance_storage_config_get"];
         /** Put Storage Config */
-        put: operations["put_storage_config_api_companies__company_id__storage_config_put"];
+        put: operations["put_storage_config_api_instance_storage_config_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -839,7 +839,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/test": {
+    "/api/instance/storage/test": {
         parameters: {
             query?: never;
             header?: never;
@@ -849,14 +849,14 @@ export type paths = {
         get?: never;
         put?: never;
         /** Test Storage Connection */
-        post: operations["test_storage_connection_api_companies__company_id__storage_test_post"];
+        post: operations["test_storage_connection_api_instance_storage_test_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/migrations/current": {
+    "/api/instance/storage/migrations/current": {
         parameters: {
             query?: never;
             header?: never;
@@ -864,7 +864,7 @@ export type paths = {
             cookie?: never;
         };
         /** Get Current Migration */
-        get: operations["get_current_migration_api_companies__company_id__storage_migrations_current_get"];
+        get: operations["get_current_migration_api_instance_storage_migrations_current_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -873,7 +873,7 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/migrations": {
+    "/api/instance/storage/migrations": {
         parameters: {
             query?: never;
             header?: never;
@@ -883,14 +883,14 @@ export type paths = {
         get?: never;
         put?: never;
         /** Start Migration */
-        post: operations["start_migration_api_companies__company_id__storage_migrations_post"];
+        post: operations["start_migration_api_instance_storage_migrations_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/migrations/{migration_id}/flip": {
+    "/api/instance/storage/migrations/{migration_id}/flip": {
         parameters: {
             query?: never;
             header?: never;
@@ -900,14 +900,14 @@ export type paths = {
         get?: never;
         put?: never;
         /** Flip Storage Migration */
-        post: operations["flip_storage_migration_api_companies__company_id__storage_migrations__migration_id__flip_post"];
+        post: operations["flip_storage_migration_api_instance_storage_migrations__migration_id__flip_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/migrations/{migration_id}/rollback": {
+    "/api/instance/storage/migrations/{migration_id}/rollback": {
         parameters: {
             query?: never;
             header?: never;
@@ -917,14 +917,14 @@ export type paths = {
         get?: never;
         put?: never;
         /** Rollback Storage Migration */
-        post: operations["rollback_storage_migration_api_companies__company_id__storage_migrations__migration_id__rollback_post"];
+        post: operations["rollback_storage_migration_api_instance_storage_migrations__migration_id__rollback_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/companies/{company_id}/storage/migrations/{migration_id}/clean": {
+    "/api/instance/storage/migrations/{migration_id}/clean": {
         parameters: {
             query?: never;
             header?: never;
@@ -934,7 +934,7 @@ export type paths = {
         get?: never;
         put?: never;
         /** Clean Storage Migration */
-        post: operations["clean_storage_migration_api_companies__company_id__storage_migrations__migration_id__clean_post"];
+        post: operations["clean_storage_migration_api_instance_storage_migrations__migration_id__clean_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6854,13 +6854,11 @@ export interface operations {
             };
         };
     };
-    get_storage_config_api_companies__company_id__storage_config_get: {
+    get_storage_config_api_instance_storage_config_get: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                company_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -6874,24 +6872,13 @@ export interface operations {
                     "application/json": components["schemas"]["StorageConfigOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    put_storage_config_api_companies__company_id__storage_config_put: {
+    put_storage_config_api_instance_storage_config_put: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                company_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -6920,13 +6907,11 @@ export interface operations {
             };
         };
     };
-    test_storage_connection_api_companies__company_id__storage_test_post: {
+    test_storage_connection_api_instance_storage_test_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                company_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -6955,13 +6940,11 @@ export interface operations {
             };
         };
     };
-    get_current_migration_api_companies__company_id__storage_migrations_current_get: {
+    get_current_migration_api_instance_storage_migrations_current_get: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                company_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -6975,24 +6958,13 @@ export interface operations {
                     "application/json": components["schemas"]["StorageMigrationOut"] | null;
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    start_migration_api_companies__company_id__storage_migrations_post: {
+    start_migration_api_instance_storage_migrations_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                company_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -7006,24 +6978,14 @@ export interface operations {
                     "application/json": components["schemas"]["StorageMigrationOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
-    flip_storage_migration_api_companies__company_id__storage_migrations__migration_id__flip_post: {
+    flip_storage_migration_api_instance_storage_migrations__migration_id__flip_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 migration_id: string;
-                company_id: string;
             };
             cookie?: never;
         };
@@ -7049,13 +7011,12 @@ export interface operations {
             };
         };
     };
-    rollback_storage_migration_api_companies__company_id__storage_migrations__migration_id__rollback_post: {
+    rollback_storage_migration_api_instance_storage_migrations__migration_id__rollback_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 migration_id: string;
-                company_id: string;
             };
             cookie?: never;
         };
@@ -7081,13 +7042,12 @@ export interface operations {
             };
         };
     };
-    clean_storage_migration_api_companies__company_id__storage_migrations__migration_id__clean_post: {
+    clean_storage_migration_api_instance_storage_migrations__migration_id__clean_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 migration_id: string;
-                company_id: string;
             };
             cookie?: never;
         };

@@ -2672,30 +2672,13 @@
         }
       }
     },
-    "/api/companies/{company_id}/storage/config": {
+    "/api/instance/storage/config": {
       "get": {
         "tags": [
           "storage"
         ],
         "summary": "Get Storage Config",
-        "operationId": "get_storage_config_api_companies__company_id__storage_config_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
-            }
-          }
-        ],
+        "operationId": "get_storage_config_api_instance_storage_config_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2706,51 +2689,29 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       },
       "put": {
         "tags": [
           "storage"
         ],
         "summary": "Put Storage Config",
-        "operationId": "put_storage_config_api_companies__company_id__storage_config_put",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
-            }
-          }
-        ],
+        "operationId": "put_storage_config_api_instance_storage_config_put",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/StorageConfigUpdate"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -2773,42 +2734,30 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
-    "/api/companies/{company_id}/storage/test": {
+    "/api/instance/storage/test": {
       "post": {
         "tags": [
           "storage"
         ],
         "summary": "Test Storage Connection",
-        "operationId": "test_storage_connection_api_companies__company_id__storage_test_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
-            }
-          }
-        ],
+        "operationId": "test_storage_connection_api_instance_storage_test_post",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/StorageTestRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -2831,33 +2780,21 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
-    "/api/companies/{company_id}/storage/migrations/current": {
+    "/api/instance/storage/migrations/current": {
       "get": {
         "tags": [
           "storage"
         ],
         "summary": "Get Current Migration",
-        "operationId": "get_current_migration_api_companies__company_id__storage_migrations_current_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
-            }
-          }
-        ],
+        "operationId": "get_current_migration_api_instance_storage_migrations_current_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2872,48 +2809,26 @@
                       "type": "null"
                     }
                   ],
-                  "title": "Response Get Current Migration Api Companies  Company Id  Storage Migrations Current Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "title": "Response Get Current Migration Api Instance Storage Migrations Current Get"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
-    "/api/companies/{company_id}/storage/migrations": {
+    "/api/instance/storage/migrations": {
       "post": {
         "tags": [
           "storage"
         ],
         "summary": "Start Migration",
-        "operationId": "start_migration_api_companies__company_id__storage_migrations_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
-            }
-          }
-        ],
+        "operationId": "start_migration_api_instance_storage_migrations_post",
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -2924,27 +2839,22 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
-    "/api/companies/{company_id}/storage/migrations/{migration_id}/flip": {
+    "/api/instance/storage/migrations/{migration_id}/flip": {
       "post": {
         "tags": [
           "storage"
         ],
         "summary": "Flip Storage Migration",
-        "operationId": "flip_storage_migration_api_companies__company_id__storage_migrations__migration_id__flip_post",
+        "operationId": "flip_storage_migration_api_instance_storage_migrations__migration_id__flip_post",
         "security": [
           {
             "HTTPBearer": []
@@ -2959,16 +2869,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Migration Id"
-            }
-          },
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
             }
           }
         ],
@@ -2996,13 +2896,13 @@
         }
       }
     },
-    "/api/companies/{company_id}/storage/migrations/{migration_id}/rollback": {
+    "/api/instance/storage/migrations/{migration_id}/rollback": {
       "post": {
         "tags": [
           "storage"
         ],
         "summary": "Rollback Storage Migration",
-        "operationId": "rollback_storage_migration_api_companies__company_id__storage_migrations__migration_id__rollback_post",
+        "operationId": "rollback_storage_migration_api_instance_storage_migrations__migration_id__rollback_post",
         "security": [
           {
             "HTTPBearer": []
@@ -3017,16 +2917,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Migration Id"
-            }
-          },
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
             }
           }
         ],
@@ -3054,13 +2944,13 @@
         }
       }
     },
-    "/api/companies/{company_id}/storage/migrations/{migration_id}/clean": {
+    "/api/instance/storage/migrations/{migration_id}/clean": {
       "post": {
         "tags": [
           "storage"
         ],
         "summary": "Clean Storage Migration",
-        "operationId": "clean_storage_migration_api_companies__company_id__storage_migrations__migration_id__clean_post",
+        "operationId": "clean_storage_migration_api_instance_storage_migrations__migration_id__clean_post",
         "security": [
           {
             "HTTPBearer": []
@@ -3075,16 +2965,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Migration Id"
-            }
-          },
-          {
-            "name": "company_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Company Id"
             }
           }
         ],
