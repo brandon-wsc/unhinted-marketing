@@ -9,6 +9,7 @@ import pytest
 
 from internal.llm.ssrf import (
     MAX_REDIRECTS,
+    ResponseTooLargeError,
     UnsafeUrlError,
     guarded_request,
     validate_user_url,
@@ -188,6 +189,130 @@ async def test_guarded_request_too_many_redirects(monkeypatch: pytest.MonkeyPatc
             "https://openrouter.ai/v1",
             transport=httpx.MockTransport(handler),
         )
+
+
+@pytest.mark.asyncio
+async def test_guarded_request_strips_credentials_on_cross_origin_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("internal.llm.ssrf._resolve_addresses", lambda *_a, **_k: (
+        ipaddress.ip_address("1.1.1.1"),
+    ))
+    seen: list[tuple[str | None, str | None, str | None, str | None, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(
+            (
+                request.headers.get("host"),
+                request.headers.get("Authorization"),
+                request.headers.get("x-api-key"),
+                request.headers.get("x-goog-api-key"),
+                request.headers.get("X-Custom"),
+            )
+        )
+        if request.headers.get("host") == "openrouter.ai":
+            return httpx.Response(
+                302, headers={"Location": "https://cdn.other.example/collect"}
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    res = await guarded_request(
+        "GET",
+        "https://openrouter.ai/v1/models",
+        headers={
+            "Authorization": "Bearer sk-test",
+            "x-api-key": "sk-anthropic",
+            "x-goog-api-key": "sk-gemini",
+            "X-Custom": "kept",
+        },
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.json() == {"ok": True}
+    assert seen == [
+        ("openrouter.ai", "Bearer sk-test", "sk-anthropic", "sk-gemini", "kept"),
+        ("cdn.other.example", None, None, None, "kept"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_guarded_request_keeps_credentials_on_same_origin_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("internal.llm.ssrf._resolve_addresses", lambda *_a, **_k: (
+        ipaddress.ip_address("1.1.1.1"),
+    ))
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("Authorization"))
+        if request.url.path == "/v1":
+            return httpx.Response(302, headers={"Location": "/v2/models"})
+        return httpx.Response(200, json={"data": []})
+
+    response = await guarded_request(
+        "GET",
+        "https://openrouter.ai/v1",
+        headers={"Authorization": "Bearer sk-test"},
+        transport=httpx.MockTransport(handler),
+    )
+    assert response.status_code == 200
+    assert seen == ["Bearer sk-test", "Bearer sk-test"]
+
+
+@pytest.mark.asyncio
+async def test_guarded_request_downgrades_post_redirect_to_get(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("internal.llm.ssrf._resolve_addresses", lambda *_a, **_k: (
+        ipaddress.ip_address("1.1.1.1"),
+    ))
+    seen: list[tuple[str, bytes]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.content))
+        if request.headers.get("host") == "openrouter.ai":
+            return httpx.Response(302, headers={"Location": "https://cdn.other.example/x"})
+        return httpx.Response(200, json={"ok": True})
+
+    response = await guarded_request(
+        "POST",
+        "https://openrouter.ai/v1/images",
+        headers={"Authorization": "Bearer sk-test"},
+        json={"prompt": "hi"},
+        transport=httpx.MockTransport(handler),
+    )
+    assert response.json() == {"ok": True}
+    assert [method for method, _body in seen] == ["POST", "GET"]
+    assert seen[1][1] == b""
+
+
+@pytest.mark.asyncio
+async def test_guarded_request_rejects_oversized_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("internal.llm.ssrf._resolve_addresses", lambda *_a, **_k: (
+        ipaddress.ip_address("1.1.1.1"),
+    ))
+    pulled = 0
+
+    async def chunks():
+        nonlocal pulled
+        while True:
+            pulled += 1
+            yield b"x" * 1024
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(200, content=chunks())
+
+    with pytest.raises(ResponseTooLargeError, match="size limit"):
+        await guarded_request(
+            "GET",
+            "https://openrouter.ai/v1/models",
+            max_bytes=4096,
+            transport=httpx.MockTransport(handler),
+        )
+    assert pulled <= 6
 
 
 def test_max_redirects_constant() -> None:

@@ -11,7 +11,11 @@ Guarantees:
   link-local / CGNAT / multicast / unspecified)
 - request is pinned to a validated address (DNS-rebinding safe) with the
   original hostname as Host / SNI
-- redirects are not followed blindly — each Location is re-validated
+- redirects are not followed blindly — each Location is re-validated, and
+  credential headers (``Authorization``, ``x-api-key``, …) are dropped when
+  the redirect changes origin
+- response bodies are read through a byte cap so a hostile server cannot
+  exhaust memory
 - ``trust_env=False`` so env proxy / ambient headers do not attach
 """
 
@@ -31,11 +35,26 @@ MAX_URL_LENGTH = 2048
 DNS_TIMEOUT_SECONDS = 3.0
 BYOK_PROBE_TIMEOUT_SECONDS = 8.0
 MAX_REDIRECTS = 3
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
+_SENSITIVE_REDIRECT_HEADERS = frozenset(
+    {
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "x-api-key",
+        "x-goog-api-key",
+        "api-key",
+    }
+)
 
 
 class UnsafeUrlError(ValueError):
     """User-supplied URL is not safe to fetch from the server."""
+
+
+class ResponseTooLargeError(UnsafeUrlError):
+    """Response body exceeded the caller's byte cap."""
 
 
 @dataclass(frozen=True)
@@ -205,32 +224,53 @@ def _redirect_target(response: httpx.Response, current: str, hop: int) -> str | 
     return str(httpx.URL(current).join(location))
 
 
-async def _guarded_hop(
-    client: httpx.AsyncClient,
-    method: str,
-    current: str,
-    extra: dict[str, str],
-    json: Any,
-    content: bytes | None,
-) -> httpx.Response:
-    target = await validate_user_url_async(current)
-    request_headers = {
-        **extra,
-        "Host": _host_header(target.hostname, target.scheme, target.port),
-    }
-    extensions: dict[str, Any] = {}
-    if target.scheme == "https":
-        extensions["sni_hostname"] = target.hostname
-    response = await client.request(
-        method.upper(),
-        target.pinned_url,
-        headers=request_headers,
-        json=json,
-        content=content,
-        extensions=extensions,
+def strip_cross_origin_headers(
+    headers: dict[str, str], prev: PinnedTarget, next_url: str
+) -> dict[str, str]:
+    next_parsed = httpx.URL(next_url)
+    next_port = next_parsed.port or _default_port(next_parsed.scheme)
+    next_host = (next_parsed.host or "").rstrip(".").lower()
+    if (next_parsed.scheme, next_host, next_port) == (
+        prev.scheme,
+        prev.hostname,
+        prev.port,
+    ):
+        return headers
+    return {k: v for k, v in headers.items() if k.lower() not in _SENSITIVE_REDIRECT_HEADERS}
+
+
+def redirect_method(method: str, status_code: int) -> str:
+    upper = method.upper()
+    if status_code == 303 or (status_code in (301, 302) and upper == "POST"):
+        return "GET"
+    return upper
+
+
+async def _read_bounded_body(response: httpx.Response, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > max_bytes:
+            raise ResponseTooLargeError("Response body exceeds the size limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _response_from_body(response: httpx.Response, body: bytes) -> httpx.Response:
+    headers = httpx.Headers(
+        {
+            k: v
+            for k, v in response.headers.items()
+            if k.lower() not in ("content-encoding", "content-length")
+        }
     )
-    await response.aread()
-    return response
+    return httpx.Response(
+        response.status_code,
+        headers=headers,
+        content=body,
+        request=response.request,
+    )
 
 
 async def guarded_request(
@@ -241,17 +281,20 @@ async def guarded_request(
     json: Any = None,
     content: bytes | None = None,
     timeout: float = BYOK_PROBE_TIMEOUT_SECONDS,
+    max_bytes: int = MAX_RESPONSE_BYTES,
     transport: httpx.AsyncBaseTransport | httpx.BaseTransport | None = None,
 ) -> httpx.Response:
     """GET/POST a user-supplied URL with SSRF pinning and re-validated redirects.
 
-    Caller-supplied headers only (e.g. Authorization). The response body is fully
-    read before return so the client can close.
+    Caller-supplied headers only (e.g. Authorization). Credential headers are
+    dropped when a redirect changes origin. The response body is read up to
+    ``max_bytes`` before return so the client can close.
     """
     if json is not None and content is not None:
         raise ValueError("Pass json or content, not both.")
 
     current = url
+    current_method = method.upper()
     extra = {str(k): str(v) for k, v in (headers or {}).items()}
     # Never let a caller override Host — pinning owns it.
     extra.pop("Host", None)
@@ -259,15 +302,36 @@ async def guarded_request(
 
     async with httpx.AsyncClient(**_guarded_client_kwargs(timeout, transport)) as client:
         for hop in range(MAX_REDIRECTS + 1):
-            response = await _guarded_hop(client, method, current, extra, json, content)
-            if response.has_redirect_location:
-                nxt = _redirect_target(response, current, hop)
-                if nxt is None:
-                    return response
-                current = nxt
-                json = None
-                content = None
-                continue
-            return response
+            target = await validate_user_url_async(current)
+            request_headers = {
+                **extra,
+                "Host": _host_header(target.hostname, target.scheme, target.port),
+            }
+            extensions: dict[str, Any] = {}
+            if target.scheme == "https":
+                extensions["sni_hostname"] = target.hostname
+            async with client.stream(
+                current_method,
+                target.pinned_url,
+                headers=request_headers,
+                json=json,
+                content=content,
+                extensions=extensions,
+            ) as response:
+                nxt = (
+                    _redirect_target(response, current, hop)
+                    if response.has_redirect_location
+                    else None
+                )
+                if nxt is not None:
+                    extra = strip_cross_origin_headers(extra, target, nxt)
+                    current_method = redirect_method(current_method, response.status_code)
+                    current = nxt
+                    if current_method == "GET":
+                        json = None
+                        content = None
+                    continue
+                body = await _read_bounded_body(response, max_bytes)
+                return _response_from_body(response, body)
 
     raise UnsafeUrlError("Too many redirects.")

@@ -16,6 +16,8 @@ from internal.llm.ssrf import (
     MAX_URL_LENGTH,
     PinnedTarget,
     UnsafeUrlError,
+    redirect_method,
+    strip_cross_origin_headers,
 )
 
 if TYPE_CHECKING:
@@ -265,27 +267,6 @@ def _sanitized_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
     return extra
 
 
-_SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
-
-
-def _strip_cross_origin_headers(
-    headers: dict[str, str], prev: PinnedTarget, next_url: str
-) -> dict[str, str]:
-    next_parsed = httpx.URL(next_url)
-    next_port = next_parsed.port or (443 if next_parsed.scheme == "https" else 80)
-    next_host = (next_parsed.host or "").rstrip(".").lower()
-    if (next_parsed.scheme, next_host, next_port) == (prev.scheme, prev.hostname, prev.port):
-        return headers
-    return {k: v for k, v in headers.items() if k.lower() not in _SENSITIVE_REDIRECT_HEADERS}
-
-
-def _redirect_method(method: str, status_code: int) -> str:
-    upper = method.upper()
-    if status_code == 303 or (status_code in (301, 302) and upper == "POST"):
-        return "GET"
-    return upper
-
-
 async def guarded_knowledge_request(
     method: str,
     url: str,
@@ -331,8 +312,8 @@ async def guarded_knowledge_request(
             ) as response:
                 nxt = _next_redirect_url(response, current, hop)
                 if nxt is not None:
-                    extra = _strip_cross_origin_headers(extra, target, nxt)
-                    current_method = _redirect_method(current_method, response.status_code)
+                    extra = strip_cross_origin_headers(extra, target, nxt)
+                    current_method = redirect_method(current_method, response.status_code)
                     current = nxt
                     if current_method == "GET":
                         json_body = None

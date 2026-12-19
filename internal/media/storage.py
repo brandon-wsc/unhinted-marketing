@@ -545,10 +545,17 @@ async def _fetch_provider_image(url: str) -> tuple[bytes, tuple[str, str]]:
     the sniffed ``(content_type, ext)``. Raises ``MediaStorageError`` on any
     failure — a dead external URL is never stored.
     """
-    from internal.llm.ssrf import UnsafeUrlError, guarded_request
+    from internal.llm.ssrf import ResponseTooLargeError, UnsafeUrlError, guarded_request
 
     try:
-        response = await guarded_request("GET", url, timeout=_PROVIDER_IMAGE_TIMEOUT)
+        response = await guarded_request(
+            "GET",
+            url,
+            timeout=_PROVIDER_IMAGE_TIMEOUT,
+            max_bytes=_PROVIDER_IMAGE_MAX_BYTES,
+        )
+    except ResponseTooLargeError as exc:
+        raise MediaStorageError("Provider image exceeds the size limit.") from exc
     except UnsafeUrlError as exc:
         raise MediaStorageError("Provider image URL is not fetchable.") from exc
     except httpx.HTTPError as exc:
