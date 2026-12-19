@@ -1,8 +1,4 @@
-"""Deployment media storage config + local→S3 migrate (ADR 0025).
-
-Deployment-wide resource: platform ADMIN+ may read, platform SUPERADMIN edits.
-Company tenant roles have no access — the bucket serves every company.
-"""
+"""Deployment media storage config + local→S3 migrate (ADR 0025)."""
 
 from __future__ import annotations
 
