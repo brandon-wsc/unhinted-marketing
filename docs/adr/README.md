@@ -64,7 +64,6 @@ IDs are permanent and never reused. A gap can mean the decision was never writte
 | [0060](./0060-langchain-inner-harness.md) | LangChain inner harness |
 | [0061](./0061-create-agent-inner-loop.md) | `create_agent` inner loop |
 | [0062](./0062-session-main-agent.md) | Session main agent: collapse the cognition pipeline |
-| [0063](./0063-session-agent-end-replies.md) | Session agent replies land only at END; continuation replies are live-only |
 | [0064](./0064-legacy-topology-cutover.md) | Legacy session topology cutover: delete the route_intent pipeline |
 | [0065](./0065-shared-state-backends.md) | Shared-state backends: optional Redis behind an in-process default |
 | [0066](./0066-short-lived-db-transactions.md) | Short-lived DB transactions: never hold a Postgres connection across external I/O |
@@ -78,6 +77,7 @@ IDs are permanent and never reused. A gap can mean the decision was never writte
 | [0074](./0074-deterministic-voice-lint-before-reviewer.md) | Deterministic voice lint before reviewer |
 | [0075](./0075-outbound-knowledge-sources-via-mcp.md) | Outbound Knowledge Sources via read-only MCP |
 | [0076](./0076-turn-in-flight-visibility-and-sse-stall-recovery.md) | In-flight turn visibility and SSE stall recovery |
+| [0077](./0077-session-context-continuity.md) | Session context continuity: persist park replies, native history, wider recap |
 
 ## Format
 

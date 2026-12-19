@@ -54,6 +54,102 @@ def test_slow_probe_is_opt_in() -> None:
 
 
 @pytest.mark.asyncio
+async def test_session_agent_history_precedes_prompt_as_native_messages() -> None:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    captured: list[list] = []
+
+    class _CaptureChat(_ScriptedChat):
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            captured.append(list(messages))
+            yield from super()._stream(messages, stop, run_manager, **kwargs)
+
+    SA.set_agent_model_override(
+        _CaptureChat(messages=iter([AIMessage(content="ok")]))
+    )
+    text = await SA.stream_session_agent(
+        user_prompt='{"latest":"而家問"}',
+        session_id=None,
+        deps=SA.SessionAgentDeps(),
+        history=[
+            {"role": "user", "content": "之前問"},
+            {"role": "assistant", "content": "上次答"},
+        ],
+    )
+    assert text == "ok"
+    sent = captured[0]
+    assert isinstance(sent[0], SystemMessage)
+    assert [type(m) for m in sent[1:]] == [HumanMessage, AIMessage, HumanMessage]
+    assert [m.content for m in sent[1:]] == ["之前問", "上次答", '{"latest":"而家問"}']
+
+
+@pytest.mark.asyncio
+async def test_stream_session_agent_estimate_counts_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from internal.llm import recorder
+
+    sent: list = []
+    monkeypatch.setattr(recorder, "submit", sent.append)
+    SA.set_agent_model_override(
+        _ScriptedChat(
+            messages=iter([AIMessage(content="ok")]),
+            messages_count_fails=True,
+            per_text_tokens=7,
+        )
+    )
+    await SA.stream_session_agent(
+        user_prompt="now",
+        session_id=None,
+        deps=SA.SessionAgentDeps(),
+        history=[
+            {"role": "user", "content": "q0"},
+            {"role": "assistant", "content": "a0"},
+        ],
+    )
+    rec = sent[0]
+    assert (rec.prompt_tokens, rec.completion_tokens, rec.total_tokens) == (28, 7, 35)
+
+
+def test_estimate_prompt_and_completions_includes_history_fallback() -> None:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    history = [HumanMessage(content="q0"), AIMessage(content="a0")]
+    prompt, completions = H._estimate_prompt_and_completions(
+        "sys", "now", [], None, history=history
+    )
+    assert prompt == [SystemMessage(content="sys"), *history, HumanMessage(content="now")]
+    assert completions == []
+
+    aborted_prompt, _ = H._estimate_prompt_and_completions(
+        "sys", "now", [], None, aborted=True, history=history
+    )
+    assert aborted_prompt == [
+        SystemMessage(content="sys"),
+        *history,
+        HumanMessage(content="now"),
+    ]
+
+
+def test_estimate_prompt_and_completions_uses_final_messages_with_history() -> None:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    history = [HumanMessage(content="q0"), AIMessage(content="a0")]
+    final = [*history, HumanMessage(content="now"), AIMessage(content="reply")]
+    aborted_prompt, aborted_completions = H._estimate_prompt_and_completions(
+        "sys", "now", final, None, aborted=True, history=history
+    )
+    assert aborted_prompt == [SystemMessage(content="sys"), *final]
+    assert aborted_completions == []
+
+    prompt, completions = H._estimate_prompt_and_completions(
+        "sys", "now", final, None, history=history
+    )
+    assert prompt == [SystemMessage(content="sys"), *final[:-1]]
+    assert completions == [final[-1]]
+
+
+@pytest.mark.asyncio
 async def test_session_agent_streams_delta_with_fake_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

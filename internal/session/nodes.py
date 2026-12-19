@@ -71,18 +71,22 @@ def _last_user_text(state: SessionState) -> str:
             return str(m.get("content") or "")
     return ""
 
-def _trim_thread(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """User/assistant turns only, non-empty, content capped at 400 chars."""
-    out: list[dict[str, str]] = []
+def _transcript_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Non-empty user/assistant turns as (role, raw content)."""
+    turns: list[tuple[str, str]] = []
     for m in messages:
         role = str(m.get("role") or "")
-        if role not in ("user", "assistant"):
-            continue
-        content = str(m.get("content") or "").strip()
-        if not content:
-            continue
-        out.append({"role": role, "content": content[:400]})
-    return out
+        content = str(m.get("content") or "")
+        if role in ("user", "assistant") and content.strip():
+            turns.append((role, content))
+    return turns
+
+def _trim_thread(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """User/assistant turns only, non-empty, content capped at 400 chars."""
+    return [
+        {"role": role, "content": content.strip()[:400]}
+        for role, content in _transcript_turns(messages)
+    ]
 
 def _recent_thread(state: SessionState, *, limit: int = 6) -> list[dict[str, str]]:
     """Trimmed user/assistant turns for the research follow-up hint."""
@@ -318,12 +322,10 @@ def route_after_fast_rules(state: SessionState) -> str:
     """ADR 0062: deterministic confirm intercept — ack_confirm before the agent."""
     return "ack_confirm" if state.get("confirm_intent") else "thread_recap"
 
-# ADR 0057 — rolling recap of messages older than the raw window.
-# Invariant: thread_summary + the live window = the whole transcript.
-RECAP_RAW_TAIL = 8
-RECAP_MIN_NEW = 8
-RECAP_MAX_FOLD = 40
-RECAP_MSG_CHARS = 400
+RECAP_RAW_TAIL = 24
+RECAP_MIN_NEW = 12
+RECAP_MAX_FOLD = 60
+RECAP_MSG_CHARS = 1200
 
 def _recap_due(state: SessionState) -> tuple[int, int]:
     """(prefix_len, summary_upto) — an LLM call is due once the gap hits RECAP_MIN_NEW."""
@@ -345,8 +347,18 @@ def _live_messages(state: SessionState) -> list[dict]:
     return list(messages[max(upto, len(messages) - (RECAP_RAW_TAIL + RECAP_MIN_NEW - 1)) :])
 
 def _live_thread(state: SessionState) -> list[dict[str, str]]:
-    """Trimmed live window for session_agent payloads."""
+    """Trimmed live window for the research query payload."""
     return _trim_thread(_live_messages(state))
+
+def _agent_history(state: SessionState) -> list[dict[str, str]]:
+    """Native-history rows for the session agent: live tail minus the current ask."""
+    rows = [
+        {"role": role, "content": content}
+        for role, content in _transcript_turns(_live_messages(state))
+    ]
+    if rows and rows[-1]["role"] == "user" and rows[-1]["content"] == _last_user_text(state):
+        rows.pop()
+    return rows
 
 def _thread_summary(state: SessionState) -> str:
     return str(state.get("thread_summary") or "")
@@ -364,18 +376,12 @@ async def thread_recap(state: SessionState) -> dict[str, Any]:
     if prefix_len - upto < RECAP_MIN_NEW or not has_llm_credentials():
         return {}
     new_msgs = [
-        {
-            "role": str(m.get("role") or ""),
-            "content": str(m.get("content") or "")[:RECAP_MSG_CHARS],
-        }
-        # First fold on an old session caps at RECAP_MAX_FOLD — the overflow
-        # before that is dropped, not summarized; summary_upto still advances.
-        for m in messages[max(upto, prefix_len - RECAP_MAX_FOLD) : prefix_len]
-        if str(m.get("role") or "") in ("user", "assistant") and str(m.get("content") or "").strip()
+        {"role": role, "content": content[:RECAP_MSG_CHARS]}
+        for role, content in _transcript_turns(
+            messages[max(upto, prefix_len - RECAP_MAX_FOLD) : prefix_len]
+        )
     ]
     if not new_msgs:
-        # Degenerate content — still mark the fold point so the same empty
-        # slice is not retried every turn.
         return {"summary_upto": prefix_len}
     payload = json.dumps(
         {
@@ -386,7 +392,7 @@ async def thread_recap(state: SessionState) -> dict[str, Any]:
     )
     try:
         summary = await complete_text(
-            tier=NODE_MODEL_TIERS["thread_recap"] or ModelTier.CHEAP,
+            tier=NODE_MODEL_TIERS["thread_recap"] or ModelTier.MEDIUM,
             system=prompts.THREAD_RECAP,
             user=payload,
         )
@@ -439,7 +445,6 @@ def _session_agent_ids(state: SessionState) -> tuple[uuid.UUID | None, uuid.UUID
 def _session_agent_payload(state: SessionState, user: str) -> str:
     pack = _voice_pack(state)
     payload: dict[str, Any] = {
-        "history": _live_messages(state),
         "latest": user,
         "thread_summary": _thread_summary(state),
         "mode": state.get("mode", MODE_CHAT),
@@ -543,6 +548,7 @@ async def session_agent(state: SessionState) -> dict[str, Any]:
                 user_prompt=_session_agent_payload(state, user),
                 session_id=_thread_uuid(state),
                 deps=deps,
+                history=_agent_history(state),
             )
         except LlmProviderError as exc:
             logger.warning("session_agent LLM stream failed: %s", exc.message)
@@ -603,13 +609,12 @@ def _session_agent_out(
     nxt = _agent_next(deps)
     out: dict[str, Any] = {"agent_next": nxt}
     _merge_agent_outputs(out, deps)
+    if reply:
+        out["messages"] = _append_assistant(state, reply)
     if nxt:
-        # ADR 0063: the pipeline is still running — the reply streams live via
-        # message.delta but never persists; only an END reply lands in messages.
         return out
     if not reply:
-        reply = _idle_agent_reply(chinese=chinese)
-    out["messages"] = _append_assistant(state, reply)
+        out["messages"] = _append_assistant(state, _idle_agent_reply(chinese=chinese))
     out["mode"] = MODE_CHAT
     return out
 

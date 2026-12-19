@@ -112,8 +112,7 @@ async def test_agent_propose_then_handoff_routes_to_angle_gate(monkeypatch) -> N
     assert out["intent"] == "start"
     assert out["brief"]["angles"] == ["角度甲", "角度乙"]
     assert out["mode"] == MODE_AGENT
-    # ADR 0063: the pipeline is still running — the reply never persists.
-    assert "messages" not in out
+    assert out["messages"][-1]["content"] == "俾你揀角度先。"
 
 
 @pytest.mark.asyncio
@@ -186,13 +185,12 @@ async def test_agent_draft_post_routes_to_grounding(monkeypatch) -> None:
     assert out["agent_next"] == "grounding_check"
     assert out["draft"]["caption"] == "新 caption"
     assert out["chosen_angle"] is None
-    # ADR 0063: a mid-pipeline reply streams live but never lands in messages.
-    assert "messages" not in out
+    assert out["messages"][-1]["content"] == "寫緊個稿…"
 
 
 @pytest.mark.asyncio
-async def test_agent_continuation_reply_never_persists(monkeypatch) -> None:
-    """ADR 0063: agent_next set → the reply is live-only; only END replies land."""
+async def test_agent_continuation_reply_persists_when_parked(monkeypatch) -> None:
+    """ADR 0077: agent_next set still persists a non-empty reply."""
     from internal.session import image_harness as IH
 
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
@@ -209,7 +207,7 @@ async def test_agent_continuation_reply_never_persists(monkeypatch) -> None:
         _base_state(mode=MODE_PREVIEW, draft={"caption": "cap"}, need_image=True)
     )
     assert out["agent_next"] == "executor_image_gen"
-    assert "messages" not in out
+    assert out["messages"][-1]["content"] == "整緊個圖 plan…"
 
 
 @pytest.mark.asyncio
@@ -426,6 +424,96 @@ async def test_agent_fallback_reply_without_llm(monkeypatch) -> None:
     assert out["agent_next"] is None
     assert out["mode"] == MODE_CHAT
     assert out["messages"][-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_agent_empty_reply_end_uses_idle_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    SA.set_agent_model_override(_scripted(""))
+    out = await N.session_agent(_base_state())
+    assert out["agent_next"] is None
+    assert out["mode"] == MODE_CHAT
+    assert out["messages"][-1]["content"] == N._idle_agent_reply(chinese=True)
+
+
+@pytest.mark.asyncio
+async def test_parked_turn_reply_persisted_as_assistant_message(monkeypatch) -> None:
+    import uuid as uuid_mod
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from internal.session.service.persist import _persist_after_invoke
+
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+
+    async def fake_propose(payload: dict) -> DH.ProposeAnglesResult:
+        return _fake_propose()
+
+    monkeypatch.setattr(DH, "run_propose_angles", fake_propose)
+    SA.set_agent_model_override(
+        _scripted(_propose_call(), _handoff_call("start"), "俾你揀角度先。")
+    )
+    out = await N.session_agent(_base_state())
+    assert out["agent_next"] == "angle_gate"
+    assert out["messages"][-1]["content"] == "俾你揀角度先。"
+
+    saved: list[tuple[str, str]] = []
+    saved_ids: list = []
+
+    async def fake_add(db, *, session_id, role, content, metadata=None, created_at=None):
+        saved.append((role, content))
+        msg = SimpleNamespace(id=uuid_mod.uuid4(), role=role, content=content)
+        saved_ids.append(msg.id)
+        return msg
+
+    tracked: list = []
+    session = SimpleNamespace(
+        id=uuid_mod.uuid4(),
+        company_id=uuid_mod.uuid4(),
+        user_id=uuid_mod.uuid4(),
+        mode=MODE_AGENT,
+        status="active",
+        state={},
+        updated_at=None,
+    )
+    with (
+        patch("internal.memory.repos.add_session_message", fake_add),
+        patch("internal.session.events.session_event_bus.publish_many", AsyncMock()),
+        patch(
+            "internal.session.service.persist.session_leases.verify_active",
+            AsyncMock(return_value=True),
+        ),
+        patch(
+            "internal.session.service.persist.session_leases.track_message",
+            lambda _sid, mid: tracked.append(mid),
+        ),
+    ):
+        result = await _persist_after_invoke(
+            AsyncMock(),
+            session,
+            user_msg=None,
+            message_dicts=[{"role": "user", "content": "幫我做帖"}],
+            values=out,
+            still_interrupted=True,
+            parked_node="angle_gate",
+            progress_events=[],
+            provider_error=None,
+            user_content="幫我做帖",
+            pre_state={},
+            entry=SimpleNamespace(message_ids=[]),
+        )
+
+    assert saved == [("assistant", "俾你揀角度先。")]
+    assert [m.content for m in result["assistant_messages"]] == ["俾你揀角度先。"]
+    assert tracked == saved_ids
+    assert session.state["awaiting_angle_pick"] is True
+    resumed = _base_state(
+        messages=[{"role": "user", "content": "幫我做帖"}, *out["messages"]]
+    )
+    assert N._agent_history(resumed)[-1] == {
+        "role": "assistant",
+        "content": "俾你揀角度先。",
+    }
 
 
 def test_graph_topology() -> None:
