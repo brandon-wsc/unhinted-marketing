@@ -22,7 +22,7 @@ from internal.config import settings
 from internal.llm.image_api import compat_images_models_url
 from internal.llm.keys import ByokEncryptionError, decrypt_key
 from internal.llm.resolve import VERTEX_AI_EXPRESS_API_BASE, gemini_catalog_id
-from internal.llm.ssrf import UnsafeUrlError, guarded_request
+from internal.llm.ssrf import ResponseTooLargeError, UnsafeUrlError, guarded_request
 from internal.llm.vertex_express import (
     VERTEX_EXPRESS_PROBE_MODEL,
     VERTEX_EXPRESS_PROBE_TIMEOUT_MS,
@@ -291,6 +291,8 @@ def _kind_from_exc_text(exc: BaseException) -> str:
 
 
 def _kind_from_exc(exc: BaseException) -> str:
+    if isinstance(exc, ResponseTooLargeError):
+        return "provider"
     if isinstance(exc, UnsafeUrlError):
         return "connection"
     if isinstance(exc, httpx.TimeoutException):

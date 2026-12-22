@@ -273,6 +273,11 @@ def _response_from_body(response: httpx.Response, body: bytes) -> httpx.Response
     )
 
 
+async def read_bounded_response(response: httpx.Response, max_bytes: int) -> httpx.Response:
+    body = await _read_bounded_body(response, max_bytes)
+    return _response_from_body(response, body)
+
+
 async def guarded_request(
     method: str,
     url: str,
@@ -331,7 +336,6 @@ async def guarded_request(
                         json = None
                         content = None
                     continue
-                body = await _read_bounded_body(response, max_bytes)
-                return _response_from_body(response, body)
+                return await read_bounded_response(response, max_bytes)
 
     raise UnsafeUrlError("Too many redirects.")
