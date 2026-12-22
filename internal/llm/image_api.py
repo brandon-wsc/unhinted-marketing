@@ -16,13 +16,20 @@ import httpx
 
 from internal.cache import get_cache
 from internal.llm.resolve import Source
-from internal.llm.ssrf import UnsafeUrlError, guarded_request
+from internal.llm.ssrf import (
+    MAX_RESPONSE_BYTES,
+    UnsafeUrlError,
+    guarded_request,
+    read_bounded_response,
+)
 
 logger = logging.getLogger(__name__)
 
 CompatImageApi = Literal["dedicated", "generations"]
 
 IMAGE_API_CACHE_TTL_SECONDS = 60.0
+# Inline base64 of a 20MB image plus its JSON envelope.
+IMAGE_RESPONSE_MAX_BYTES = 32 * 1024 * 1024
 _KEY_PREFIX = "image_api:"
 
 
@@ -83,6 +90,7 @@ async def compat_http(
     api_key: str | None,
     json: Any = None,
     timeout: float,
+    max_bytes: int = MAX_RESPONSE_BYTES,
 ) -> httpx.Response:
     """GET/POST a compat base. Org URLs are SSRF-pinned; env is trusted."""
     headers = bearer_headers(api_key)
@@ -93,15 +101,17 @@ async def compat_http(
             headers=headers,
             json=json,
             timeout=timeout,
+            max_bytes=max_bytes,
         )
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout),
-        follow_redirects=False,
-        trust_env=False,
-    ) as client:
-        response = await client.request(method.upper(), url, headers=headers, json=json)
-        await response.aread()
-        return response
+    async with (
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client,
+        client.stream(method.upper(), url, headers=headers, json=json) as response,
+    ):
+        return await read_bounded_response(response, max_bytes)
 
 
 def _json_body(response: httpx.Response) -> Any | None:
@@ -167,6 +177,7 @@ async def post_dedicated_image(
         api_key=api_key,
         json=body,
         timeout=timeout,
+        max_bytes=IMAGE_RESPONSE_MAX_BYTES,
     )
 
 

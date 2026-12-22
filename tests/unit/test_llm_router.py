@@ -53,6 +53,14 @@ def test_wrap_unsupported_image_bad_request() -> None:
     assert "cannot generate images" in err.message
 
 
+def test_wrap_oversized_response_as_provider() -> None:
+    from internal.llm.ssrf import ResponseTooLargeError
+
+    err = R._wrap_compat_http_exc(ResponseTooLargeError("too big"), model="m")
+    assert err.kind == "provider"
+    assert "oversized response" in err.message
+
+
 def test_wrap_not_found_as_unsupported() -> None:
     exc = NotFoundError(
         message="The model `deepseek-v4-flash` does not exist",

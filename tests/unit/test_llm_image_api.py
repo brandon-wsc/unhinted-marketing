@@ -148,6 +148,35 @@ async def test_env_compat_http_skips_ssrf(monkeypatch: pytest.MonkeyPatch) -> No
     assert response.json() == {"ok": True}
 
 
+@pytest.mark.asyncio
+async def test_env_compat_http_rejects_oversized_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from internal.llm.ssrf import ResponseTooLargeError
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(200, content=b"x" * 100)
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    def fake_client(**kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_client(**kwargs)
+
+    monkeypatch.setattr(I.httpx, "AsyncClient", fake_client)
+    with pytest.raises(ResponseTooLargeError, match="size limit"):
+        await I.compat_http(
+            "GET",
+            "http://127.0.0.1:4000/v1/images/models",
+            source="env",
+            api_key="sk-env",
+            timeout=8.0,
+            max_bytes=32,
+        )
+
+
 def test_dedicated_size_drops_dalle_default() -> None:
     assert I._dedicated_size(None) is None
     assert I._dedicated_size("1024x1024") is None
@@ -160,9 +189,11 @@ async def test_post_dedicated_image_omits_dalle_size(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bodies: list[dict[str, object]] = []
+    caps: list[int] = []
 
     async def fake_http(method: str, url: str, **kwargs: Any) -> httpx.Response:
         bodies.append(kwargs.get("json") or {})
+        caps.append(kwargs["max_bytes"])
         return httpx.Response(200, json={"data": []}, request=httpx.Request(method, url))
 
     monkeypatch.setattr(I, "compat_http", fake_http)
@@ -188,3 +219,4 @@ async def test_post_dedicated_image_omits_dalle_size(
         size="2K",
     )
     assert bodies[-1]["size"] == "2K"
+    assert caps == [I.IMAGE_RESPONSE_MAX_BYTES, I.IMAGE_RESPONSE_MAX_BYTES]

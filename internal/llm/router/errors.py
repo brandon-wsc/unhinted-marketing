@@ -15,7 +15,7 @@ from litellm.exceptions import (
     UnsupportedParamsError,
 )
 
-from internal.llm.ssrf import UnsafeUrlError
+from internal.llm.ssrf import ResponseTooLargeError, UnsafeUrlError
 
 from .types import LlmProviderError
 
@@ -220,6 +220,12 @@ def _wrap_http_image_error(response: httpx.Response, *, model: str) -> LlmProvid
 
 
 def _wrap_compat_http_exc(exc: BaseException, *, model: str) -> LlmProviderError:
+    if isinstance(exc, ResponseTooLargeError):
+        return LlmProviderError(
+            f"LLM endpoint returned an oversized response for {model}.",
+            model=model,
+            kind="provider",
+        )
     if isinstance(exc, UnsafeUrlError):
         return LlmProviderError(
             f"Could not connect to LLM endpoint for {model}. Check LLM_API_BASE / network.",

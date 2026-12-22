@@ -315,6 +315,17 @@ async def test_persist_generated_image_provider_unsafe_url(
 
 
 @pytest.mark.asyncio
+async def test_persist_generated_image_provider_oversized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from internal.llm.ssrf import ResponseTooLargeError
+
+    _patch_provider_fetch(monkeypatch, ResponseTooLargeError("too big"))
+    with pytest.raises(S.MediaStorageError, match="size limit"):
+        await S.persist_generated_image("https://cdn.example/big.png", key=KEY)
+
+
+@pytest.mark.asyncio
 async def test_persist_generated_image_provider_non_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

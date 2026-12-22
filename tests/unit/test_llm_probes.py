@@ -538,3 +538,27 @@ async def test_probe_image_model_live_dedicated_skips_litellm(
     assert result.ok is True
     assert posted["model"] == "bytedance-seed/seedream-4.5"
     assert "size" not in posted
+
+
+@pytest.mark.asyncio
+async def test_probe_provider_auth_oversized_response_is_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from internal.llm.probes import probe_provider_auth
+    from internal.llm.ssrf import ResponseTooLargeError
+
+    monkeypatch.setattr("internal.llm.probes.decrypt_key", lambda _: "sk-test")
+
+    async def fake_guarded(*_args: object, **_kwargs: object) -> httpx.Response:
+        raise ResponseTooLargeError("too big")
+
+    monkeypatch.setattr("internal.llm.probes.guarded_request", fake_guarded)
+
+    class P:
+        provider_type = "openai"
+        api_base = None
+        api_key_encrypted = "cipher"
+
+    result = await probe_provider_auth(P())  # type: ignore[arg-type]
+    assert result.ok is False
+    assert result.error_kind == "provider"
