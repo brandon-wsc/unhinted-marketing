@@ -41,3 +41,14 @@ PYSEC-2026-4403
 PYSEC-2026-4404
 PYSEC-2026-4405
 PYSEC-2026-4406
+
+# pillow 13.0.0 — no fixed release exists as of 2026-12-22 (PyPI latest is
+# 13.0.0), currently uninstallable: fastembed and semantic-router require
+# pillow, so the hashed locks cannot move. The advisory is an ImageMath
+# integer divide/modulo overflow (INT32_MIN / -1) that crashes the process
+# when an application calls ImageMath on a crafted mode-I TIFF. pillow is
+# only transitive here: no first-party module imports PIL, and our fastembed
+# path constructs TextEmbedding only, never the image model modules that
+# touch image transforms. Re-check on 2027-01-22 and on any pillow release
+# > 13.0.0, and remove this block once the upgrade is possible.
+CVE-2026-137940
