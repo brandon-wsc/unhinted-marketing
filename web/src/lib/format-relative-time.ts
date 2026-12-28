@@ -1,4 +1,4 @@
-export type RelativeTimeUnit = "s" | "m" | "h" | "d";
+type RelativeTimeUnit = "s" | "m" | "h" | "d";
 
 export type RelativeTimeResult =
   | { kind: "relative"; unit: RelativeTimeUnit; n: number }

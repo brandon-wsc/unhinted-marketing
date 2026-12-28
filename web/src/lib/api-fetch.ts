@@ -9,7 +9,7 @@ export type ApiRequestInit = RequestInit & {
 /** Maps a failed Response to the Error a call site wants thrown. */
 export type ApiErrorMapper = (res: Response) => Promise<Error>;
 
-export const defaultApiErrorMapper: ApiErrorMapper = async (res) =>
+const defaultApiErrorMapper: ApiErrorMapper = async (res) =>
   new Error(await parseApiErrorResponse(res));
 
 function toRequestInit(init?: ApiRequestInit): RequestInit | undefined {

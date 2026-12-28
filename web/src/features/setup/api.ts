@@ -14,7 +14,7 @@ export type SetupStatus = {
 
 export type SetupEmailBackend = "link" | "smtp" | "console";
 
-export type SetupEmailConfig = {
+type SetupEmailConfig = {
   backend: SetupEmailBackend;
   email_from?: string;
   smtp_host?: string;

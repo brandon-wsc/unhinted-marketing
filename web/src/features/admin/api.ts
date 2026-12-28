@@ -125,7 +125,7 @@ export type SessionTrace = {
   }>;
 };
 
-export type ResearchSignalHit = {
+type ResearchSignalHit = {
   signal_id: string;
   source: string;
   title: string;

@@ -71,8 +71,6 @@ import { useAgentTrail } from "./use-agent-trail";
 import { useAttachmentStaging } from "./use-attachment-staging";
 import { useSessionHistory } from "./use-session-history";
 
-export { parseBrief } from "./session-helpers";
-
 type SseReadyHandle = { promise: Promise<void>; resolve: () => void };
 
 type TurnInFlightField = { turn_in_flight?: boolean };

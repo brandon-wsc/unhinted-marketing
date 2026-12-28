@@ -181,9 +181,9 @@ export async function apiArchiveProduct(
   );
 }
 
-export type ProposalFieldChange = "added" | "changed" | "removed" | "same";
+type ProposalFieldChange = "added" | "changed" | "removed" | "same";
 
-export type ProductProposalFieldDiff = {
+type ProductProposalFieldDiff = {
   key: string;
   current: string | null;
   proposed: string | null;
@@ -262,7 +262,7 @@ export async function apiRejectProposal(
   );
 }
 
-export type CompanyMemberRole = "owner" | "admin" | "member";
+type CompanyMemberRole = "owner" | "admin" | "member";
 export type InviteRole = "admin" | "member";
 
 export type CompanyMember = {
@@ -458,7 +458,7 @@ export async function apiPatchGovernance(
     statusErrorMapper,
   );
 }
-export type PublishApprovalMediaItem = {
+type PublishApprovalMediaItem = {
   id: string;
   url: string | null;
   plan: Record<string, unknown>;
@@ -534,7 +534,7 @@ export type ByokProviderType =
   | "vertex_ai";
 export type ByokCapability = "chat" | "image";
 export type ByokCapabilitySource = "provider_metadata" | "inferred" | "manual";
-export type ByokKeySource = "org" | "env";
+type ByokKeySource = "org" | "env";
 
 export type ByokProviderItem = {
   id: string;
@@ -805,7 +805,7 @@ export type SocialAccountItem = {
   updated_at: string;
 };
 
-export type SocialAccountList = {
+type SocialAccountList = {
   items: SocialAccountItem[];
 };
 
@@ -908,7 +908,7 @@ export async function apiCancelInstagramOAuth(
   );
 }
 
-export type StorageBackend = "local" | "s3";
+type StorageBackend = "local" | "s3";
 
 export type StorageMigrationState =
   | "validating"
@@ -1050,7 +1050,6 @@ export type KnowledgeSourceDiscoverRequest =
   components["schemas"]["KnowledgeSourceDiscoverRequest"];
 export type KnowledgeSourceDiscoverResponse =
   components["schemas"]["KnowledgeSourceDiscoverResponse"];
-export type KnowledgeSourceToolPreview = components["schemas"]["KnowledgeSourceToolPreview"];
 export type KnowledgeSourceCreateInput = components["schemas"]["KnowledgeSourceCreate"];
 export type KnowledgeSourceUpdateInput = components["schemas"]["KnowledgeSourceUpdate"];
 export type KnowledgeSourceReapproveInput =

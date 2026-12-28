@@ -476,69 +476,6 @@ function RenameField({
   );
 }
 
-/** Mobile: left sheet overlay. */
-export function SessionHistoryMobileSheet({
-  open,
-  onClose,
-  sessions,
-  loading,
-  activeSessionId,
-  onSelect,
-  onNewChat,
-  onRename,
-  onPin,
-  onDelete,
-  onSearch,
-}: {
-  open: boolean;
-  onClose: () => void;
-  sessions: SessionListItem[];
-  loading: boolean;
-  activeSessionId: string | null;
-  onSelect: (sessionId: string) => void;
-  onNewChat: () => void;
-  onRename: (sessionId: string, title: string) => Promise<unknown>;
-  onPin: (sessionId: string, pinned: boolean) => Promise<unknown>;
-  onDelete: (sessionId: string) => Promise<unknown>;
-  onSearch: (query: string) => void;
-}) {
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-40 flex md:hidden">
-      <button
-        type="button"
-        className="absolute inset-0 bg-black/40"
-        aria-label="Close"
-        onClick={onClose}
-      />
-      <div
-        className="relative h-full max-w-[85vw] shadow-xl [&_aside]:border-r-0"
-        style={{ width: SESSION_PANE.historyExpanded }}
-      >
-        <SessionHistorySidebar
-          collapsed={false}
-          onToggle={onClose}
-          sessions={sessions}
-          loading={loading}
-          activeSessionId={activeSessionId}
-          onSelect={(id) => {
-            onSelect(id);
-            onClose();
-          }}
-          onNewChat={() => {
-            onNewChat();
-            onClose();
-          }}
-          onRename={onRename}
-          onPin={onPin}
-          onDelete={onDelete}
-          onSearch={onSearch}
-        />
-      </div>
-    </div>
-  );
-}
-
 function SidebarIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden>
