@@ -11,14 +11,16 @@ CVE-2026-116684
 CVE-2026-116685
 CVE-2026-116686
 
-# wcmatch 8.5.2 — fixed in 11.2, currently uninstallable: every semgrep
-# release ≤1.186.0 (the newest) requires wcmatch~=8.3, so the lock cannot
-# bump. The advisory is a polynomial ReDoS needing an attacker-controlled
-# file name matched against a developer-controlled multi-star pattern;
-# semgrep is CI-only tooling (requirements-ci.txt) that scans our own
-# source tree with trusted rule packs, so neither side of the match is
-# attacker-controlled. Remove once a semgrep release allows wcmatch>=11.2.
+# wcmatch 8.5.2 — fixed in 11.2 (CVE-2026-132276) and 13.0.0 (CVE-2026-141598),
+# currently uninstallable: every semgrep release ≤1.190.0 (the newest) requires
+# wcmatch~=8.3, so the lock cannot bump. Both advisories are polynomial ReDoS
+# flaws needing an attacker-controlled path/file name matched against a
+# multi-star or multi-globstar (**) pattern; semgrep is CI-only tooling
+# (requirements-ci.txt) that scans our own source tree with trusted rule packs,
+# so neither side of the match is attacker-controlled. Remove once a semgrep
+# release allows wcmatch>=13.0.0.
 CVE-2026-132276
+CVE-2026-141598
 
 # orjson 3.13.0 — no fixed release exists as of 2026-12-12 (PyPI latest is
 # 3.13.0), currently uninstallable: langgraph-checkpoint-postgres 3.2.0,
