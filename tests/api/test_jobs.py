@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -197,6 +198,16 @@ async def test_worker_tick_marks_unknown_kind_failed(
 # --- ADR 0058 — commit-bound wake hints (pg_notify + HTTP kick) -----------
 
 
+class _NoteList(list):
+    def __init__(self) -> None:
+        super().__init__()
+        self.arrived = asyncio.Event()
+
+    def record(self, *args) -> None:
+        self.append(args)
+        self.arrived.set()
+
+
 async def _listen_jobs(dsn: str):
     """Raw asyncpg LISTEN — the same shape the worker's ListenLane uses."""
     import asyncpg
@@ -204,15 +215,19 @@ async def _listen_jobs(dsn: str):
     from internal.memory import wake
 
     conn = await asyncpg.connect(wake.database_url_to_dsn(dsn))
-    notes = []
-    await conn.add_listener("jobs", lambda *args: notes.append(args))
+    notes = _NoteList()
+    await conn.add_listener("jobs", notes.record)
     return conn, notes
 
 
-async def _wait_notes(notes: list, n: int, timeout: float = 3.0) -> int:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while len(notes) < n and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.05)
+async def _wait_notes(notes: _NoteList, n: int, timeout: float = 3.0) -> int:
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(timeout):
+            while len(notes) < n:
+                notes.arrived.clear()
+                if len(notes) >= n:
+                    break
+                await notes.arrived.wait()
     return len(notes)
 
 

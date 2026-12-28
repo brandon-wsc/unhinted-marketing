@@ -266,11 +266,15 @@ async def _post_check_run(body: dict) -> None:
             print(f"check-runs {res.status_code}: {res.text[:500]} — continuing")
 
 
+def _append_step_summary(path: str, title: str, summary: str) -> None:
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f"### {title}\n\n{summary}\n")
+
+
 async def _finish(head: str, *, conclusion: str, title: str, summary: str, annotations=()) -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as fh:
-            fh.write(f"### {title}\n\n{summary}\n")
+        await asyncio.to_thread(_append_step_summary, summary_path, title, summary)
     await _post_check_run(
         {
             "name": "except-audit",
