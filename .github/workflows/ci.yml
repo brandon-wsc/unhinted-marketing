@@ -54,6 +54,17 @@ jobs:
           done < <(git log --no-merges --format='%s' '${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}')
           if [ "$bad" -eq 0 ]; then echo "commit subjects ok"; fi
           exit "$bad"
+      - name: Applied Alembic migrations are immutable
+        run: |
+          changed=$(git diff --no-renames --diff-filter=MD --name-only \
+            '${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}' \
+            -- 'migrations/versions/*.py')
+          if [ -n "$changed" ]; then
+            echo "::error::Applied Alembic migrations are immutable and cannot be modified, renamed, or deleted. Create a new forward revision via 'alembic revision -m \"<capability_slug>\"' instead."
+            printf '%s\n' "$changed"
+            exit 1
+          fi
+          echo "alembic migrations ok"
 
   contract:
     name: Contract drift gate (surface ↔ docs)
