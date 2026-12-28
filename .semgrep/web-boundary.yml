@@ -43,3 +43,23 @@ rules:
         - web/src/**/generated/**
         - web/src/**/*.test.ts
         - web/src/**/*.test.tsx
+
+  - id: unhinted.ts.fetch-requires-signal
+    severity: ERROR
+    languages: [typescript]
+    message: >-
+      outbound fetch() without an explicit AbortSignal timeout — pass
+      signal: AbortSignal.timeout(...) or withTimeoutSignal(init?.signal, ms).
+    patterns:
+      - pattern: fetch(...)
+      - pattern-not: "fetch($URL, { ..., signal: $SIG, ... })"
+    paths:
+      include:
+        - web/src/**/*.ts
+        - web/src/**/*.tsx
+        - relay/src/**/*.ts
+      exclude:
+        - web/src/**/generated/**
+        - web/src/**/*.test.ts
+        - web/src/**/*.test.tsx
+        - relay/src/**/*.test.ts

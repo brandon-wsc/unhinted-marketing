@@ -88,7 +88,8 @@ function metaForm(signed: string): Request {
 /** Stub Meta's three exchange calls; returns a recorder for assertions. */
 function stubMetaExchange() {
   const calls: string[] = [];
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     const url = String(input);
     calls.push(url);
     if (url === "https://api.instagram.com/oauth/access_token") {
@@ -312,6 +313,7 @@ describe("Meta platform callbacks", () => {
 
     const seen: { url: string; body: string }[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
       seen.push({ url: String(input), body: String(init?.body) });
       return new Response("{}", { status: 200 });
     });

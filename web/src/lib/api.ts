@@ -1,5 +1,6 @@
 import { API_BASE } from "@/lib/api-base";
 import { apiJson } from "@/lib/api-fetch";
+import { STANDARD_FETCH_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import { parseApiErrorResponse } from "@/lib/parse-api-error";
 
 export type Organization = {
@@ -57,6 +58,7 @@ export async function apiRegister(input: {
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
@@ -68,6 +70,7 @@ export async function apiLogin(input: { email: string; password: string }): Prom
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
@@ -79,6 +82,7 @@ export async function apiVerifyEmail(token: string): Promise<VerifyEmailResponse
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify({ token }),
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
@@ -92,6 +96,7 @@ export async function apiResendVerification(
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
 }
@@ -113,19 +118,25 @@ async function doRefresh(): Promise<TokenResponse> {
   const res = await fetch(`${API_BASE}/auth/refresh`, {
     method: "POST",
     credentials: "include",
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
 }
 
 export async function apiLogout(): Promise<void> {
-  await fetch(`${API_BASE}/auth/logout`, { method: "POST", credentials: "include" });
+  await fetch(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
+  });
 }
 
 export async function apiMe(accessToken: string): Promise<User> {
   const res = await fetch(`${API_BASE}/auth/me`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     credentials: "include",
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();

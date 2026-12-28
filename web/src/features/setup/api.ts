@@ -1,6 +1,7 @@
 import { fetchWithAuth } from "@/context/auth-context";
 import type { TokenResponse } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
+import { STANDARD_FETCH_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import { parseApiErrorResponse } from "@/lib/parse-api-error";
 
 export type DeploymentMode = "cloud" | "onprem";
@@ -75,7 +76,10 @@ export type InstanceSettingsUpdate = {
 };
 
 export async function apiGetSetupStatus(): Promise<SetupStatus> {
-  const res = await fetch(`${API_BASE}/setup/status`, { credentials: "include" });
+  const res = await fetch(`${API_BASE}/setup/status`, {
+    credentials: "include",
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
 }
@@ -86,6 +90,7 @@ export async function apiRunSetup(body: SetupRequestBody): Promise<TokenResponse
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await parseApiErrorResponse(res));
   return res.json();
