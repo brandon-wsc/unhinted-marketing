@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -27,6 +28,7 @@ from schemas.perception import (
 )
 
 router = APIRouter(prefix="/companies", tags=["questions"])
+logger = logging.getLogger(__name__)
 
 
 def _generating_response(
@@ -102,7 +104,11 @@ async def recommended_questions(
     row = await get_latest_questions(db, company_id)
     if row:
         is_stale = row.expires_at <= datetime.now(UTC)
-        live_items = await resolve_live_questions(db, company)
+        try:
+            live_items = await resolve_live_questions(db, company)
+        except Exception:
+            logger.warning("live_questions soft-failed for company=%s", company_id, exc_info=True)
+            live_items = []
         questions, source_signal_ids = _merge_live_and_scheduled(
             live_items, row.questions, row.source_signal_ids
         )

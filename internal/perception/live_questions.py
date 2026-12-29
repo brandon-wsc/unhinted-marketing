@@ -203,22 +203,28 @@ async def _fill_missing_live_questions(
         if not has_llm_credentials():
             return composed
         await db.commit()
-        for sig in missing:
-            item = await _compose_one_live_question(ctx, sig, timeout_seconds=timeout_seconds)
-            if item is None:
-                continue
-            expires_at = sig.expires_at or (now + LIVE_QUESTION_FALLBACK_TTL)
-            key = (sig.signal_id, sig.state_hash or "")
-            await upsert_live_questions(
-                db,
-                company_id=ctx.company.id,
-                signal_id=sig.signal_id,
-                state_hash=sig.state_hash or "",
-                questions=[item],
-                expires_at=expires_at,
-            )
-            await db.commit()
-            composed[key] = [item]
+        results = await asyncio.gather(
+            *[
+                _compose_one_live_question(ctx, sig, timeout_seconds=timeout_seconds)
+                for sig in missing
+            ]
+        )
+    for sig, item in zip(missing, results, strict=True):
+        if item is None:
+            continue
+        expires_at = sig.expires_at or (now + LIVE_QUESTION_FALLBACK_TTL)
+        key = (sig.signal_id, sig.state_hash or "")
+        await upsert_live_questions(
+            db,
+            company_id=ctx.company.id,
+            signal_id=sig.signal_id,
+            state_hash=sig.state_hash or "",
+            questions=[item],
+            expires_at=expires_at,
+        )
+        composed[key] = [item]
+    if composed:
+        await db.commit()
     return composed
 
 

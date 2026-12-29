@@ -87,17 +87,33 @@ async def list_recent_question_history(
         batches = batches[1:]
     return _question_history_lists(batches)
 
+def _find_question_in_batches(batches: Sequence[Any], question_id: str) -> dict | None:
+    for batch in batches:
+        for q in batch or []:
+            if isinstance(q, dict) and str(q.get("id") or "") == question_id:
+                return q
+    return None
+
+
 async def get_question_item(
     db: AsyncSession, company_id: uuid.UUID, question_id: str
 ) -> dict | None:
-    """Look up one landing-card question in the company's latest cache (handoff)."""
+    """Look up one landing-card question in scheduled or active live caches (handoff)."""
     row = await get_latest_questions(db, company_id)
-    if row is None:
-        return None
-    for q in row.questions or []:
-        if isinstance(q, dict) and str(q.get("id") or "") == question_id:
-            return q
-    return None
+    if row is not None:
+        found = _find_question_in_batches([row.questions], question_id)
+        if found is not None:
+            return found
+    live_rows = await db.scalars(
+        select(LiveQuestion.questions)
+        .where(
+            LiveQuestion.company_id == company_id,
+            LiveQuestion.expires_at > datetime.now(UTC),
+        )
+        .order_by(desc(LiveQuestion.created_at))
+        .limit(10)
+    )
+    return _find_question_in_batches(list(live_rows.all()), question_id)
 
 async def create_question_run(
     db: AsyncSession,

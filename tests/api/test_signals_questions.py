@@ -279,3 +279,86 @@ async def test_recommended_questions_run_status_failed_after_cache(client, db_se
     )
     assert res.status_code == 200
     assert res.json()["run_status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_recommended_questions_prepends_active_live_question_and_withdraws_on_expire(
+    client, db_session
+) -> None:
+    data = await register_user(client)
+    company_id = uuid.UUID(data["user"]["organizations"][0]["id"])
+    future = datetime.now(UTC) + timedelta(hours=4)
+
+    await repos.save_recommended_questions(
+        db_session,
+        company_id=company_id,
+        questions=[
+            {
+                "id": "q1",
+                "text": "中秋前夕點出 post？",
+                "source_signal_ids": ["hk_festival:mid_autumn:2026-09-25"],
+            }
+        ],
+        source_signal_ids=["hk_festival:mid_autumn:2026-09-25"],
+        ttl_hours=12,
+    )
+    sig = await repos.upsert_signal(
+        db_session,
+        signal_id="hko_warning:TC8NE",
+        source="hko_warning",
+        title="八號東北烈風或暴風信號生效",
+        url="https://www.hko.gov.hk/tc/wxinfo/dailywx/wxwarntoday.htm",
+        excerpt="八號風球生效",
+        metrics={"fact_summary": "八號風球生效", "implied_public_mood": "留家避風"},
+        status="active",
+        track="breaking",
+        state_hash="t8hash01",
+        expires_at=future,
+    )
+    await repos.upsert_live_questions(
+        db_session,
+        company_id=company_id,
+        signal_id=sig.signal_id,
+        state_hash="t8hash01",
+        questions=[
+            {
+                "id": "live:hko_warning:TC8NE:t8hash01",
+                "text": "八號波留喺屋企，點出個有共鳴 post？",
+                "rationale": "打風留家",
+                "source_signal_ids": [sig.signal_id],
+                "persona_slug": None,
+            }
+        ],
+        expires_at=future,
+    )
+    await db_session.commit()
+
+    res = await client.get(
+        f"/api/companies/{company_id}/recommended-questions",
+        headers=auth_header(data["access_token"]),
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert [q["id"] for q in body["questions"]] == ["live:hko_warning:TC8NE:t8hash01", "q1"]
+    assert body["source_signal_ids"][0] == sig.signal_id
+
+    handoff = await repos.get_question_item(
+        db_session, company_id, "live:hko_warning:TC8NE:t8hash01"
+    )
+    assert handoff is not None
+    assert handoff["source_signal_ids"] == [sig.signal_id]
+
+    await repos.expire_missing_official_signals(
+        db_session,
+        sources=("hko_warning",),
+        active_signal_ids=set(),
+        now=datetime.now(UTC),
+    )
+    await db_session.commit()
+
+    after = await client.get(
+        f"/api/companies/{company_id}/recommended-questions",
+        headers=auth_header(data["access_token"]),
+    )
+    assert after.status_code == 200, after.text
+    assert [q["id"] for q in after.json()["questions"]] == ["q1"]
