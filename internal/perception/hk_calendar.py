@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import httpx
 from lunar_python import Solar
@@ -23,6 +24,7 @@ USER_AGENT = "unhinted-marketing/0.1 (+hk-calendar)"
 LOOKAHEAD_DAYS = 7
 MAX_BRIDGE_WORKDAYS = 3
 MIN_BRIDGE_BREAK_DAYS = 4
+HK_TZ = ZoneInfo("Asia/Hong_Kong")
 
 
 @dataclass(frozen=True)
@@ -148,7 +150,7 @@ def _detect_leave_bridge(holiday: date, holidays: set[date]) -> _LeaveBridge | N
 
 
 def _holiday_trend(
-    day: date, name: str, holidays: set[date], today: date, now: datetime
+    day: date, name: str, holidays: set[date], today: date
 ) -> TrendObject:
     days_until = (day - today).days
     window = _trigger_window(days_until)
@@ -163,7 +165,7 @@ def _holiday_trend(
         fact = f"香港公眾假期：{name}（{day.isoformat()}），距今 {days_until} 日。"
         mood = "打工仔期待假期充電、約朋友聚餐、staycation 或出街消費"
     sig_id = f"{HOLIDAY_SOURCE}:{day.isoformat()}"
-    expires_at = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=now.tzinfo)
+    expires_at = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=HK_TZ).astimezone(UTC)
     return TrendObject(
         signal_id=sig_id,
         source=HOLIDAY_SOURCE,
@@ -208,11 +210,11 @@ def _festivals_for_date(day: date) -> list[_FestivalSpec]:
     return specs
 
 
-def _festival_trend(day: date, spec: _FestivalSpec, today: date, now: datetime) -> TrendObject:
+def _festival_trend(day: date, spec: _FestivalSpec, today: date) -> TrendObject:
     days_until = (day - today).days
     window = _trigger_window(days_until)
     sig_id = f"{FESTIVAL_SOURCE}:{spec.slug}:{day.isoformat()}"
-    expires_at = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=now.tzinfo)
+    expires_at = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=HK_TZ).astimezone(UTC)
     return TrendObject(
         signal_id=sig_id,
         source=FESTIVAL_SOURCE,
@@ -229,7 +231,7 @@ def _festival_trend(day: date, spec: _FestivalSpec, today: date, now: datetime) 
 
 
 def build_calendar_signals(
-    holidays_json: Mapping[str, object], today: date, now: datetime
+    holidays_json: Mapping[str, object], today: date
 ) -> list[TrendObject]:
     """Compute upcoming HK public holidays (with leave-bridging) and local festivals."""
     trends: list[TrendObject] = []
@@ -239,8 +241,8 @@ def build_calendar_signals(
         day = today + timedelta(days=offset)
         holiday_name = holiday_map.get(day)
         if holiday_name is not None:
-            trends.append(_holiday_trend(day, holiday_name, holiday_dates, today, now))
-        trends.extend(_festival_trend(day, spec, today, now) for spec in _festivals_for_date(day))
+            trends.append(_holiday_trend(day, holiday_name, holiday_dates, today))
+        trends.extend(_festival_trend(day, spec, today) for spec in _festivals_for_date(day))
     return trends
 
 

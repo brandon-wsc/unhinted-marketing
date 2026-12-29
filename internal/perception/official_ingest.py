@@ -180,7 +180,7 @@ async def ingest_official_calendar(db: AsyncSession) -> dict[str, int]:
         holidays_ok = False
         counts["errors"] += 1
 
-    trends = build_calendar_signals(holidays_json, today_hk, now)
+    trends = build_calendar_signals(holidays_json, today_hk)
     active_ids: set[str] = set()
     for trend in trends:
         await _upsert_trend(db, trend, now=now)

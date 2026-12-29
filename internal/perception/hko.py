@@ -78,7 +78,7 @@ def _warning_entry_to_trend(entry: object, now: datetime) -> TrendObject | None:
         trigger_window="now",
         expires_at=now + HKO_WARNING_TTL,
         url=HKO_WARNING_PAGE,
-        state_hash=_state_hash(code, "active", action, update_time),
+        state_hash=_state_hash(code, "active", action),
     )
 
 
@@ -118,7 +118,6 @@ def _parse_swt_item(
     desc = str(item.get("desc") or "").strip()
     if not desc:
         return None, None
-    update_time = str(item.get("updateTime") or "").strip()
     verdict = evaluate_brand_safety(desc)
     if verdict.blocked:
         incident = SafetyIncidentDraft(
@@ -145,7 +144,7 @@ def _parse_swt_item(
         trigger_window="imminent",
         expires_at=now + HKO_SWT_TTL,
         url=HKO_WARNING_PAGE,
-        state_hash=_state_hash(signal_id, "potential", update_time or desc),
+        state_hash=_state_hash(signal_id, "potential"),
     )
     return trend, None
 
@@ -190,12 +189,22 @@ def parse_hko_forecast(
 ) -> tuple[list[TrendObject], list[SafetyIncidentDraft]]:
     """Scan HKO 9-day forecast for an approaching tropical cyclone with gale/storm winds."""
     blob = _forecast_text_blob(fnd)
+    verdict = evaluate_brand_safety(blob)
+    if verdict.blocked:
+        incident = SafetyIncidentDraft(
+            incident_key=f"{HKO_SOURCE_FORECAST}:{_state_hash(blob)[:16]}",
+            source=HKO_SOURCE_FORECAST,
+            title="天文台九天天氣預報（安全警示）",
+            summary=blob[:500],
+            scope="territory_wide",
+            expires_at=now + HKO_INCIDENT_TTL,
+        )
+        return [], [incident]
     has_cyclone = any(m in blob for m in _CYCLONE_MARKERS)
     has_gale = any(m in blob for m in _GALE_MARKERS)
     if not (has_cyclone and has_gale):
         return [], []
     summary = str(fnd.get("generalSituation") or blob).strip()[:400]
-    update_time = str(fnd.get("updateTime") or "").strip()
     trend = TrendObject(
         signal_id=f"{HKO_SOURCE_FORECAST}:tropical_cyclone_9d",
         source=HKO_SOURCE_FORECAST,
@@ -207,7 +216,7 @@ def parse_hko_forecast(
         trigger_window="next_9d",
         expires_at=now + HKO_FORECAST_TTL,
         url=HKO_FORECAST_PAGE,
-        state_hash=_state_hash("tropical_cyclone_9d", "potential", update_time or summary),
+        state_hash=_state_hash("tropical_cyclone_9d", "potential"),
     )
     return [trend], []
 

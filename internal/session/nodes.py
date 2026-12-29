@@ -717,7 +717,7 @@ async def _load_active_safety_incidents() -> list[dict[str, str]]:
         async with short_db() as db:
             rows = await list_active_safety_incidents(db, limit=10)
     except Exception:
-        logger.debug("reviewer: active safety incident lookup skipped", exc_info=True)
+        logger.warning("reviewer: active safety incident lookup failed", exc_info=True)
         return []
     return [
         {"title": row.title, "summary": row.summary, "scope": row.scope}

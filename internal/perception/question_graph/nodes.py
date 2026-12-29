@@ -50,10 +50,6 @@ DEEP_MAX = 8
 PRODUCTS_PER_CANDIDATE = 2
 # Timing fuel only — Tavily persists (ADR 0009) but must not dominate next-run recency.
 TIMING_SOURCES = (
-    "hko_warning",
-    "hko_swt",
-    "hko_forecast",
-    "td_traffic",
     "hk_holiday",
     "hk_festival",
     "google_news_hk",
