@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 """Periodic scheduler: enqueues pipeline jobs onto the Postgres queue (ADR 0039).
 
 The scheduler no longer runs pipelines itself — each tick inserts deduped rows
@@ -204,21 +203,21 @@ async def _quiet_fire_due(snap: InstanceSnapshot, fired: _FiredTimers) -> Instan
     return snap
 
 
-async def _run_quiet(snap: InstanceSnapshot) -> None:
+async def _run_quiet(snap: InstanceSnapshot, stop_event: asyncio.Event, kick_port: int) -> None:
     """ADR 0058 §9 — resident but silent: sleep until a tick is due or a kick
     arrives; reload the snapshot on every wake so portal edits keep ADR 0050's
     ~1-minute apply without a 60s DB read."""
     from internal.memory import wake as wake_lib
 
     kick_ev = asyncio.Event()
-    server, task = await wake_lib.serve_kick(settings.kick_port, kick_ev.set)
-    logger.info("Scheduler quiet mode (kick port %s)", settings.kick_port)
+    server, task = await wake_lib.serve_kick(kick_port, kick_ev.set)
+    logger.info("Scheduler quiet mode (kick port %s)", kick_port)
     try:
         now = time.monotonic()
         fired = _FiredTimers(hot=now, breaking=now, calendar=now, questions=now)
         while not _stop:
             delay = _quiet_due_delay(snap, fired)
-            reason = await wake_lib.wait_for_trigger(_stop_event, kick_ev, delay)
+            reason = await wake_lib.wait_for_trigger(stop_event, kick_ev, delay)
             if reason == "stop":
                 break
             snap = await _quiet_fire_due(snap, fired)
@@ -252,8 +251,9 @@ async def run_scheduler(*, once: bool = False) -> None:
     )
 
     if settings.kick_port:
-        _stop_event = asyncio.Event()
-        await _run_quiet(snap)
+        stop_event = asyncio.Event()
+        _stop_event = stop_event
+        await _run_quiet(snap, stop_event, settings.kick_port)
     else:
         await _run_polling(snap)
 

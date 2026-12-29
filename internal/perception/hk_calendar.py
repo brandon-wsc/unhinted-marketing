@@ -32,6 +32,12 @@ class _FestivalSpec:
     mood: str
 
 
+@dataclass(frozen=True)
+class _LeaveBridge:
+    leave_days: int
+    total_days_off: int
+
+
 _FIXED_WESTERN_FESTIVALS: dict[tuple[int, int], _FestivalSpec] = {
     (2, 14): _FestivalSpec("valentines", "情人節", "情侶訂位買花送禮、單身打工仔自嘲與送禮靈感"),
     (9, 1): _FestivalSpec("back_to_school", "開學日", "學生與家長準備開學用品、全港路面交通回歸繁忙"),
@@ -117,10 +123,9 @@ def _expand_off_block(anchor: date, holidays: set[date]) -> tuple[date, date]:
     return start, end
 
 
-def _detect_leave_bridge(holiday: date, holidays: set[date]) -> tuple[int, int] | None:
-    """Return ``(leave_days, total_days_off)`` if taking 1–3 workdays yields a 4+ day break."""
+def _detect_leave_bridge(holiday: date, holidays: set[date]) -> _LeaveBridge | None:
     block_start, block_end = _expand_off_block(holiday, holidays)
-    best: tuple[int, int] | None = None
+    best: _LeaveBridge | None = None
     for direction in (-1, 1):
         cursor = block_start - timedelta(days=1) if direction < 0 else block_end + timedelta(days=1)
         workdays: set[date] = set()
@@ -133,9 +138,11 @@ def _detect_leave_bridge(holiday: date, holidays: set[date]) -> tuple[int, int] 
                 merged_start, merged_end = _expand_off_block(holiday, holidays | workdays)
                 total = (merged_end - merged_start).days + 1
                 if total >= MIN_BRIDGE_BREAK_DAYS and (
-                    best is None or take < best[0] or (take == best[0] and total > best[1])
+                    best is None
+                    or take < best.leave_days
+                    or (take == best.leave_days and total > best.total_days_off)
                 ):
-                    best = (take, total)
+                    best = _LeaveBridge(leave_days=take, total_days_off=total)
             cursor = next_day
     return best
 
@@ -147,7 +154,7 @@ def _holiday_trend(
     window = _trigger_window(days_until)
     bridge = _detect_leave_bridge(day, holidays)
     if bridge is not None:
-        take, total = bridge
+        take, total = bridge.leave_days, bridge.total_days_off
         title = f"{name}（{day.isoformat()}，請 {take} 放 {total}）"
         fact = f"香港公眾假期：{name}（{day.isoformat()}），打工仔請 {take} 日假即可連放 {total} 日。"
         mood = f"打工仔部署請 {take} 放 {total} 長假期、規劃快閃旅行、聚餐同消費"

@@ -10,8 +10,6 @@ NOW = datetime(2026, 4, 1, 1, 0, tzinfo=UTC)
 
 
 def test_1823_holiday_lookahead_and_leave_bridging() -> None:
-    # 2026-04-07 is Tuesday (Ching Ming / Easter substitute). Taking Monday 2026-04-06
-    # bridges Sat 4/4 + Sun 4/5 + Mon 4/6 (leave) + Tue 4/7 (holiday) -> 請 1 放 4.
     holidays_json = {
         "vcalendar": [
             {
@@ -31,7 +29,6 @@ def test_1823_holiday_lookahead_and_leave_bridging() -> None:
     assert holiday_trends[0].trigger_window == "T-7d"
     assert "請 1 放 4" in holiday_trends[0].title
 
-    # At T-3d (2026-04-04), window transitions to T-3d and state_hash changes.
     trends_t3 = build_calendar_signals(holidays_json, date(2026, 4, 4), NOW)
     holiday_t3 = next(t for t in trends_t3 if t.source == "hk_holiday")
     assert holiday_t3.trigger_window == "T-3d"
@@ -39,15 +36,12 @@ def test_1823_holiday_lookahead_and_leave_bridging() -> None:
 
 
 def test_lunar_festivals_winter_solstice_mid_autumn_and_nian28() -> None:
-    # 2026-12-22 is 冬至
     dec_trends = build_calendar_signals({}, date(2026, 12, 18), NOW)
     assert any("冬至" in t.title for t in dec_trends)
 
-    # 2026-09-25 is 中秋正日 (Lunar 8/15)
     sep_trends = build_calendar_signals({}, date(2026, 9, 20), NOW)
     assert any("中秋正日" in t.title for t in sep_trends)
 
-    # 2026-02-15 is 年廿八 (Lunar 12/28) and 2026-02-16 is 除夕 (Lunar 12/29)
     feb_trends = build_calendar_signals({}, date(2026, 2, 12), NOW)
     titles = [t.title for t in feb_trends]
     assert any("年廿八" in title for title in titles)

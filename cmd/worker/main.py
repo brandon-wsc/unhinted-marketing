@@ -123,7 +123,6 @@ async def _job_questions(db: AsyncSession, job: QueuedJob) -> None:
     logger.info("job %s questions: company=%s status=%s", job.id, company_id, result["status"])
 
 
-# kind → handler. A new job type is one dict entry.
 _JOB_HANDLERS: dict[str, Callable[[AsyncSession, QueuedJob], Awaitable[None]]] = {
     "hot_search": _job_hot_search,
     "official_breaking": _job_official_breaking,
