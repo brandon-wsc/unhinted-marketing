@@ -15,6 +15,9 @@ Rules (runtime trees ``internal/`` and ``cmd/``):
         with a recorded reason.
     R2  ``# outbound-http-allow: <reason>`` on the call line suppresses one
         call; a bare marker without a reason does not.
+    R3  Passing ``follow_redirects=True`` on any call in ``internal/`` or
+        ``cmd/`` is banned even inside ``OUTBOUND_ALLOW`` adapters unless the
+        call line carries ``# outbound-http-allow: <reason>``.
 
 Run: ``python -m scripts.check_outbound_http``
 """
@@ -64,14 +67,6 @@ OUTBOUND_ALLOW: dict[tuple[str, str], str] = {
         "operator-configured relay URL; signed one-time ticket"
     ),
     ("internal/perception/tavily.py", "search_tavily"): "fixed Tavily search endpoint",
-    ("internal/perception/rss_news.py", "fetch_feed"): "hardcoded public RSS feed URLs",
-    ("internal/perception/hko.py", "_fetch_hko_json"): "hardcoded official HKO Open Data API endpoint",
-    ("internal/perception/td_traffic.py", "fetch_td_traffic_xml"): (
-        "hardcoded official Transport Department XML feed"
-    ),
-    ("internal/perception/hk_calendar.py", "fetch_1823_holidays_json"): (
-        "hardcoded official GovHK 1823 public holidays JSON feed"
-    ),
     ("internal/memory/wake.py", "_kick_http"): (
         "operator-configured kick URLs; shared-secret header"
     ),
@@ -167,6 +162,15 @@ def _is_suppressed(node: ast.Call, lines: list[str]) -> bool:
     )
 
 
+def _has_follow_redirects_true(node: ast.Call) -> bool:
+    return any(
+        kw.arg == "follow_redirects"
+        and isinstance(kw.value, ast.Constant)
+        and kw.value.value is True
+        for kw in node.keywords
+    )
+
+
 class _Collector(ast.NodeVisitor):
     def __init__(self, filename: str, lines: list[str], imports: Imports) -> None:
         self.filename = filename
@@ -191,13 +195,27 @@ class _Collector(ast.NodeVisitor):
 
     def _check(self, node: ast.Call) -> None:
         raw = _dotted_name(node.func)
+        function = self.stack[-1] if self.stack else "<module>"
+        suppressed = _is_suppressed(node, self.lines)
+        if _has_follow_redirects_true(node) and not suppressed:
+            display = ".".join(raw) if raw else "<call>"
+            self.findings.append(
+                Finding(
+                    self.filename,
+                    node.lineno,
+                    function,
+                    display,
+                    "follow_redirects=True bypasses redirect re-validation and credential "
+                    "stripping — use guarded_request / guarded_knowledge_request or "
+                    "follow_redirects=False",
+                )
+            )
         if not raw:
             return
         resolved = _resolve(raw, self.imports)
         if not _is_raw_http_call(resolved):
             return
-        function = self.stack[-1] if self.stack else "<module>"
-        if (self.filename, function) in OUTBOUND_ALLOW or _is_suppressed(node, self.lines):
+        if (self.filename, function) in OUTBOUND_ALLOW or suppressed:
             return
         display = ".".join(raw)
         self.findings.append(

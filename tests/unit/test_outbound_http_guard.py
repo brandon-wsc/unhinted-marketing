@@ -139,6 +139,54 @@ def test_allowlist_entries_record_reasons():
         assert reason.strip()
 
 
+def test_follow_redirects_true_is_flagged_even_in_allowlisted_adapter():
+    source = """
+import httpx
+
+async def search_tavily():
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        return client
+"""
+    findings = check_source(source, "internal/perception/tavily.py")
+    assert [(f.function, f.call) for f in findings] == [("search_tavily", "httpx.AsyncClient")]
+    assert "follow_redirects=True" in findings[0].message
+
+
+def test_follow_redirects_true_on_client_method_is_flagged_in_allowlisted_adapter():
+    source = """
+import httpx
+
+async def compat_http(url):
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        return await client.get(url, follow_redirects=True)
+"""
+    findings = check_source(source, "internal/llm/image_api.py")
+    assert [(f.function, f.call) for f in findings] == [("compat_http", "client.get")]
+    assert "follow_redirects=True" in findings[0].message
+
+
+def test_follow_redirects_false_in_allowlisted_adapter_passes():
+    source = """
+import httpx
+
+async def search_tavily(url):
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        return await client.get(url, follow_redirects=False)
+"""
+    assert check_source(source, "internal/perception/tavily.py") == []
+
+
+def test_follow_redirects_true_with_reason_marker_passes():
+    source = """
+import httpx
+
+async def search_tavily(url):
+    async with httpx.AsyncClient(follow_redirects=True) as client:  # outbound-http-allow: fixed non-sensitive redirect
+        return await client.get(url)
+"""
+    assert check_source(source, "internal/perception/tavily.py") == []
+
+
 def test_repo_tree_passes():
     failures = []
     for path in scope_files():

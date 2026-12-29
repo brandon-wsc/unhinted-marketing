@@ -7,8 +7,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-import httpx
-
+from internal.llm.ssrf import guarded_request
 from internal.perception.safety_gate import evaluate_brand_safety
 from schemas.perception import SafetyIncidentDraft, TrendObject
 
@@ -165,11 +164,11 @@ def parse_td_traffic_xml(
 
 
 async def fetch_td_traffic_xml() -> str:
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0),
+    resp = await guarded_request(
+        "GET",
+        TD_TRAFFIC_URL,
         headers={"User-Agent": USER_AGENT},
-        follow_redirects=True,
-    ) as client:
-        resp = await client.get(TD_TRAFFIC_URL)
-        resp.raise_for_status()
+        timeout=15.0,
+    )
+    resp.raise_for_status()
     return resp.text

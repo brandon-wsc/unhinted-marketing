@@ -6,8 +6,7 @@ import hashlib
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-import httpx
-
+from internal.llm.ssrf import guarded_request
 from internal.perception.safety_gate import evaluate_brand_safety
 from schemas.perception import SafetyIncidentDraft, TrendObject
 
@@ -222,13 +221,14 @@ def parse_hko_forecast(
 
 
 async def _fetch_hko_json(data_type: str) -> dict[str, object]:
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0),
+    resp = await guarded_request(
+        "GET",
+        HKO_API_BASE,
+        params={"dataType": data_type, "lang": "tc"},
         headers={"User-Agent": USER_AGENT},
-        follow_redirects=True,
-    ) as client:
-        resp = await client.get(HKO_API_BASE, params={"dataType": data_type, "lang": "tc"})
-        resp.raise_for_status()
+        timeout=15.0,
+    )
+    resp.raise_for_status()
     data = resp.json()
     return data if isinstance(data, dict) else {}
 

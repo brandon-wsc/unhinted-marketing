@@ -9,9 +9,9 @@ import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 
-import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from internal.llm.ssrf import guarded_request
 from internal.memory.repos import upsert_safety_incident, upsert_signal
 from internal.perception.safety_gate import evaluate_brand_safety
 
@@ -43,13 +43,13 @@ async def fetch_feed(url: str) -> list[dict]:
     except ImportError as exc:
         raise RuntimeError("feedparser is not installed") from exc
 
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(20.0),
+    resp = await guarded_request(
+        "GET",
+        url,
         headers={"User-Agent": USER_AGENT},
-        follow_redirects=True,
-    ) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
+        timeout=20.0,
+    )
+    resp.raise_for_status()
 
     parsed = feedparser.parse(resp.text)
     return _entries_from_parsed(parsed)

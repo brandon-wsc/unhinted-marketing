@@ -282,6 +282,7 @@ async def guarded_request(
     method: str,
     url: str,
     *,
+    params: Mapping[str, str] | None = None,
     headers: Mapping[str, str] | None = None,
     json: Any = None,
     content: bytes | None = None,
@@ -298,7 +299,7 @@ async def guarded_request(
     if json is not None and content is not None:
         raise ValueError("Pass json or content, not both.")
 
-    current = url
+    current = str(httpx.URL(url, params=params)) if params is not None else url
     current_method = method.upper()
     extra = {str(k): str(v) for k, v in (headers or {}).items()}
     # Never let a caller override Host — pinning owns it.
