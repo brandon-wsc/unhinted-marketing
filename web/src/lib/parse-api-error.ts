@@ -34,8 +34,9 @@ export function parseApiErrorBody(body: unknown, status: number): string {
     return parsed.detail;
   }
 
-  if (Array.isArray(parsed.detail) && parsed.detail.length > 0) {
-    return validationErrorToMessage(parsed.detail[0]);
+  if (Array.isArray(parsed.detail)) {
+    const first = parsed.detail[0];
+    if (first) return validationErrorToMessage(first);
   }
 
   if (

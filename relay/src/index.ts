@@ -38,8 +38,7 @@ const TICKET_TTL_SECONDS = 60;
 // right install. Covers the 60-day long-lived token with headroom.
 const USER_MAP_TTL_SECONDS = 90 * 24 * 60 * 60;
 const DIALOG_URL = "https://www.instagram.com/oauth/authorize";
-const META_OAUTH_SCOPES =
-  "instagram_business_basic,instagram_business_content_publish";
+const META_OAUTH_SCOPES = "instagram_business_basic,instagram_business_content_publish";
 const SHORT_LIVED_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const LONG_LIVED_TOKEN_URL = "https://graph.instagram.com/access_token";
 const ME_FIELDS = "user_id,id,username,account_type";
@@ -98,9 +97,16 @@ function graphVersion(env: Env): string {
 
 function scopeList(raw: unknown): string[] {
   if (typeof raw === "string") {
-    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
   }
-  if (Array.isArray(raw)) return raw.map(String).map((s) => s.trim()).filter(Boolean);
+  if (Array.isArray(raw))
+    return raw
+      .map(String)
+      .map((s) => s.trim())
+      .filter(Boolean);
   return [];
 }
 
@@ -172,9 +178,7 @@ async function exchangeCode(
     ? new Date(Date.now() + expiresIn * 1000).toISOString()
     : null;
 
-  const meUrl = new URL(
-    `https://graph.instagram.com/v${graphVersion(env)}/me`,
-  );
+  const meUrl = new URL(`https://graph.instagram.com/v${graphVersion(env)}/me`);
   meUrl.searchParams.set("fields", ME_FIELDS);
   meUrl.searchParams.set("access_token", accessToken);
   const meResp = await fetch(meUrl, {
@@ -206,7 +210,7 @@ async function exchangeCode(
   };
 }
 
-function finishUrl(base: string, state: string): URL {
+function finishUrl(base: string): URL {
   return new URL(FINISH_PATH, base.endsWith("/") ? base : `${base}/`);
 }
 
@@ -256,7 +260,7 @@ function hexToBytes(hex: string): Uint8Array | null {
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  for (let i = 0; i < a.length; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   return diff === 0;
 }
 
@@ -269,9 +273,7 @@ function b64urlToBytes(s: string): Uint8Array {
 }
 
 function toHex(buf: ArrayBuffer): string {
-  return [...new Uint8Array(buf)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function hmacSha256(secret: string, msg: string): Promise<ArrayBuffer> {
@@ -366,7 +368,7 @@ async function onCallback(request: Request, env: Env): Promise<Response> {
   if (!entry) {
     return text("unhinted relay: unknown instance", 400);
   }
-  const finish = finishUrl(entry.url, state);
+  const finish = finishUrl(entry.url);
   finish.searchParams.set("state", state);
 
   const metaError = url.searchParams.get("error");
@@ -381,12 +383,7 @@ async function onCallback(request: Request, env: Env): Promise<Response> {
   }
 
   try {
-    const payload = await exchangeCode(
-      env,
-      code,
-      `${url.origin}${CALLBACK_PATH}`,
-      instanceId,
-    );
+    const payload = await exchangeCode(env, code, `${url.origin}${CALLBACK_PATH}`, instanceId);
     const ticket = crypto.randomUUID();
     await env.TICKETS.put(ticket, JSON.stringify(payload), {
       expirationTtl: TICKET_TTL_SECONDS,
@@ -448,7 +445,7 @@ async function onMetaDataDeletion(request: Request, env: Env): Promise<Response>
   if (igUserId && (await env.TICKETS.get(`u:${igUserId}`))) {
     try {
       const resp = await forwardToInstance(env, "data_deletion", igUserId);
-      if (resp && resp.ok) {
+      if (resp?.ok) {
         return new Response(await resp.text(), {
           headers: { "content-type": "application/json" },
         });
@@ -482,12 +479,8 @@ async function onTicket(request: Request, env: Env, id: string): Promise<Respons
     // Malformed ticket payload — treated as unbound below.
   }
   const entry = await registryEntry(env, instanceId);
-  const provided = hexToBytes(
-    (new URL(request.url).searchParams.get("sig") ?? "").trim(),
-  );
-  const expected = entry
-    ? new Uint8Array(await hmacSha256(entry.secret, `ticket:${id}`))
-    : null;
+  const provided = hexToBytes((new URL(request.url).searchParams.get("sig") ?? "").trim());
+  const expected = entry ? new Uint8Array(await hmacSha256(entry.secret, `ticket:${id}`)) : null;
   if (!entry || !provided || !expected || !bytesEqual(provided, expected)) {
     return text("unhinted relay: forbidden", 403);
   }
@@ -517,8 +510,9 @@ export default {
       return text("Data deletion completed. This relay stores no user data.");
     }
     const ticketMatch = /^\/ticket\/([0-9a-f-]{36})$/i.exec(url.pathname);
-    if (ticketMatch && request.method === "GET") {
-      return onTicket(request, env, ticketMatch[1]);
+    const ticketId = ticketMatch?.[1];
+    if (ticketId && request.method === "GET") {
+      return onTicket(request, env, ticketId);
     }
     return text("unhinted relay: not found", 404);
   },

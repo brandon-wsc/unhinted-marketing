@@ -67,7 +67,7 @@ function groupUnpinned(
   const yesterday = today - 86_400_000;
   const weekAgo = today - 7 * 86_400_000;
 
-  const buckets: Record<string, SessionListItem[]> = {
+  const buckets: Record<"today" | "yesterday" | "week" | "older", SessionListItem[]> = {
     today: [],
     yesterday: [],
     week: [],

@@ -184,7 +184,6 @@ export function InstagramPanel({ companyId }: InstagramPanelProps) {
       if (detail) setError(mapApiError(detail, t));
     })();
     // Consume ?oauth=done once; including `params` would re-run load() and clear the error.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount / company change only
   }, [load]);
 
   // Resume polling if a previous flow was left pending (e.g. page refresh mid-connect).

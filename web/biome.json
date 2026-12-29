@@ -24,6 +24,9 @@
   },
   "linter": {
     "enabled": true,
+    "domains": {
+      "types": "recommended"
+    },
     "rules": {
       "preset": "recommended",
       "correctness": {
@@ -38,7 +41,12 @@
       },
       "suspicious": {
         "noArrayIndexKey": "warn",
-        "noExplicitAny": "off"
+        "noExplicitAny": "error",
+        "noSkippedTests": "error",
+        "noFocusedTests": "error"
+      },
+      "nursery": {
+        "noFloatingPromises": "error"
       },
       "style": {
         "noNonNullAssertion": "off"

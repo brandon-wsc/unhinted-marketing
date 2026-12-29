@@ -66,8 +66,9 @@ export function ConnectedAppsPanel() {
   }, [accessToken, load]);
 
   useEffect(() => {
-    if (!companyId && user?.organizations.length) {
-      setCompanyId(user.organizations[0].id);
+    const firstOrg = user?.organizations[0];
+    if (!companyId && firstOrg) {
+      setCompanyId(firstOrg.id);
     }
   }, [companyId, user]);
 

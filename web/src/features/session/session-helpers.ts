@@ -432,8 +432,7 @@ export function sortedMedia(draft: PreviewDraft): PreviewMediaItem[] {
 
 export function primaryMediaItem(draft: PreviewDraft): PreviewMediaItem | null {
   const media = sortedMedia(draft);
-  if (media.length === 0) return null;
-  return media.find((item) => item.role === "primary") ?? media[0];
+  return media.find((item) => item.role === "primary") ?? media[0] ?? null;
 }
 
 export type ImagePlan = {
