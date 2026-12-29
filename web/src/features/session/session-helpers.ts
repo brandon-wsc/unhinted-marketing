@@ -213,7 +213,7 @@ export function bumpSessionInHistory(
   );
 }
 
-export function snapshotComposerDraft(current: ComposerDraft): ComposerDraft {
+function snapshotComposerDraft(current: ComposerDraft): ComposerDraft {
   return {
     queued: [...current.queued],
     input: current.input,
@@ -426,7 +426,7 @@ export function mergePreviewDraft(
   };
 }
 
-export function sortedMedia(draft: PreviewDraft): PreviewMediaItem[] {
+function sortedMedia(draft: PreviewDraft): PreviewMediaItem[] {
   return [...(draft.media ?? [])].sort((a, b) => a.seq - b.seq);
 }
 
@@ -486,7 +486,7 @@ export function parseMediaItems(raw: unknown): PreviewMediaItem[] | null {
 // --- Attachments (ADR 0047) -----------------------------------------------
 
 export const MAX_ATTACHMENTS = 10;
-export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export const ATTACHMENT_ACCEPT = ".pdf,.docx,.txt,.md";
 
 const ATTACHMENT_EXTS = new Set(["pdf", "docx", "txt", "md"]);

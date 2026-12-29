@@ -33,9 +33,8 @@ export type AudiencePersonaOption = components["schemas"]["AudiencePersonaOption
 export type AttachmentOut = components["schemas"]["AttachmentOut"];
 export type AttachmentDigest = components["schemas"]["AttachmentDigest"];
 export type AttachmentListResponse = components["schemas"]["AttachmentListResponse"];
-export type AttachmentStatus = AttachmentOut["status"];
+type AttachmentStatus = AttachmentOut["status"];
 export type AttachmentTranscriptRequest = components["schemas"]["AttachmentTranscriptRequest"];
-export type TranscriptPageInput = components["schemas"]["TranscriptPageInput"];
 
 // --- Generated from JSON Schema mirrors (schemas/ → docs/contracts) ---
 export type AgentProgress = import("./generated/agent-progress").AgentProgressData;
@@ -44,7 +43,6 @@ export type SourceSignal = import("./generated/preview-updated").SourceSignal;
 export type SessionBrief = import("./generated/session-brief").SessionBriefData;
 
 // --- FE-local / not-yet-contracted ---
-export type SessionMode = "CHAT" | "AGENT" | "PREVIEW";
 export type ChatMessage = {
   id: string;
   session_id: string;
@@ -73,8 +71,8 @@ export type OcrRunState =
   | { phase: "loading" }
   | { phase: "ocr"; page: number; total: number }
   | { phase: "submitting" };
-export type SessionEventData = Record<string, unknown>;
-export type SessionEvent = {
+type SessionEventData = Record<string, unknown>;
+type SessionEvent = {
   type: string;
   data: SessionEventData;
 };
@@ -98,17 +96,4 @@ export type ComposerDraft = {
   queued: QueuedChatMessage[];
   input: string;
   editInsertAt: number | null;
-};
-export type SessionSnapshot = {
-  session_id: string;
-  mode: SessionMode | string;
-  status: string;
-  state: Record<string, unknown>;
-  revision: number | null;
-  approval_token: string | null;
-  image_url: string | null;
-  media?: PreviewMediaItem[];
-  copy?: DraftCopy | Record<string, unknown> | null;
-  platform?: string | null;
-  confirm_receipt?: ConfirmSessionResponse | null;
 };

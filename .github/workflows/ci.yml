@@ -242,6 +242,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Biome lint + format
         run: pnpm run lint
+      - name: Dead-code + unused-dependency check (knip)
+        run: pnpm run knip
       - name: Vitest + path-tiered coverage
         run: pnpm run test:coverage
       - name: Typecheck + production build

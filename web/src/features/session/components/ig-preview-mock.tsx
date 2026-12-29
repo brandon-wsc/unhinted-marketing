@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Spinner } from "@/components/ui/spinner";
 import type { DraftCopy, PreviewDraft } from "@/features/session/types";
 
-/** Parked image wait inside the IG frame. Absent on an accepted preview. */
-export type IgImageSlot = "pending" | "generating";
+type IgImageSlot = "pending" | "generating";
 
 type Props = {
   copy: DraftCopy;

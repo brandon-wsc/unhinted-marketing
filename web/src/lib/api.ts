@@ -3,7 +3,7 @@ import { apiJson } from "@/lib/api-fetch";
 import { STANDARD_FETCH_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import { parseApiErrorResponse } from "@/lib/parse-api-error";
 
-export type Organization = {
+type Organization = {
   id: string;
   name: string;
   slug: string;
@@ -27,14 +27,14 @@ export type TokenResponse = {
   user: User;
 };
 
-export type RegisterPendingResponse = {
+type RegisterPendingResponse = {
   status: "pending_verification";
   email: string;
 };
 
 export type RegisterResponse = TokenResponse | RegisterPendingResponse;
 
-export type AlreadyVerifiedResponse = {
+type AlreadyVerifiedResponse = {
   status: "already_verified";
 };
 
@@ -130,16 +130,6 @@ export async function apiLogout(): Promise<void> {
     credentials: "include",
     signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
   });
-}
-
-export async function apiMe(accessToken: string): Promise<User> {
-  const res = await fetch(`${API_BASE}/auth/me`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    credentials: "include",
-    signal: AbortSignal.timeout(STANDARD_FETCH_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(await parseApiErrorResponse(res));
-  return res.json();
 }
 
 /** ADR 0055 step 1 — prove the current password before unlocking step 2. */

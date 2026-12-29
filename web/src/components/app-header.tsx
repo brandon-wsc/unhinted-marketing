@@ -6,7 +6,7 @@ type AppHeaderProps = {
   className?: string;
 };
 
-export function AppHeader({ className = "" }: AppHeaderProps) {
+function AppHeader({ className = "" }: AppHeaderProps) {
   return (
     <header
       className={`z-40 shrink-0 border-b border-border bg-card/80 backdrop-blur ${className}`}

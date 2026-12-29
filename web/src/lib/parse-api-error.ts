@@ -86,7 +86,7 @@ export function parseSkuConflict(body: unknown): ProductSkuConflict | null {
 
 export type ByokRoutingSlotName = "cheap" | "medium" | "strong" | "image";
 
-export type ByokDependentModel = {
+type ByokDependentModel = {
   id: string;
   model_id: string;
   slots: ByokRoutingSlotName[];
