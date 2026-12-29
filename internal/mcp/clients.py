@@ -134,7 +134,7 @@ def _loopback_split(uri: str) -> SplitResult | None:
     try:
         parsed = urlsplit(uri)
         # urlsplit reports a loopback hostname even when the port is junk.
-        parsed.port
+        _ = parsed.port
     except ValueError:
         return None
     if parsed.scheme.lower() != "http":

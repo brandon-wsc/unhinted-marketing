@@ -343,10 +343,10 @@ async def run_session_turn(
             turn_mode=turn_mode,
             hold_image_park=hold_image_park,
         )
-    except LeaseFencedError:
+    except LeaseFencedError as exc:
         await db.rollback()
         entry.discarded.set()
-        raise SessionTurnConflict("busy", "Session turn was superseded")
+        raise SessionTurnConflict("busy", "Session turn was superseded") from exc
     except asyncio.CancelledError:
         await _compensate_cancelled_message(db, session, entry, user_msg)
         raise

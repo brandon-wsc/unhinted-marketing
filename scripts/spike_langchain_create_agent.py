@@ -269,6 +269,7 @@ async def t2_cancel_through_graph() -> None:
     port = await stub.start()
     agent = create_agent(_model(port), tools=[])
     parts: list[str] = []
+    ready = asyncio.Event()
     agen = cast("AsyncGenerator", agent.astream({"messages": [HumanMessage(content="hi")]}, stream_mode="messages"))
 
     async def consume() -> None:
@@ -276,11 +277,12 @@ async def t2_cancel_through_graph() -> None:
             content = getattr(chunk, "content", None)
             if isinstance(content, str):
                 parts.append(content)
+                if len(parts) >= 3:
+                    ready.set()
 
     t0 = time.monotonic()
     task = asyncio.create_task(consume())
-    while len(parts) < 3:
-        await asyncio.sleep(0.01)
+    await ready.wait()
     task.cancel()
     cancelled = False
     try:

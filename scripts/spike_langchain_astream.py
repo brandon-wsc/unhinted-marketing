@@ -223,11 +223,20 @@ class SseStub:
         await watcher
 
 
-async def _collect_stream_chunks(agen: Any, parts: list[str], usage: dict[str, Any]) -> None:
+async def _collect_stream_chunks(
+    agen: Any,
+    parts: list[str],
+    usage: dict[str, Any],
+    *,
+    ready: asyncio.Event,
+    notify_at: int,
+) -> None:
     async for chunk in agen:
         parts.append(chunk.content if isinstance(chunk.content, str) else "")
         if chunk.usage_metadata:
             usage.update(chunk.usage_metadata)
+        if len(parts) >= notify_at:
+            ready.set()
 
 
 async def _aclose_quiet(agen: Any) -> None:
@@ -241,10 +250,14 @@ async def _consume_n_then_cancel(model: ChatOpenAI, n: int) -> tuple[list[str], 
     """Consume n chunks via astream, then cancel. Returns (parts, cancelled, usage)."""
     parts: list[str] = []
     usage: dict[str, Any] = {}
+    ready = asyncio.Event()
+    if n <= 0:
+        ready.set()
     agen = cast("AsyncGenerator", model.astream([HumanMessage(content="say hi")]))
-    task = asyncio.create_task(_collect_stream_chunks(agen, parts, usage))
-    while len(parts) < n:
-        await asyncio.sleep(0.01)
+    task = asyncio.create_task(
+        _collect_stream_chunks(agen, parts, usage, ready=ready, notify_at=n)
+    )
+    await ready.wait()
     task.cancel()
     cancelled = False
     try:

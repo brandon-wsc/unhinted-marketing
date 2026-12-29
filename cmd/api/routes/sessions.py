@@ -643,11 +643,15 @@ async def post_message(
     )
 
 
+_DEFAULT_RESUME_IMAGE_BODY = ResumeImageRequest()
+_DEFAULT_STOP_SESSION_BODY = StopSessionRequest()
+
+
 @router.post("/{session_id}/resume-image", response_model=ResumeImageResponse)
 async def resume_image(
     session_id: uuid.UUID,
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
-    body: Annotated[ResumeImageRequest, Body()] = ResumeImageRequest(),
+    body: Annotated[ResumeImageRequest, Body()] = _DEFAULT_RESUME_IMAGE_BODY,
 ) -> ResumeImageResponse:
     """Resume parked interrupt_before executor_image_gen (ADR 0004 / 0036)."""
     async with _authed_owned_session(credentials, session_id) as (db, user, session):
@@ -723,7 +727,7 @@ async def stop_session(
     session_id: uuid.UUID,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    body: Annotated[StopSessionRequest, Body()] = StopSessionRequest(),
+    body: Annotated[StopSessionRequest, Body()] = _DEFAULT_STOP_SESSION_BODY,
 ) -> StopSessionResponse:
     """Discard in-flight/parked turn, or keep it on interrupt (ADR 0004 / 0035)."""
     session = await _require_owned_session(db, session_id, user)

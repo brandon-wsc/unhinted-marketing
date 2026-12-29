@@ -218,10 +218,10 @@ async def _resume_parked_turn(
             apply_pick=apply_pick,
             error_state_extra=error_state_extra,
         )
-    except LeaseFencedError:
+    except LeaseFencedError as exc:
         await db.rollback()
         entry.discarded.set()
-        raise SessionTurnConflict("busy", "Session turn was superseded")
+        raise SessionTurnConflict("busy", "Session turn was superseded") from exc
     except asyncio.CancelledError:
         await _compensate_cancelled_resume(
             db, session, entry, parked_restore=parked_restore, kind=kind

@@ -179,6 +179,8 @@ class PostMessageResponse(BaseModel):
 class StopSessionRequest(BaseModel):
     """ADR 0035 — interrupt keeps an in-flight turn's messages; discard wipes them."""
 
+    model_config = ConfigDict(frozen=True)
+
     mode: Literal["discard", "interrupt"] = "discard"
 
 
@@ -215,6 +217,8 @@ class ChooseAngleResponse(BaseModel):
 
 class ResumeImageRequest(BaseModel):
     """Optional format echo. Must match the locked plan; a change is a new script (ADR 0036)."""
+
+    model_config = ConfigDict(frozen=True)
 
     image_format: Literal["single", "comic_4panel"] | None = None
 

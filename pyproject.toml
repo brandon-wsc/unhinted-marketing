@@ -72,10 +72,13 @@ select = [
     "F",     # pyflakes
     "I",     # isort
     "UP",    # pyupgrade
+    "B",
+    "ASYNC",
     "SIM",   # flake8-simplify
     "BLE",   # blind-except
     "RUF",   # ruff-specific
     "S110",  # try-except-pass
+    "S608",
     "C901",      # mccabe complexity (≤6, see [tool.ruff.lint.mccabe])
     "PLR0912",   # too-many-branches
     "PLR0915",   # too-many-statements
@@ -91,6 +94,7 @@ select = [
 ]
 ignore = [
     "E501",   # line length — discretionary
+    "ASYNC109",
     "RUF001", # intentional CJK / fullwidth punctuation in HK copy
     "RUF002",
     "RUF003",
@@ -206,7 +210,7 @@ max-complexity = 6
 "scripts/export_contracts.py" = ["ANN401", "TC002", "TC003"]
 "scripts/spike_langchain_astream.py" = ["ANN202", "ANN401", "ARG002", "FBT001", "PERF401"]
 "scripts/spike_langchain_create_agent.py" = ["ANN401", "FBT001"]
-"tests/**" = ["BLE001", "C901", "PLR0912", "PLR0915", "ANN", "ANN401", "TC", "RET", "ARG", "TRY", "PERF", "FBT", "PLR0913", "EM"]
+"tests/**" = ["ASYNC240", "BLE001", "C901", "PLR0912", "PLR0915", "ANN", "ANN401", "TC", "RET", "ARG", "TRY", "PERF", "FBT", "PLR0913", "EM"]
 [tool.ruff.lint.isort]
 known-first-party = ["cmd", "internal", "schemas", "tests"]
 
