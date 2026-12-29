@@ -173,7 +173,6 @@ def _append_profile_fingerprint(kws: list[str], profile: dict[str, Any]) -> None
 
 
 def _fingerprint_keywords(state: QuestionGraphState) -> list[str]:
-    """Company fingerprint: name tokens + profile + inferred keys + products + audience."""
     kws: list[str] = []
     for tok in re.split(r"[\s,，/・|｜\-—()（）]+", state.get("company_name") or ""):
         _append_fingerprint(kws, tok)

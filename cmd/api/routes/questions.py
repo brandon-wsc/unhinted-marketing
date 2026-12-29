@@ -41,7 +41,6 @@ def _generating_response(
 async def _run_status_for_cache(
     db: AsyncSession, company_id: uuid.UUID, generated_at: datetime
 ) -> Literal["idle", "running", "failed"]:
-    """Idle unless a run is in-flight, or the latest run failed after this cache."""
     active = await get_active_question_run(db, company_id)
     if active is not None:
         return "running"
@@ -125,8 +124,6 @@ async def recommended_questions(
     latest_run = await get_latest_question_run(db, company_id)
     if latest_run is not None and latest_run.status == "failed":
         return _generating_response(company_id, run_id=latest_run.id, status="failed")
-    # Join an in-flight run or enqueue a questions job (ADR 0039). The worker
-    # creates the question_runs row on claim, so a queued fill has no run_id yet.
     run = await enqueue_or_join_run(db, company_id=company_id, trigger=TRIGGER_GET_MISS)
     await db.commit()
     return _generating_response(

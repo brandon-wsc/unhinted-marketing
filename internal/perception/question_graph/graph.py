@@ -37,7 +37,6 @@ def _summarize_list(value: list[Any], *, depth: int) -> Any:
 
 
 def _summarize(value: Any, *, depth: int = 0) -> Any:
-    """Small JSON-safe summary for step I/O records."""
     if isinstance(value, list):
         return _summarize_list(value, depth=depth)
     if isinstance(value, dict):
@@ -60,7 +59,6 @@ def _wrap_node(name: str, fn: Any) -> Any:
             company_id=state.get("company_id"),
         ):
             out = await fn(state)
-        # Trace is best-effort: step persistence must not kill the run.
         try:
             db = get_db()
             await save_question_node_step(

@@ -184,9 +184,7 @@ async def test_select_signals_blocks_named_org_and_celeb_and_caps_cluster(
     assert "s-celeb" not in ids
     assert "s-ip" not in ids
     assert "s-cal" in ids
-    # Calendar signal ranked ahead of RSS
     assert ids[0] == "s-cal"
-    # Cluster cap keeps at most one coffee-festival variant
     coffee_hits = [sid for sid in ids if sid.startswith("s-coffee")]
     assert len(coffee_hits) == 1
     assert "org_mentions_blocked" in out["quality_flags"]
