@@ -1,8 +1,8 @@
-"""Ingest HK news RSS feeds as signals (ADR 0018 — zero-key timing fuel).
+"""Ingest HK news RSS feeds as signals (ADR 0018 + ADR 0078).
 
 Feeds are public RSS: no API keys. Each feed is isolated — one dead feed
-never fails the cycle. Items carry real URLs, which makes the question
-graph's shallow_research hop cheaper than title-only Trends.
+never fails the cycle. Items pass through the deterministic Brand Safety
+Gate before entering ``raw_news_events``.
 """
 
 import hashlib

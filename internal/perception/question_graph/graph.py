@@ -70,11 +70,9 @@ def _wrap_node(name: str, fn: Any) -> Any:
                 node=name,
                 input=_summarize(
                     {
-                        "signals": len(state.get("signals") or []),
-                        "shortlisted": len(state.get("shortlisted") or []),
-                        "researched": len(state.get("researched") or []),
-                        "filtered": len(state.get("filtered") or []),
-                        "deep": len(state.get("deep") or []),
+                        "selected": len(state.get("selected") or []),
+                        "matched": len(state.get("matched") or []),
+                        "questions": len(state.get("questions") or []),
                     }
                 ),
                 output=_summarize(out),

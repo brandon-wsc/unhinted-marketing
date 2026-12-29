@@ -1,14 +1,19 @@
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
+    and_,
     desc,
+    or_,
     select,
 )
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.memory.models import (
+    LiveQuestion,
     QuestionNodeStep,
     QuestionRun,
     RecommendedQuestions,
@@ -168,3 +173,63 @@ async def list_question_node_steps(db: AsyncSession, run_id: uuid.UUID) -> list[
         .order_by(QuestionNodeStep.seq)
     )
     return list(result.all())
+
+
+async def get_live_questions_map(
+    db: AsyncSession,
+    company_id: uuid.UUID,
+    keys: Sequence[tuple[str, str]],
+    *,
+    now: datetime | None = None,
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    if not keys:
+        return {}
+    cutoff = now or datetime.now(UTC)
+    pairs = [
+        and_(LiveQuestion.signal_id == sig_id, LiveQuestion.state_hash == state_hash)
+        for sig_id, state_hash in keys
+    ]
+    result = await db.scalars(
+        select(LiveQuestion).where(
+            LiveQuestion.company_id == company_id,
+            LiveQuestion.expires_at > cutoff,
+            or_(*pairs),
+        )
+    )
+    return {
+        (row.signal_id, row.state_hash): list(row.questions or [])
+        for row in result.all()
+    }
+
+
+async def upsert_live_questions(
+    db: AsyncSession,
+    *,
+    company_id: uuid.UUID,
+    signal_id: str,
+    state_hash: str,
+    questions: list[dict[str, Any]],
+    expires_at: datetime,
+) -> LiveQuestion:
+    stmt = (
+        insert(LiveQuestion)
+        .values(
+            id=uuid.uuid4(),
+            company_id=company_id,
+            signal_id=signal_id,
+            state_hash=state_hash,
+            questions=questions,
+            expires_at=expires_at,
+        )
+        .on_conflict_do_update(
+            constraint="uq_live_questions_company_signal_hash",
+            set_={
+                "questions": questions,
+                "expires_at": expires_at,
+            },
+        )
+        .returning(LiveQuestion)
+    )
+    row = await db.scalar(stmt)
+    assert row is not None
+    return row

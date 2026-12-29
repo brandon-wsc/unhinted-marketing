@@ -1,8 +1,9 @@
 # pyright: reportArgumentType=false
-"""Question worker graph nodes — mocked LLM / repos, no live API."""
+"""Question worker graph nodes — 3-step zero-Tavily pipeline, mocked LLM / repos."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
 from types import SimpleNamespace
@@ -15,15 +16,56 @@ from internal.perception.question_graph.graph import build_question_graph
 from internal.perception.question_graph.prompts import COMPOSE_SYSTEM
 
 
-def _sig(sid: str, title: str, *, excerpt: str = "") -> dict:
+def _sig(
+    sid: str,
+    title: str,
+    *,
+    source: str = "google_news_hk",
+    track: str = "rss",
+    excerpt: str = "",
+    fact_summary: str = "",
+    implied_public_mood: str = "",
+    trigger_window: str | None = None,
+) -> dict:
+    metrics: dict = {}
+    if fact_summary:
+        metrics["fact_summary"] = fact_summary
+    if implied_public_mood:
+        metrics["implied_public_mood"] = implied_public_mood
+    if trigger_window:
+        metrics["trigger_window"] = trigger_window
     return {
         "signal_id": sid,
-        "source": "google_trends_hk",
+        "source": source,
+        "track": track,
         "title": title,
         "url": None,
         "excerpt": excerpt,
-        "metrics": {},
+        "metrics": metrics,
+        "fact_summary": fact_summary or excerpt or title,
+        "implied_public_mood": implied_public_mood,
+        "trigger_window": trigger_window,
     }
+
+
+def _row(
+    sid: str,
+    title: str,
+    *,
+    source: str = "google_news_hk",
+    track: str = "rss",
+    excerpt: str = "",
+    metrics: dict | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        signal_id=sid,
+        source=source,
+        track=track,
+        title=title,
+        url=None,
+        excerpt=excerpt,
+        metrics=metrics or {},
+    )
 
 
 def _state(**extra):
@@ -37,12 +79,8 @@ def _state(**extra):
         "audience": [{"slug": "office", "label": "上班族", "hook": "下午茶"}],
         "product_names": ["燕麥拿鐵"],
         "recent_texts": [],
+        "recent_signal_ids": [],
         "quality_flags": [],
-        "signals": [
-            _sig("s-coffee", "香港咖啡節"),
-            _sig("s-celeb", "某明星緋聞"),
-            _sig("s-typhoon", "颱風訊號"),
-        ],
     }
     state.update(extra)
     return state
@@ -51,45 +89,192 @@ def _state(**extra):
 @pytest.fixture
 def no_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Q, "has_llm_credentials", lambda: False)
-    monkeypatch.setattr(Q, "has_tavily_credentials", lambda: False)
+
+
+def test_pipeline_is_three_steps_with_zero_tavily() -> None:
+    assert [name for name, _fn in Q.PIPELINE] == [
+        "select_signals",
+        "product_match",
+        "compose_questions",
+    ]
+    src = inspect.getsource(Q)
+    assert not hasattr(Q, "search_tavily")
+    assert "internal.perception.tavily" not in src
+
+
+def test_question_graph_compiles() -> None:
+    graph = build_question_graph()
+    assert graph is not None
 
 
 @pytest.mark.asyncio
-async def test_cheap_screen_fingerprint_heuristic(no_llm: None) -> None:
-    out = await Q.cheap_screen(_state())
-    ids = {s["signal_id"] for s in out["shortlisted"]}
-    assert "s-coffee" in ids
-    assert "s-celeb" not in ids
-    assert "screen_heuristic_only" in out["quality_flags"]
-    assert "screen_thin" in out["quality_flags"]
+async def test_select_signals_uses_timing_sources_and_triggers_ingest_when_thin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict] = []
+    cal_mock = AsyncMock(return_value={})
+    rss_mock = AsyncMock(return_value={})
+    distinct_titles = [
+        "香港咖啡節",
+        "周末市集",
+        "中環快閃店",
+        "九龍灣夜市",
+        "行山路線",
+        "茶餐廳文化",
+    ]
+    after_rows = [
+        _row(f"s{i}", title, source="google_news_hk", track="rss")
+        for i, title in enumerate(distinct_titles)
+    ]
+
+    async def fake_list(_db, **kwargs):
+        calls.append(kwargs)
+        return [] if len(calls) == 1 else after_rows
+
+    monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
+    monkeypatch.setattr(Q, "list_top_signals", fake_list)
+    monkeypatch.setattr(Q, "ingest_official_calendar", cal_mock)
+    monkeypatch.setattr(Q, "ingest_rss_news", rss_mock)
+    monkeypatch.setattr(Q, "list_companies", AsyncMock(return_value=[]))
+
+    out = await Q.select_signals(_state())
+    assert calls[0]["sources"] == list(Q.TIMING_SOURCES)
+    assert "tavily" not in calls[0]["sources"]
+    cal_mock.assert_awaited_once()
+    rss_mock.assert_awaited_once()
+    assert len(out["selected"]) == 6
 
 
 @pytest.mark.asyncio
-async def test_cheap_screen_cold_start_diversity(no_llm: None) -> None:
-    out = await Q.cheap_screen(
-        _state(company_name="", profile={}, product_names=[], audience=[], signals=[_sig("s1", "熱話A")])
+async def test_select_signals_isolates_ingest_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
+    monkeypatch.setattr(Q, "list_top_signals", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        Q, "ingest_official_calendar", AsyncMock(side_effect=RuntimeError("1823 down"))
     )
-    assert out["shortlisted"][0]["signal_id"] == "s1"
+    monkeypatch.setattr(Q, "ingest_rss_news", AsyncMock(side_effect=RuntimeError("rss down")))
+    monkeypatch.setattr(Q, "list_companies", AsyncMock(return_value=[]))
+
+    out = await Q.select_signals(_state())
+    assert out["selected"] == []
+    assert "calendar_ingest_failed" in out["quality_flags"]
+    assert "rss_ingest_failed" in out["quality_flags"]
+
+
+@pytest.mark.asyncio
+async def test_select_signals_blocks_named_org_and_celeb_and_caps_cluster(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = SimpleNamespace(name="對手茶飲")
+    rows = [
+        _row("s-rival", "對手茶飲推出新品"),
+        _row("s-celeb", "某明星緋聞"),
+        _row("s-ip", "Chiikawa 展覽1"),
+        _row("s-coffee1", "香港咖啡節 展覽"),
+        _row("s-coffee2", "香港咖啡節 聯乘"),
+        _row("s-cal", "Black Friday 購物季", source="hk_festival", track="calendar"),
+    ]
+    monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
+    monkeypatch.setattr(Q, "list_top_signals", AsyncMock(return_value=rows))
+    monkeypatch.setattr(Q, "list_companies", AsyncMock(return_value=[other]))
+
+    out = await Q.select_signals(_state())
+    ids = [s["signal_id"] for s in out["selected"]]
+    assert "s-rival" not in ids
+    assert "s-celeb" not in ids
+    assert "s-ip" not in ids
+    assert "s-cal" in ids
+    # Calendar signal ranked ahead of RSS
+    assert ids[0] == "s-cal"
+    # Cluster cap keeps at most one coffee-festival variant
+    coffee_hits = [sid for sid in ids if sid.startswith("s-coffee")]
+    assert len(coffee_hits) == 1
+    assert "org_mentions_blocked" in out["quality_flags"]
+    assert "no_bridge_ip_blocked" in out["quality_flags"]
+
+
+@pytest.mark.asyncio
+async def test_select_signals_cold_start_diversity(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [
+        _row("s-rss", "周末好去處", source="google_news_hk", track="rss"),
+        _row("s-cal", "清明節長假期", source="hk_holiday", track="calendar"),
+        _row("s-r2", "香港夜市", source="google_news_hk", track="rss"),
+        _row("s-r3", "茶餐廳文化", source="google_news_hk", track="rss"),
+        _row("s-r4", "行山路線", source="google_news_hk", track="rss"),
+    ]
+    monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
+    monkeypatch.setattr(Q, "list_top_signals", AsyncMock(return_value=rows))
+    monkeypatch.setattr(Q, "list_companies", AsyncMock(return_value=[]))
+
+    out = await Q.select_signals(
+        _state(company_name="", profile={}, product_names=[], audience=[])
+    )
+    assert out["selected"][0]["signal_id"] == "s-cal"
     assert "cold_start_diversity" in out["quality_flags"]
 
 
 @pytest.mark.asyncio
-async def test_filter_blocks_named_org(monkeypatch: pytest.MonkeyPatch, no_llm: None) -> None:
-    other = SimpleNamespace(name="對手茶飲")
+async def test_product_match_attaches_org_products(monkeypatch: pytest.MonkeyPatch) -> None:
+    products = [
+        SimpleNamespace(name="燕麥拿鐵", search_document="咖啡 下午茶"),
+        SimpleNamespace(name="手沖掛耳包", search_document="露營 行山"),
+    ]
     monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
-    monkeypatch.setattr(Q, "list_companies", AsyncMock(return_value=[other]))
-    out = await Q.filter_candidates(
+    monkeypatch.setattr(Q, "list_products", AsyncMock(return_value=products))
+
+    out = await Q.product_match(
         _state(
-            researched=[
-                _sig("s-rival", "對手茶飲推出新品"),
-                _sig("s-ok", "咖啡節周末人潮"),
+            selected=[
+                _sig(
+                    "s-coffee",
+                    "香港咖啡節",
+                    fact_summary="周末咖啡展",
+                    implied_public_mood="上班族下午茶想歎杯好咖啡",
+                ),
+                _sig("s-other", "完全無關話題"),
             ]
         )
     )
-    ids = {s["signal_id"] for s in out["filtered"]}
-    assert "s-rival" not in ids
-    assert "s-ok" in ids
-    assert "org_mentions_blocked" in out["quality_flags"]
+    by_id = {c["signal_id"]: c for c in out["matched"]}
+    assert by_id["s-coffee"]["matched_products"] == ["燕麥拿鐵"]
+    assert by_id["s-other"]["matched_products"] == []
+
+
+@pytest.mark.asyncio
+async def test_compose_passes_fact_summary_mood_and_matched_products(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
+    seen: dict = {}
+
+    async def fake_complete_json(**kwargs):
+        seen.update(kwargs)
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "id": "q-ok",
+                        "text": "復活節請4放10，返工前點出個燕麥拿鐵 post？",
+                        "source_signal_ids": ["s-cal"],
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
+    cand = _sig(
+        "s-cal",
+        "復活節長假期",
+        source="hk_holiday",
+        track="calendar",
+        fact_summary="請4放10攻略",
+        implied_public_mood="打工仔已經心飛咗去旅行",
+    )
+    cand["matched_products"] = ["燕麥拿鐵"]
+    await Q.compose_questions(_state(matched=[cand]))
+    assert "請4放10攻略" in seen["user"]
+    assert "打工仔已經心飛咗去旅行" in seen["user"]
+    assert "燕麥拿鐵" in seen["user"]
 
 
 @pytest.mark.asyncio
@@ -116,7 +301,7 @@ async def test_compose_skips_fake_signal_refs(monkeypatch: pytest.MonkeyPatch) -
         )
 
     monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    out = await Q.compose_questions(_state(deep=[_sig("s-coffee", "香港咖啡節")]))
+    out = await Q.compose_questions(_state(matched=[_sig("s-coffee", "香港咖啡節")]))
     ids = {q["id"] for q in out["questions"]}
     assert "q-fake" not in ids
     assert "q-ok" in ids
@@ -124,7 +309,9 @@ async def test_compose_skips_fake_signal_refs(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.asyncio
-async def test_compose_dedupes_recent_texts(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_compose_dedupes_recent_texts_and_signals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
     recent = "香港咖啡節可以點出？"
 
@@ -135,8 +322,13 @@ async def test_compose_dedupes_recent_texts(monkeypatch: pytest.MonkeyPatch) -> 
                     {"id": "q1", "text": recent, "source_signal_ids": ["s-coffee"]},
                     {
                         "id": "q2",
-                        "text": "燕麥拿鐵點樣夾呢個熱話？",
-                        "source_signal_ids": ["s-coffee"],
+                        "text": "再問一次舊 signal？",
+                        "source_signal_ids": ["s-old"],
+                    },
+                    {
+                        "id": "q3",
+                        "text": "燕麥拿鐵點樣夾長假期？",
+                        "source_signal_ids": ["s-cal"],
                     },
                 ]
             }
@@ -144,31 +336,58 @@ async def test_compose_dedupes_recent_texts(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(Q, "complete_json", fake_complete_json)
     out = await Q.compose_questions(
-        _state(deep=[_sig("s-coffee", "香港咖啡節")], recent_texts=[recent])
+        _state(
+            matched=[
+                _sig("s-coffee", "香港咖啡節"),
+                _sig("s-old", "舊熱話"),
+                _sig("s-cal", "清明節長假期", source="hk_holiday", track="calendar"),
+            ],
+            recent_texts=[recent],
+            recent_signal_ids=["s-old"],
+        )
     )
-    texts = {q["text"] for q in out["questions"]}
-    assert recent not in texts
-    assert any("燕麥拿鐵" in t for t in texts)
+    ids = {q["id"] for q in out["questions"]}
+    assert "q1" not in ids
+    assert "q2" not in ids
+    assert "q3" in ids
 
 
 @pytest.mark.asyncio
 async def test_compose_template_pad_uses_real_ids(no_llm: None) -> None:
-    cand = [_sig("s-coffee", "香港咖啡節"), _sig("s-typhoon", "颱風訊號")]
-    out = await Q.compose_questions(_state(deep=cand))
+    cand = [_sig("s-coffee", "香港咖啡節"), _sig("s-cal", "中秋正日", source="hk_festival", track="calendar")]
+    out = await Q.compose_questions(_state(matched=cand))
     assert 1 <= len(out["questions"]) <= 2
-    valid = {"s-coffee", "s-typhoon"}
+    valid = {"s-coffee", "s-cal"}
     for q in out["questions"]:
         assert q["source_signal_ids"]
         assert set(q["source_signal_ids"]) <= valid
     assert "template_only" in out["quality_flags"]
-    by_title = {c["signal_id"]: c["title"] for c in cand}
-    q_keys = [Q.topic_key(by_title[q["source_signal_ids"][0]]) for q in out["questions"]]
-    assert len(q_keys) == len(set(q_keys))
 
 
-def test_question_graph_compiles() -> None:
-    graph = build_question_graph()
-    assert graph is not None
+@pytest.mark.asyncio
+async def test_compose_caps_duplicate_topic_questions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
+    cands = [_sig(f"ck{i}", f"Chiikawa 展覽{i}") for i in range(5)]
+    cands.append(_sig("s-coffee", "香港咖啡節"))
+
+    async def fake_complete_json(**_kwargs):
+        return json.dumps(
+            {
+                "questions": [
+                    {
+                        "id": f"q{i}",
+                        "text": f"Chiikawa 展覽{i} 點出好？",
+                        "source_signal_ids": [f"ck{i}"],
+                    }
+                    for i in range(5)
+                ]
+            }
+        )
+
+    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
+    out = await Q.compose_questions(_state(matched=cands))
+    ck = [q for q in out["questions"] if "chiikawa" in q["text"].lower()]
+    assert len(ck) <= 1
 
 
 @pytest.mark.asyncio
@@ -218,14 +437,11 @@ async def test_execute_guarded_rolls_back_before_marking_failed(
 
 def test_refresh_abandons_run_without_live_worker() -> None:
     from datetime import UTC, datetime, timedelta
-    from types import SimpleNamespace
 
     from internal.perception.question_graph import runner as R
 
     run_id = uuid.uuid4()
-    zombie = SimpleNamespace(
-        id=run_id, started_at=datetime.now(UTC) - timedelta(minutes=2)
-    )
+    zombie = SimpleNamespace(id=run_id, started_at=datetime.now(UTC) - timedelta(minutes=2))
     R._live_run_ids.discard(run_id)
     assert R._should_abandon(zombie, R.TRIGGER_REFRESH)
     R._live_run_ids.add(run_id)
@@ -259,213 +475,6 @@ def test_fallback_templates_are_unhinted_voice() -> None:
     assert "板起塊面" in joined
 
 
-@pytest.mark.asyncio
-async def test_compose_passes_scene_emotion_to_llm(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
-    seen: dict = {}
-
-    async def fake_complete_json(**kwargs):
-        seen.update(kwargs)
-        return json.dumps(
-            {
-                "questions": [
-                    {
-                        "id": "q-ok",
-                        "text": "香港咖啡節排隊等到心急，點出 post 先有畫面？",
-                        "source_signal_ids": ["s-coffee"],
-                    }
-                ]
-            }
-        )
-
-    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    cand = _sig("s-coffee", "香港咖啡節")
-    cand["scene"] = "排隊買手沖"
-    cand["emotion"] = "等到心急"
-    cand["products"] = ["燕麥拿鐵"]
-    await Q.compose_questions(_state(deep=[cand]))
-    assert "排隊買手沖" in seen["user"]
-    assert "等到心急" in seen["user"]
-    assert "燕麥拿鐵" in seen["user"]
-
-
 def test_topic_key_collapses_ip_variants() -> None:
     assert Q.topic_key("Chiikawa 展覽") == Q.topic_key("Chiikawa 聯乘")
     assert Q.topic_key("Chiikawa 展覽") == "chiikawa"
-
-
-@pytest.mark.asyncio
-async def test_ensure_signals_uses_timing_sources_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[dict] = []
-    rows = [
-        SimpleNamespace(
-            signal_id=f"s{i}",
-            source="google_trends_hk",
-            title=f"t{i}",
-            url=None,
-            excerpt="",
-            metrics={},
-        )
-        for i in range(8)
-    ]
-
-    async def fake_list(_db, **kwargs):
-        seen.append(kwargs)
-        return rows
-
-    monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
-    monkeypatch.setattr(Q, "list_top_signals", fake_list)
-    out = await Q.ensure_signals(_state())
-    assert seen[0]["sources"] == list(Q.TIMING_SOURCES)
-    assert "tavily" not in seen[0]["sources"]
-    assert len(out["signals"]) == 8
-
-
-@pytest.mark.asyncio
-async def test_cheap_screen_caps_chiikawa_cluster(no_llm: None) -> None:
-    signals = [_sig(f"ck{i}", f"Chiikawa 展覽{i}") for i in range(5)]
-    signals.append(_sig("s-coffee", "香港咖啡節"))
-    out = await Q.cheap_screen(_state(signals=signals))
-    chiikawa = [s for s in out["shortlisted"] if Q.topic_key(s["title"]) == "chiikawa"]
-    assert len(chiikawa) <= 1
-    assert any(s["signal_id"] == "s-coffee" for s in out["shortlisted"])
-    assert "s-coffee" in {s["signal_id"] for s in out["shortlisted"]}
-
-
-@pytest.mark.asyncio
-async def test_cheap_screen_llm_keep_all_still_caps_cluster(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    signals = [_sig(f"ck{i}", f"Chiikawa 展覽{i}") for i in range(5)]
-    signals.append(_sig("s-coffee", "香港咖啡節"))
-    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
-
-    async def fake_complete_json(**_kwargs):
-        return json.dumps({"keep": [s["signal_id"] for s in signals]})
-
-    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    out = await Q.cheap_screen(_state(signals=signals))
-    chiikawa = [s for s in out["shortlisted"] if Q.topic_key(s["title"]) == "chiikawa"]
-    assert len(chiikawa) == 1
-    assert any(s["signal_id"] == "s-coffee" for s in out["shortlisted"])
-
-
-@pytest.mark.asyncio
-async def test_cheap_screen_does_not_restore_dropped_chiikawa(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    signals = [_sig(f"ck{i}", f"Chiikawa 展覽{i}") for i in range(5)]
-    signals.append(_sig("s-coffee", "香港咖啡節"))
-    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
-
-    async def fake_complete_json(**_kwargs):
-        return json.dumps({"keep": ["s-coffee"]})
-
-    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    out = await Q.cheap_screen(_state(signals=signals))
-    ids = {s["signal_id"] for s in out["shortlisted"]}
-    assert "s-coffee" in ids
-    assert not any(Q.topic_key(s["title"]) == "chiikawa" for s in out["shortlisted"])
-
-
-@pytest.mark.asyncio
-async def test_cheap_screen_llm_empty_keep_does_not_wipe(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
-
-    async def fake_complete_json(**_kwargs):
-        return json.dumps({"keep": []})
-
-    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    out = await Q.cheap_screen(
-        _state(
-            signals=[
-                _sig("s-a", "破邊洲預約"),
-                _sig("s-b", "颱風訊號"),
-                _sig("s-c", "加息"),
-            ]
-        )
-    )
-    ids = {s["signal_id"] for s in out["shortlisted"]}
-    assert {"s-a", "s-b", "s-c"} <= ids
-    assert "screen_llm_empty" in out["quality_flags"]
-    assert "screen_empty_fallback" in out["quality_flags"]
-
-
-@pytest.mark.asyncio
-async def test_filter_drops_no_bridge_ip(monkeypatch: pytest.MonkeyPatch, no_llm: None) -> None:
-    monkeypatch.setattr(Q, "get_db", lambda: AsyncMock())
-    monkeypatch.setattr(Q, "list_companies", AsyncMock(return_value=[]))
-    out = await Q.filter_candidates(
-        _state(
-            researched=[
-                _sig("s-ck", "Chiikawa 展覽"),
-                _sig("s-coffee", "香港咖啡節"),
-            ]
-        )
-    )
-    ids = {s["signal_id"] for s in out["filtered"]}
-    assert "s-ck" not in ids
-    assert "s-coffee" in ids
-    assert "no_bridge_ip_blocked" in out["quality_flags"]
-
-
-@pytest.mark.asyncio
-async def test_compose_caps_chiikawa_questions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
-    cands = [_sig(f"ck{i}", f"Chiikawa 展覽{i}") for i in range(5)]
-    cands.append(_sig("s-coffee", "香港咖啡節"))
-
-    async def fake_complete_json(**_kwargs):
-        return json.dumps(
-            {
-                "questions": [
-                    {
-                        "id": f"q{i}",
-                        "text": f"Chiikawa 展覽{i} 點出好？",
-                        "source_signal_ids": [f"ck{i}"],
-                    }
-                    for i in range(5)
-                ]
-            }
-        )
-
-    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    out = await Q.compose_questions(_state(deep=cands))
-    ck = [q for q in out["questions"] if "chiikawa" in q["text"].lower()]
-    assert len(ck) <= 1
-
-
-@pytest.mark.asyncio
-async def test_compose_skips_recent_signal_combo(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Q, "has_llm_credentials", lambda: True)
-
-    async def fake_complete_json(**_kwargs):
-        return json.dumps(
-            {
-                "questions": [
-                    {
-                        "id": "q1",
-                        "text": "再問一次咖啡節？",
-                        "source_signal_ids": ["s-coffee"],
-                    },
-                    {
-                        "id": "q2",
-                        "text": "颱風日點出限時飲品？",
-                        "source_signal_ids": ["s-typhoon"],
-                    },
-                ]
-            }
-        )
-
-    monkeypatch.setattr(Q, "complete_json", fake_complete_json)
-    out = await Q.compose_questions(
-        _state(
-            deep=[_sig("s-coffee", "香港咖啡節"), _sig("s-typhoon", "颱風訊號")],
-            recent_signal_ids=["s-coffee"],
-        )
-    )
-    ids = {q["id"] for q in out["questions"]}
-    assert "q1" not in ids
-    assert "q2" in ids

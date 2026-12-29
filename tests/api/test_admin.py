@@ -484,9 +484,9 @@ async def test_question_runs_admin_lists_with_cost(client, db_session) -> None:
         db_session,
         run_id=run.id,
         seq=1,
-        node="ensure_signals",
-        input={"signals": 3},
-        output={"signals": ["s1"]},
+        node="select_signals",
+        input={"selected": 3},
+        output={"selected": ["s1"]},
     )
     await db_session.commit()
     headers = auth_header(data["access_token"])
@@ -501,4 +501,4 @@ async def test_question_runs_admin_lists_with_cost(client, db_session) -> None:
 
     steps = await client.get(f"/api/admin/question-runs/{run.id}/steps", headers=headers)
     assert steps.status_code == 200, steps.text
-    assert steps.json()["items"][0]["node"] == "ensure_signals"
+    assert steps.json()["items"][0]["node"] == "select_signals"

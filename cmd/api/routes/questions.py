@@ -14,6 +14,7 @@ from internal.memory.repos import (
     get_latest_question_run,
     get_latest_questions,
 )
+from internal.perception.live_questions import resolve_live_questions
 from internal.perception.question_graph.runner import (
     TRIGGER_GET_MISS,
     TRIGGER_REFRESH,
@@ -53,6 +54,39 @@ async def _run_status_for_cache(
     return "idle"
 
 
+def _merge_signal_ids(
+    live_items: list[RecommendedQuestionItem],
+    scheduled_signal_ids: list[str],
+) -> list[str]:
+    merged: list[str] = []
+    live_sids = [sid for item in live_items for sid in item.source_signal_ids]
+    for sid in [*live_sids, *scheduled_signal_ids]:
+        if sid and sid not in merged:
+            merged.append(sid)
+    return merged
+
+
+def _merge_live_and_scheduled(
+    live_items: list[RecommendedQuestionItem],
+    scheduled_raw: list[dict],
+    scheduled_signal_ids: list[str],
+) -> tuple[list[RecommendedQuestionItem], list[str]]:
+    if not live_items:
+        return [RecommendedQuestionItem(**q) for q in scheduled_raw], list(scheduled_signal_ids)
+
+    seen_ids = {item.id for item in live_items}
+    live_signals = {sid for item in live_items for sid in item.source_signal_ids}
+    merged_questions = list(live_items)
+    for raw in scheduled_raw:
+        item = RecommendedQuestionItem(**raw)
+        if item.id in seen_ids or (live_signals and set(item.source_signal_ids) & live_signals):
+            continue
+        seen_ids.add(item.id)
+        merged_questions.append(item)
+
+    return merged_questions, _merge_signal_ids(live_items, scheduled_signal_ids)
+
+
 @router.get(
     "/{company_id}/recommended-questions",
     response_model=RecommendedQuestionsResponse,
@@ -69,12 +103,16 @@ async def recommended_questions(
     row = await get_latest_questions(db, company_id)
     if row:
         is_stale = row.expires_at <= datetime.now(UTC)
+        live_items = await resolve_live_questions(db, company)
+        questions, source_signal_ids = _merge_live_and_scheduled(
+            live_items, row.questions, row.source_signal_ids
+        )
         # Stale cache still serves (ADR 0018: no surprise-cost auto-run).
         # Landing does not force-run; the scheduler replaces the row.
         return RecommendedQuestionsResponse(
             company_id=company_id,
-            questions=[RecommendedQuestionItem(**q) for q in row.questions],
-            source_signal_ids=row.source_signal_ids,
+            questions=questions,
+            source_signal_ids=source_signal_ids,
             generated_at=row.generated_at,
             expires_at=row.expires_at,
             is_stale=is_stale,

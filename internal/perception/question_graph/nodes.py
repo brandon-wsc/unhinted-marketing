@@ -1,12 +1,12 @@
-"""Question worker graph nodes (ADR 0018).
+"""Question worker graph nodes (ADR 0018 + ADR 0078).
 
+3-step zero-Tavily pipeline: select_signals -> product_match -> compose_questions.
 Node names are the pipeline contract. Tests mock ``complete_json`` / repos at
 this module's namespace, same style as session node tests.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -21,34 +21,23 @@ from internal.llm.router import (
     has_llm_credentials,
 )
 from internal.memory.repos import (
-    get_company,
     list_companies,
     list_products,
     list_top_signals,
-    update_company_profile,
-    upsert_signal,
 )
+from internal.perception.official_ingest import ingest_official_calendar
 from internal.perception.question_graph import prompts
 from internal.perception.question_graph.context import get_db
 from internal.perception.question_graph.state import QuestionGraphState
 from internal.perception.rss_news import ingest_rss_news
-from internal.perception.tavily import (
-    TavilySearchError,
-    has_tavily_credentials,
-    search_tavily,
-)
 
 logger = logging.getLogger(__name__)
 
 THIN_CORPUS = 5
 CORPUS_LIMIT = 30
-SCREEN_PRESELECT = 20
 SHORTLIST_MAX = 10
-SHORTLIST_MIN = 3
-RESEARCH_MAX = 8
-DEEP_MAX = 8
 PRODUCTS_PER_CANDIDATE = 2
-# Timing fuel only — Tavily persists (ADR 0009) but must not dominate next-run recency.
+CALENDAR_SOURCES = ("hk_holiday", "hk_festival")
 TIMING_SOURCES = (
     "hk_holiday",
     "hk_festival",
@@ -100,14 +89,25 @@ FALLBACK_TEMPLATES = [
 ]
 
 
-def _signal_to_dict(s: Any) -> dict[str, Any]:
+def signal_to_dict(s: Any) -> dict[str, Any]:
+    metrics = dict(getattr(s, "metrics", None) or {})
+    source = str(getattr(s, "source", "") or "")
+    track = str(getattr(s, "track", "") or ("calendar" if source in CALENDAR_SOURCES else "rss"))
+    excerpt = getattr(s, "excerpt", None)
+    fact_summary = str(metrics.get("fact_summary") or excerpt or getattr(s, "title", "") or "")
+    implied_public_mood = str(metrics.get("implied_public_mood") or "")
+    trigger_window = metrics.get("trigger_window")
     return {
         "signal_id": s.signal_id,
-        "source": s.source,
+        "source": source,
+        "track": track,
         "title": s.title,
-        "url": s.url,
-        "excerpt": s.excerpt,
-        "metrics": s.metrics or {},
+        "url": getattr(s, "url", None),
+        "excerpt": excerpt,
+        "metrics": metrics,
+        "fact_summary": fact_summary,
+        "implied_public_mood": implied_public_mood,
+        "trigger_window": str(trigger_window) if trigger_window else None,
     }
 
 
@@ -116,14 +116,10 @@ def _norm_text(value: str) -> str:
 
 
 def topic_key(title: str) -> str:
-    """Collapse IP/trend variants (Chiikawa 展覽 / Chiikawa 聯乘 → chiikawa)."""
+    """Collapse IP/trend variants (Chiikawa 展覽 / Chiikawa 聯乘 -> chiikawa)."""
     raw = title or ""
     latin = [t for t in re.findall(r"[a-z0-9]{3,}", raw.lower()) if t not in _TOPIC_STOP]
-    cjk = [
-        t
-        for t in re.findall(r"[\u4e00-\u9fff]{2,}", raw)
-        if t not in _TOPIC_STOP
-    ]
+    cjk = [t for t in re.findall(r"[\u4e00-\u9fff]{2,}", raw) if t not in _TOPIC_STOP]
     if latin:
         return latin[0]
     if cjk:
@@ -150,6 +146,10 @@ def _looks_like_ip_or_celeb(title: str) -> bool:
     if re.fullmatch(r"[a-z][a-z0-9]{3,}", key):
         return True
     return any(marker in (title or "") for marker in _CELEB_MARKERS)
+
+
+def _is_calendar_signal(cand: dict[str, Any]) -> bool:
+    return cand.get("track") == "calendar" or cand.get("source") in CALENDAR_SOURCES
 
 
 def _flags(state: QuestionGraphState, *add: str) -> list[str]:
@@ -185,9 +185,20 @@ def _fingerprint_keywords(state: QuestionGraphState) -> list[str]:
     return kws
 
 
-def _keyword_score(title: str, keywords: list[str]) -> int:
-    low = (title or "").lower()
+def _keyword_score(text: str, keywords: list[str]) -> int:
+    low = (text or "").lower()
     return sum(1 for kw in keywords if kw.lower() in low)
+
+
+def _signal_fingerprint_score(cand: dict[str, Any], keywords: list[str]) -> int:
+    blob = " ".join(
+        [
+            str(cand.get("title") or ""),
+            str(cand.get("fact_summary") or ""),
+            str(cand.get("implied_public_mood") or ""),
+        ]
+    )
+    return _keyword_score(blob, keywords)
 
 
 def _fingerprint_summary(state: QuestionGraphState, keywords: list[str]) -> str:
@@ -201,332 +212,23 @@ def _fingerprint_summary(state: QuestionGraphState, keywords: list[str]) -> str:
     )
 
 
-def _candidates_brief(candidates: list[dict[str, Any]], *, with_research: bool = False) -> str:
+def _candidates_brief(candidates: list[dict[str, Any]]) -> str:
     rows = []
     for c in candidates:
         row: dict[str, Any] = {
             "signal_id": c["signal_id"],
             "title": c["title"],
-            "excerpt": (c.get("excerpt") or "")[:200],
+            "track": c.get("track") or "rss",
+            "fact_summary": (c.get("fact_summary") or c.get("excerpt") or "")[:300],
         }
-        if with_research and c.get("research"):
-            row["research"] = [r[:200] for r in c["research"][:2]]
-        for key in ("scene", "emotion", "constraints", "products"):
-            val = c.get(key)
-            if val:
-                row[key] = val
+        if c.get("implied_public_mood"):
+            row["implied_public_mood"] = str(c["implied_public_mood"])[:200]
+        if c.get("trigger_window"):
+            row["trigger_window"] = str(c["trigger_window"])[:100]
+        if c.get("matched_products"):
+            row["matched_products"] = c["matched_products"]
         rows.append(row)
     return json.dumps(rows, ensure_ascii=False, indent=2)
-
-
-async def ensure_signals(state: QuestionGraphState) -> dict[str, Any]:
-    """Load the HK timing corpus; if too thin, run ingest inline (never fail on clock order)."""
-    db = get_db()
-    sources = list(TIMING_SOURCES)
-    signals = await list_top_signals(db, limit=CORPUS_LIMIT, region="HK", sources=sources)
-    flags: list[str] = []
-    if len(signals) < THIN_CORPUS:
-        try:
-            await ingest_rss_news(db)
-        except Exception:
-            logger.exception("ensure_signals: RSS ingest failed")
-            flags.append("rss_ingest_failed")
-        signals = await list_top_signals(db, limit=CORPUS_LIMIT, region="HK", sources=sources)
-    return {
-        "signals": [_signal_to_dict(s) for s in signals],
-        "quality_flags": _flags(state, *flags),
-    }
-
-
-def _inferred_profile(
-    profile: dict[str, Any], payload: dict[str, Any]
-) -> tuple[str, list[str]] | None:
-    category = str(payload.get("category") or "").strip()
-    keywords = [str(k).strip() for k in payload.get("keywords") or [] if str(k).strip()][:10]
-    if not category:
-        return None
-    profile["inferred_category"] = category
-    if keywords:
-        profile["inferred_keywords"] = keywords
-    return category, keywords
-
-
-async def _cache_inferred_category(
-    db: Any,
-    state: QuestionGraphState,
-    category: str,
-    keywords: list[str],
-) -> None:
-    try:
-        company = await get_company(db, uuid.UUID(state["company_id"]))
-        if company is not None:
-            await update_company_profile(
-                db,
-                company,
-                patch={
-                    "inferred_category": category,
-                    **({"inferred_keywords": keywords} if keywords else {}),
-                },
-            )
-            await db.commit()
-    except Exception:
-        logger.exception(
-            "Failed to cache inferred category for company %s", state.get("company_id")
-        )
-
-
-async def _infer_category_once(state: QuestionGraphState) -> dict[str, Any]:
-    """Cold-start ladder step 2: one cheap infer, cached on profile.inferred_*.
-
-    Never overwrites human-written fields — only the inferred_ keys.
-    """
-    db = get_db()
-    profile = dict(state.get("profile") or {})
-    if profile.get("inferred_category"):
-        return profile
-    user = "\n".join(
-        [
-            f"Company name: {state.get('company_name') or ''}",
-            f"Slug: {state.get('company_slug') or ''}",
-            f"Profile hints: {json.dumps(profile, ensure_ascii=False)[:800]}",
-        ]
-    )
-    try:
-        raw = await complete_json(
-            tier=ModelTier.CHEAP, system=prompts.INFER_CATEGORY_SYSTEM, user=user
-        )
-        payload = json.loads(raw)
-        mark_last_call(parse_ok=True)
-    except LlmProviderError:
-        mark_last_call(fallback_used=True)
-        return profile
-    except Exception:
-        mark_last_call(parse_ok=False, fallback_used=True)
-        return profile
-
-    inferred = _inferred_profile(profile, payload)
-    if inferred is None:
-        return profile
-    category, keywords = inferred
-    await _cache_inferred_category(db, state, category, keywords)
-    return profile
-
-
-async def _llm_screen_kept(
-    state: QuestionGraphState,
-    keywords: list[str],
-    preselected: list[dict[str, Any]],
-    flags: list[str],
-) -> list[dict[str, Any]] | None:
-    if not has_llm_credentials():
-        flags.append("screen_heuristic_only")
-        return None
-    user = "\n\n".join(
-        [
-            _fingerprint_summary(state, keywords),
-            "Candidates:",
-            _candidates_brief(preselected),
-            f"Keep at most {SHORTLIST_MAX} signal_ids. Duplicate IP/entity titles count as one keep.",
-        ]
-    )
-    try:
-        raw = await complete_json(
-            tier=ModelTier.CHEAP, system=prompts.CHEAP_SCREEN_SYSTEM, user=user
-        )
-        keep = json.loads(raw).get("keep") or []
-        mark_last_call(parse_ok=True)
-        valid = {s["signal_id"] for s in preselected}
-        keep_set = {sid for sid in keep if sid in valid}
-        return [s for s in preselected if s["signal_id"] in keep_set]
-    except LlmProviderError:
-        mark_last_call(fallback_used=True)
-        flags.append("screen_llm_failed")
-    except Exception:
-        mark_last_call(parse_ok=False, fallback_used=True)
-        flags.append("screen_llm_failed")
-    return None
-
-
-def _shortlist_after_screen(
-    llm_kept: list[dict[str, Any]] | None,
-    preselected: list[dict[str, Any]],
-    keywords: list[str],
-    flags: list[str],
-) -> tuple[list[dict[str, Any]], set[str]]:
-    if llm_kept:
-        shortlisted = _cluster_cap(llm_kept)
-        rejected = {topic_key(s["title"]) for s in preselected} - {
-            topic_key(s["title"]) for s in shortlisted
-        }
-        return shortlisted, rejected
-    if llm_kept is not None:
-        flags.append("screen_llm_empty")
-    shortlisted = _cluster_cap(
-        [s for s in preselected if _keyword_score(s["title"], keywords) > 0]
-    )
-    return shortlisted, set()
-
-
-def _append_scored_topup(
-    shortlisted: list[dict[str, Any]],
-    scored: list[dict[str, Any]],
-    keywords: list[str],
-    rejected_keys: set[str],
-    kept_keys: set[str],
-) -> int:
-    added = 0
-    for s in scored:
-        key = topic_key(s["title"])
-        if key in kept_keys or key in rejected_keys:
-            continue
-        if _keyword_score(s["title"], keywords) <= 0:
-            continue
-        shortlisted.append(s)
-        kept_keys.add(key)
-        added += 1
-        if len(shortlisted) >= SHORTLIST_MIN:
-            break
-    return added
-
-
-def _top_up_shortlist(
-    shortlisted: list[dict[str, Any]],
-    scored: list[dict[str, Any]],
-    keywords: list[str],
-    rejected_keys: set[str],
-    flags: list[str],
-) -> list[dict[str, Any]]:
-    kept_keys = {topic_key(s["title"]) for s in shortlisted}
-    if len(shortlisted) < SHORTLIST_MIN:
-        added = _append_scored_topup(
-            shortlisted, scored, keywords, rejected_keys, kept_keys
-        )
-        if added:
-            flags.append("screen_topup")
-        if len(shortlisted) < SHORTLIST_MIN:
-            flags.append("screen_thin")
-    return shortlisted
-
-
-def _fill_empty_shortlist(
-    shortlisted: list[dict[str, Any]],
-    signals: list[dict[str, Any]],
-    scored: list[dict[str, Any]],
-    keywords: list[str],
-    rejected_keys: set[str],
-    flags: list[str],
-) -> list[dict[str, Any]]:
-    if not shortlisted and signals:
-        flags.append("screen_empty_fallback")
-        for s in _cluster_cap(scored, limit=SHORTLIST_MAX):
-            key = topic_key(s["title"])
-            if key in rejected_keys:
-                continue
-            if _looks_like_ip_or_celeb(s["title"]) and _keyword_score(s["title"], keywords) <= 0:
-                continue
-            shortlisted.append(s)
-            if len(shortlisted) >= SHORTLIST_MIN:
-                break
-    return shortlisted
-
-
-async def cheap_screen(state: QuestionGraphState) -> dict[str, Any]:
-    signals = state.get("signals") or []
-    keywords = _fingerprint_keywords(state)
-    flags: list[str] = []
-    profile = dict(state.get("profile") or {})
-
-    if not keywords and has_llm_credentials():
-        profile = await _infer_category_once(state)
-        keywords = _fingerprint_keywords({**state, "profile": profile})
-
-    if not keywords:
-        return {
-            "shortlisted": _cluster_cap(signals, limit=SHORTLIST_MAX),
-            "profile": profile,
-            "quality_flags": _flags(state, "cold_start_diversity"),
-        }
-
-    scored = sorted(
-        signals,
-        key=lambda s: _keyword_score(s["title"], keywords),
-        reverse=True,
-    )
-    preselected = _cluster_cap(scored, limit=SCREEN_PRESELECT)
-    llm_kept = await _llm_screen_kept(state, keywords, preselected, flags)
-    shortlisted, rejected_keys = _shortlist_after_screen(
-        llm_kept, preselected, keywords, flags
-    )
-    shortlisted = _top_up_shortlist(shortlisted, scored, keywords, rejected_keys, flags)
-    shortlisted = _fill_empty_shortlist(
-        shortlisted, signals, scored, keywords, rejected_keys, flags
-    )
-    return {
-        "shortlisted": shortlisted[:SHORTLIST_MAX],
-        "profile": profile,
-        "quality_flags": _flags(state, *flags),
-    }
-
-
-async def _research_one(
-    cand: dict[str, Any],
-) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
-    failed = False
-    try:
-        items = await asyncio.wait_for(search_tavily(cand["title"], max_results=3), timeout=20)
-    except (TavilySearchError, TimeoutError):
-        logger.exception("shallow_research tavily failed for %s", cand.get("signal_id"))
-        items, failed = [], True
-    return cand, items, failed
-
-
-async def _store_research_pairs(
-    db: Any,
-    pairs: list[tuple[dict[str, Any], list[dict[str, Any]], bool]],
-) -> tuple[list[dict[str, Any]], bool, bool]:
-    researched: list[dict[str, Any]] = []
-    any_snippet = False
-    any_failed = False
-    for cand, items, failed in pairs:
-        any_failed = any_failed or failed
-        snippets: list[str] = []
-        for item in items:
-            await upsert_signal(
-                db,
-                signal_id=item["signal_id"],
-                source=item["source"],
-                title=item["title"],
-                url=item.get("url"),
-                excerpt=item.get("excerpt"),
-                metrics=item.get("metrics") or {},
-            )
-            excerpt = (item.get("excerpt") or "").strip()
-            if excerpt:
-                snippets.append(excerpt[:300])
-        any_snippet = any_snippet or bool(snippets)
-        researched.append({**cand, "research": snippets})
-    return researched, any_snippet, any_failed
-
-
-async def shallow_research(state: QuestionGraphState) -> dict[str, Any]:
-    """One Tavily hop per shortlisted candidate; persist every hit (ADR 0009)."""
-    db = get_db()
-    candidates = (state.get("shortlisted") or [])[:RESEARCH_MAX]
-
-    if not has_tavily_credentials():
-        return {
-            "researched": candidates,
-            "quality_flags": _flags(state, "research_unavailable"),
-        }
-
-    pairs = await asyncio.gather(*[_research_one(c) for c in candidates])
-    researched, any_snippet, any_failed = await _store_research_pairs(db, pairs)
-    await db.commit()
-
-    flags = [] if any_snippet else ["research_empty"]
-    if any_failed:
-        flags.append("research_fetch_failed")
-    return {"researched": researched, "quality_flags": _flags(state, *flags)}
 
 
 def _title_blocked_by_org(title: str, org_names: set[str]) -> bool:
@@ -534,70 +236,62 @@ def _title_blocked_by_org(title: str, org_names: set[str]) -> bool:
     return any(len(name) >= 2 and name.lower() in low for name in org_names)
 
 
-def _drop_unbridged(
-    survivors: list[dict[str, Any]], keywords: list[str]
-) -> tuple[list[dict[str, Any]], int]:
-    bridged = []
-    dropped_ip = 0
-    for c in survivors:
-        if _looks_like_ip_or_celeb(c["title"]) and _keyword_score(c["title"], keywords) <= 0:
-            dropped_ip += 1
-            continue
-        bridged.append(c)
-    return bridged, dropped_ip
-
-
-async def _filter_llm_keep(
-    state: QuestionGraphState,
-    survivors: list[dict[str, Any]],
-    flags: list[str],
-) -> list[Any]:
-    user = "\n\n".join(
+def match_products_for_signal(
+    products: list[Any],
+    cand: dict[str, Any],
+    *,
+    limit: int = PRODUCTS_PER_CANDIDATE,
+) -> list[str]:
+    """Read-only org product match against signal title, summary, and mood."""
+    text = " ".join(
         [
-            _fingerprint_summary(state, _fingerprint_keywords(state)),
-            "Candidates:",
-            _candidates_brief(survivors, with_research=True),
+            str(cand.get("title") or ""),
+            str(cand.get("excerpt") or ""),
+            str(cand.get("fact_summary") or ""),
+            str(cand.get("implied_public_mood") or ""),
         ]
-    )
-    try:
-        raw = await complete_json(tier=ModelTier.CHEAP, system=prompts.FILTER_SYSTEM, user=user)
-        keep = json.loads(raw).get("keep") or []
-        mark_last_call(parse_ok=True)
-    except LlmProviderError:
-        mark_last_call(fallback_used=True)
-        flags.append("filter_llm_failed")
-        return []
-    except Exception:
-        mark_last_call(parse_ok=False, fallback_used=True)
-        flags.append("filter_llm_failed")
-        return []
-    else:
-        return keep
+    ).lower()
+    out: list[str] = []
+    for p in products:
+        name = (getattr(p, "name", None) or "").strip()
+        if not name:
+            continue
+        doc = (getattr(p, "search_document", None) or "").strip()
+        tokens = [
+            t
+            for t in re.split(r"[\s,，/・|｜\-—()（）]+", f"{name} {doc[:200]}")
+            if len(t) >= 2
+        ]
+        if any(t.lower() in text for t in tokens):
+            out.append(name)
+        if len(out) >= limit:
+            break
+    return out
 
 
-def _survivors_kept(
-    survivors: list[dict[str, Any]], keep: list[Any]
-) -> list[dict[str, Any]]:
-    if not keep:
-        return survivors
-    keep_ids = {row.get("signal_id") for row in keep if isinstance(row, dict)}
-    reasons = {
-        row.get("signal_id"): str(row.get("reason") or "")
-        for row in keep
-        if isinstance(row, dict)
-    }
-    return [
-        {**c, "filter_reason": reasons.get(c["signal_id"], "")}
-        for c in survivors
-        if c["signal_id"] in keep_ids
-    ]
+async def _ensure_timing_corpus(db: Any, flags: list[str]) -> list[dict[str, Any]]:
+    sources = list(TIMING_SOURCES)
+    signals = await list_top_signals(db, limit=CORPUS_LIMIT, region="HK", sources=sources)
+    if len(signals) < THIN_CORPUS:
+        try:
+            await ingest_official_calendar(db)
+        except Exception:
+            logger.exception("select_signals: calendar ingest failed")
+            flags.append("calendar_ingest_failed")
+        try:
+            await ingest_rss_news(db)
+        except Exception:
+            logger.exception("select_signals: RSS ingest failed")
+            flags.append("rss_ingest_failed")
+        signals = await list_top_signals(db, limit=CORPUS_LIMIT, region="HK", sources=sources)
+    return [signal_to_dict(s) for s in signals]
 
 
-async def filter_candidates(state: QuestionGraphState) -> dict[str, Any]:
-    """Deterministic named-org block first; LLM keeps followable + bridgeable."""
+async def select_signals(state: QuestionGraphState) -> dict[str, Any]:
+    """Step 1: load HK calendar + RSS signals, block org/celeb noise, rank calendar-first."""
     db = get_db()
-    candidates = state.get("researched") or []
     flags: list[str] = []
+    candidates = await _ensure_timing_corpus(db, flags)
 
     own_name = (state.get("company_name") or "").strip().lower()
     companies = await list_companies(db)
@@ -608,90 +302,58 @@ async def filter_candidates(state: QuestionGraphState) -> dict[str, Any]:
     }
 
     survivors = [c for c in candidates if not _title_blocked_by_org(c["title"], org_names)]
-    dropped_orgs = len(candidates) - len(survivors)
-    if dropped_orgs:
+    if len(survivors) < len(candidates):
         flags.append("org_mentions_blocked")
 
     keywords = _fingerprint_keywords(state)
-    survivors, dropped_ip = _drop_unbridged(survivors, keywords)
+    filtered: list[dict[str, Any]] = []
+    dropped_ip = 0
+    for c in survivors:
+        if (
+            not _is_calendar_signal(c)
+            and _looks_like_ip_or_celeb(c["title"])
+            and _signal_fingerprint_score(c, keywords) <= 0
+        ):
+            dropped_ip += 1
+            continue
+        filtered.append(c)
     if dropped_ip:
         flags.append("no_bridge_ip_blocked")
 
-    if survivors and has_llm_credentials():
-        keep = await _filter_llm_keep(state, survivors, flags)
-        survivors = _survivors_kept(survivors, keep)
+    if not keywords:
+        flags.append("cold_start_diversity")
+        ordered = sorted(filtered, key=lambda c: (0 if _is_calendar_signal(c) else 1))
+        return {
+            "selected": _cluster_cap(ordered, limit=SHORTLIST_MAX),
+            "quality_flags": _flags(state, *flags),
+        }
 
-    return {"filtered": survivors, "quality_flags": _flags(state, *flags)}
-
-
-async def deep_research(state: QuestionGraphState) -> dict[str, Any]:
-    """Scene / emotion / constraints per survivor (VOICE: 抽人性唔抽機構)."""
-    survivors = (state.get("filtered") or [])[:DEEP_MAX]
-    if not survivors or not has_llm_credentials():
-        flags = [] if not survivors else ["deep_research_skipped"]
-        return {"deep": survivors, "quality_flags": _flags(state, *flags)}
-
-    user = "\n\n".join(
-        [
-            f"Company: {state.get('company_name') or ''}",
-            "Candidates:",
-            _candidates_brief(survivors, with_research=True),
-        ]
+    ranked = sorted(
+        filtered,
+        key=lambda c: (
+            0 if _is_calendar_signal(c) else 1,
+            -_signal_fingerprint_score(c, keywords),
+        ),
     )
-    try:
-        raw = await complete_json(
-            tier=ModelTier.MEDIUM, system=prompts.DEEP_RESEARCH_SYSTEM, user=user
-        )
-        items = json.loads(raw).get("items") or []
-        mark_last_call(parse_ok=True)
-    except LlmProviderError:
-        mark_last_call(fallback_used=True)
-        return {"deep": survivors, "quality_flags": _flags(state, "deep_research_failed")}
-    except Exception:
-        mark_last_call(parse_ok=False, fallback_used=True)
-        return {"deep": survivors, "quality_flags": _flags(state, "deep_research_failed")}
-
-    notes = {
-        row.get("signal_id"): row
-        for row in items
-        if isinstance(row, dict) and row.get("signal_id")
+    selected = _cluster_cap(ranked, limit=SHORTLIST_MAX)
+    return {
+        "selected": selected,
+        "quality_flags": _flags(state, *flags),
     }
-    deep = []
-    for cand in survivors:
-        note = notes.get(cand["signal_id"]) or {}
-        deep.append(
-            {
-                **cand,
-                "scene": str(note.get("scene") or ""),
-                "emotion": str(note.get("emotion") or ""),
-                "constraints": str(note.get("constraints") or ""),
-            }
-        )
-    return {"deep": deep, "quality_flags": _flags(state)}
 
 
 async def product_match(state: QuestionGraphState) -> dict[str, Any]:
-    """Attach org catalog products per candidate. Read-only (ADR 0011)."""
+    """Step 2: attach org catalog products per candidate. Read-only (ADR 0011)."""
     db = get_db()
-    candidates = state.get("deep") or []
+    candidates = state.get("selected") or []
     products = await list_products(
         db, company_id=uuid.UUID(state["company_id"]), owner_scope="org"
     )
-
-    def hits_for(cand: dict[str, Any]) -> list[str]:
-        text = " ".join(
-            [cand.get("title") or "", cand.get("excerpt") or "", *(cand.get("research") or [])]
-        ).lower()
-        out: list[str] = []
-        for p in products:
-            tokens = [t for t in re.split(r"[\s,，/・|｜\-—()（）]+", p.name or "") if len(t) >= 2]
-            if any(t.lower() in text for t in tokens):
-                out.append(p.name)
-            if len(out) >= PRODUCTS_PER_CANDIDATE:
-                break
-        return out
-
-    return {"deep": [{**c, "products": hits_for(c)} for c in candidates]}
+    matched = [
+        {**c, "matched_products": match_products_for_signal(products, c)}
+        for c in candidates
+    ]
+    return {"matched": matched}
 
 
 def _pad_questions(
@@ -703,7 +365,7 @@ def _pad_questions(
     recent_signal_ids: set[str],
     recent_topics: set[str],
 ) -> list[dict[str, Any]]:
-    """Template pad from real screened candidates only — never fake signal refs."""
+    """Template pad from real selected candidates only — never fake signal refs."""
     out: list[dict[str, Any]] = []
     if not candidates:
         return out
@@ -804,10 +466,12 @@ async def _llm_compose_questions(
     user = "\n\n".join(
         [
             _fingerprint_summary(state, _fingerprint_keywords(state)),
-            "Candidates (with scene/emotion/products):",
-            _candidates_brief(candidates, with_research=True),
+            "Candidates (with fact_summary, implied_public_mood, matched_products):",
+            _candidates_brief(candidates),
             "Recently served questions (do not repeat or lightly rephrase):",
             json.dumps((state.get("recent_texts") or [])[:20], ensure_ascii=False),
+            "Recently used signal_ids (avoid repeating):",
+            json.dumps((state.get("recent_signal_ids") or [])[:20], ensure_ascii=False),
         ]
     )
     try:
@@ -884,8 +548,8 @@ def _extend_with_pad(
 
 
 async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
-    """5–7 zh-HK questions with voice; real signal refs; dedupe vs recent serves."""
-    candidates = state.get("deep") or state.get("filtered") or []
+    """Step 3: 5-7 zh-HK questions with voice; real signal refs; dedupe vs recent serves."""
+    candidates = state.get("matched") or state.get("selected") or []
     recent = {_norm_text(t) for t in (state.get("recent_texts") or [])}
     flags: list[str] = []
     raw_questions = await _llm_compose_questions(state, candidates, flags)
@@ -925,13 +589,8 @@ async def compose_questions(state: QuestionGraphState) -> dict[str, Any]:
     }
 
 
-# Node-name → function (graph module locks the pipeline order).
 PIPELINE = [
-    ("ensure_signals", ensure_signals),
-    ("cheap_screen", cheap_screen),
-    ("shallow_research", shallow_research),
-    ("filter", filter_candidates),
-    ("deep_research", deep_research),
+    ("select_signals", select_signals),
     ("product_match", product_match),
     ("compose_questions", compose_questions),
 ]

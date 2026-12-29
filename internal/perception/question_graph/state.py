@@ -24,12 +24,9 @@ class QuestionGraphState(TypedDict, total=False):
     recent_texts: list[str]  # question texts served in the dedupe window
     recent_signal_ids: list[str]  # source_signal_ids served in the dedupe window
 
-    # Pipeline data
-    signals: list[dict[str, Any]]  # raw corpus (ensure_signals)
-    shortlisted: list[dict[str, Any]]  # cheap_screen survivors
-    researched: list[dict[str, Any]]  # shallow_research adds "research" snippets
-    filtered: list[dict[str, Any]]  # filter survivors
-    deep: list[dict[str, Any]]  # deep_research adds scene/emotion/constraints
+    # 3-step pipeline data (ADR 0018 + ADR 0078)
+    selected: list[dict[str, Any]]  # select_signals survivors (calendar-first)
+    matched: list[dict[str, Any]]  # product_match adds matched_products
     questions: list[dict[str, Any]]  # compose_questions output
     used_signal_ids: list[str]  # real refs bound by compose_questions
 

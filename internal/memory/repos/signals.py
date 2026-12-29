@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from internal.memory.models import (
     Edge,
     Entity,
+    LiveQuestion,
     RawNewsEvent,
     RecommendedQuestions,
     SafetyIncident,
@@ -253,6 +254,28 @@ async def list_active_safety_incidents(
     return list(result.all())
 
 
+async def list_active_breaking_signals(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = 2,
+) -> list[RawNewsEvent]:
+    cutoff = now or datetime.now(UTC)
+    q = (
+        select(RawNewsEvent)
+        .where(
+            RawNewsEvent.region == "HK",
+            RawNewsEvent.track == "breaking",
+            RawNewsEvent.status == "active",
+            or_(RawNewsEvent.expires_at.is_(None), RawNewsEvent.expires_at > cutoff),
+        )
+        .order_by(desc(RawNewsEvent.ingested_at))
+        .limit(limit)
+    )
+    result = await db.scalars(q)
+    return list(result.all())
+
+
 async def list_top_signals(
     db: AsyncSession,
     *,
@@ -339,14 +362,18 @@ async def signal_has_promotion_edge(db: AsyncSession, signal_id: str) -> bool:
 
 
 async def reset_market_signals(db: AsyncSession) -> dict[str, int]:
-    """Delete all ingested signals, graph edges, topic entities, and question cache."""
+    """Delete all ingested signals, safety incidents, graph edges, topic entities, and question cache."""
+    live_questions = await db.execute(delete(LiveQuestion))
     questions = await db.execute(delete(RecommendedQuestions))
+    incidents = await db.execute(delete(SafetyIncident))
     edges = await db.execute(delete(Edge))
     signals = await db.execute(delete(RawNewsEvent))
     topics = await db.execute(delete(Entity).where(Entity.entity_type == "topic"))
     await db.commit()
     return {
+        "live_questions": affected_rows(live_questions),
         "recommended_questions": affected_rows(questions),
+        "safety_incidents": affected_rows(incidents),
         "edges": affected_rows(edges),
         "raw_news_events": affected_rows(signals),
         "topic_entities": affected_rows(topics),

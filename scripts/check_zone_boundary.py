@@ -120,6 +120,7 @@ ZONE_WRITE_ALLOW = {
     "enqueue_job",
     "save_question_node_step",
     "save_recommended_questions",
+    "upsert_live_questions",
 }
 
 BANNED_SCHEMA_RE = re.compile(r"^PublishSocialPost")
