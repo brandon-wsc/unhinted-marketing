@@ -53,6 +53,13 @@ def _breaking_signal(
     )
 
 
+@pytest.fixture(autouse=True)
+def _reset_inflight_live_questions():
+    LQ.clear_inflight_live_questions()
+    yield
+    LQ.clear_inflight_live_questions()
+
+
 @asynccontextmanager
 async def _noop_scope(_db, _company_id):
     yield
@@ -153,12 +160,29 @@ async def test_cache_miss_runs_product_match_and_cheap_llm_and_upserts(
 
 
 @pytest.mark.asyncio
-async def test_timeout_soft_fails_and_returns_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_timeout_soft_fails_inline_and_persists_in_background(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sig = _breaking_signal()
+    company = _company()
+    gate = asyncio.Event()
+    bg_db = AsyncMock()
+    upsert_mock = AsyncMock()
+
+    @asynccontextmanager
+    async def fake_open_session():
+        yield bg_db
 
     async def slow_llm(**_kwargs):
-        await asyncio.sleep(0.5)
-        return "{}"
+        await gate.wait()
+        return json.dumps(
+            {
+                "question": {
+                    "text": "八號波困喺屋企，幫我出個熱咖啡 post？",
+                    "rationale": "打風屋企場景",
+                }
+            }
+        )
 
     monkeypatch.setattr(LQ, "list_active_breaking_signals", AsyncMock(return_value=[sig]))
     monkeypatch.setattr(LQ, "get_live_questions_map", AsyncMock(return_value={}))
@@ -167,9 +191,51 @@ async def test_timeout_soft_fails_and_returns_empty(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(LQ, "company_llm_scope", _noop_scope)
     monkeypatch.setattr(LQ, "has_llm_credentials", lambda: True)
     monkeypatch.setattr(LQ, "complete_json", slow_llm)
+    monkeypatch.setattr(LQ, "open_session", fake_open_session)
+    monkeypatch.setattr(LQ, "upsert_live_questions", upsert_mock)
 
-    items = await LQ.resolve_live_questions(AsyncMock(), _company(), timeout_seconds=0.01)
+    items = await LQ.resolve_live_questions(AsyncMock(), company, timeout_seconds=0.01)
     assert items == []
+    upsert_mock.assert_not_awaited()
+
+    gate.set()
+    await asyncio.gather(*list(LQ._bg_persisters.values()))
+    upsert_mock.assert_awaited_once()
+    bg_db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cache_miss_deduplicates_inflight_llm_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sig = _breaking_signal()
+    company = _company()
+    gate = asyncio.Event()
+    calls = 0
+
+    async def slow_llm(**_kwargs):
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return json.dumps({"question": {"text": "八號風球即時 post"}})
+
+    monkeypatch.setattr(LQ, "list_active_breaking_signals", AsyncMock(return_value=[sig]))
+    monkeypatch.setattr(LQ, "get_live_questions_map", AsyncMock(return_value={}))
+    monkeypatch.setattr(LQ, "list_personas", AsyncMock(return_value=[]))
+    monkeypatch.setattr(LQ, "list_products", AsyncMock(return_value=[]))
+    monkeypatch.setattr(LQ, "company_llm_scope", _noop_scope)
+    monkeypatch.setattr(LQ, "has_llm_credentials", lambda: True)
+    monkeypatch.setattr(LQ, "complete_json", slow_llm)
+    monkeypatch.setattr(LQ, "upsert_live_questions", AsyncMock())
+
+    t1 = asyncio.create_task(LQ.resolve_live_questions(AsyncMock(), company, timeout_seconds=0.5))
+    t2 = asyncio.create_task(LQ.resolve_live_questions(AsyncMock(), company, timeout_seconds=0.5))
+    await asyncio.sleep(0.02)
+    gate.set()
+    r1, r2 = await asyncio.gather(t1, t2)
+    assert calls == 1
+    assert len(r1) == 1
+    assert len(r2) == 1
 
 
 @pytest.mark.asyncio

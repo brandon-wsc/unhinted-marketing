@@ -5,19 +5,26 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from internal.llm import recorder
 from internal.llm.recorder import mark_last_call
-from internal.llm.resolve import company_llm_scope
+from internal.llm.resolve import (
+    CompanyLlmBundle,
+    company_llm_scope,
+    current_bundle,
+    llm_bundle_scope,
+)
 from internal.llm.router import (
     LlmProviderError,
     ModelTier,
     complete_json,
     has_llm_credentials,
 )
+from internal.memory.database import open_session
 from internal.memory.repos import (
     get_live_questions_map,
     list_active_breaking_signals,
@@ -42,6 +49,12 @@ logger = logging.getLogger(__name__)
 
 LIVE_QUESTIONS_LIMIT = 2
 LIVE_QUESTION_FALLBACK_TTL = timedelta(hours=6)
+LIVE_QUESTION_INLINE_TIMEOUT_SECONDS = 3.0
+LIVE_QUESTION_BG_TIMEOUT_SECONDS = 25.0
+
+_LiveCacheKey = tuple[uuid.UUID, str, str]
+_inflight_tasks: dict[_LiveCacheKey, asyncio.Task[dict[str, Any] | None]] = {}
+_bg_persisters: dict[_LiveCacheKey, asyncio.Task[None]] = {}
 
 
 @dataclass(frozen=True)
@@ -50,6 +63,27 @@ class _CompanyLiveContext:
     voice: dict[str, Any]
     audience: list[dict[str, str]]
     products: list[Any]
+
+
+@dataclass(frozen=True)
+class _ComposeSpec:
+    company_id: uuid.UUID
+    signal_id: str
+    state_hash: str
+    expires_at: datetime
+    system: str
+    user: str
+    valid_personas: frozenset[str]
+    bundle: CompanyLlmBundle | None
+
+
+def clear_inflight_live_questions() -> None:
+    """Cancel and clear tracked in-flight Live Question tasks (tests / shutdown)."""
+    for registry in (_inflight_tasks, _bg_persisters):
+        for task in list(registry.values()):
+            if not task.done():
+                task.cancel()
+        registry.clear()
 
 
 def build_live_question_payload(
@@ -110,12 +144,13 @@ def _parse_live_question_item(
     }
 
 
-async def _compose_one_live_question(
+def _build_compose_spec(
     ctx: _CompanyLiveContext,
     signal: RawNewsEvent,
     *,
-    timeout_seconds: float,
-) -> dict[str, Any] | None:
+    now: datetime,
+    bundle: CompanyLlmBundle | None,
+) -> _ComposeSpec:
     sig_dict = signal_to_dict(signal)
     matched_products = match_products_for_signal(ctx.products, sig_dict)
     system = prompts.COMPOSE_LIVE_QUESTION.format(voice_block=prompts.voice_block(ctx.voice))
@@ -126,39 +161,56 @@ async def _compose_one_live_question(
         matched_products=matched_products,
         audience=ctx.audience,
     )
-    valid_personas = {str(a.get("slug") or "") for a in ctx.audience if a.get("slug")}
+    valid_personas = frozenset(
+        str(a.get("slug") or "") for a in ctx.audience if a.get("slug")
+    )
+    return _ComposeSpec(
+        company_id=ctx.company.id,
+        signal_id=signal.signal_id,
+        state_hash=signal.state_hash or "",
+        expires_at=signal.expires_at or (now + LIVE_QUESTION_FALLBACK_TTL),
+        system=system,
+        user=user,
+        valid_personas=valid_personas,
+        bundle=bundle,
+    )
 
-    with recorder.call_context(
-        caller="node:live_question",
-        node="live_question",
-        company_id=str(ctx.company.id),
+
+async def _compose_spec_task(spec: _ComposeSpec) -> dict[str, Any] | None:
+    with (
+        llm_bundle_scope(spec.bundle),
+        recorder.call_context(
+            caller="node:live_question",
+            node="live_question",
+            company_id=str(spec.company_id),
+        ),
     ):
         try:
             raw = await asyncio.wait_for(
-                complete_json(tier=ModelTier.CHEAP, system=system, user=user),
-                timeout=timeout_seconds,
+                complete_json(tier=ModelTier.CHEAP, system=spec.system, user=spec.user),
+                timeout=LIVE_QUESTION_BG_TIMEOUT_SECONDS,
             )
             item = _parse_live_question_item(
                 raw,
-                signal_id=signal.signal_id,
-                state_hash=signal.state_hash or "",
-                valid_personas=valid_personas,
+                signal_id=spec.signal_id,
+                state_hash=spec.state_hash,
+                valid_personas=set(spec.valid_personas),
             )
             mark_last_call(parse_ok=item is not None)
         except TimeoutError:
             logger.warning(
                 "live_question timed out after %.1fs for company=%s signal=%s",
-                timeout_seconds,
-                ctx.company.id,
-                signal.signal_id,
+                LIVE_QUESTION_BG_TIMEOUT_SECONDS,
+                spec.company_id,
+                spec.signal_id,
             )
             return None
         except LlmProviderError:
             mark_last_call(fallback_used=True)
             logger.warning(
                 "live_question LLM provider error for company=%s signal=%s",
-                ctx.company.id,
-                signal.signal_id,
+                spec.company_id,
+                spec.signal_id,
                 exc_info=True,
             )
             return None
@@ -166,12 +218,88 @@ async def _compose_one_live_question(
             mark_last_call(parse_ok=False, fallback_used=True)
             logger.warning(
                 "live_question failed for company=%s signal=%s",
-                ctx.company.id,
-                signal.signal_id,
+                spec.company_id,
+                spec.signal_id,
                 exc_info=True,
             )
             return None
         return item
+
+
+def _cache_key(spec: _ComposeSpec) -> _LiveCacheKey:
+    return (spec.company_id, spec.signal_id, spec.state_hash)
+
+
+def _get_or_start_task(spec: _ComposeSpec) -> asyncio.Task[dict[str, Any] | None]:
+    key = _cache_key(spec)
+    existing = _inflight_tasks.get(key)
+    if existing is not None and not existing.done():
+        return existing
+    task = asyncio.create_task(_compose_spec_task(spec))
+    _inflight_tasks[key] = task
+    task.add_done_callback(
+        lambda t, k=key: _inflight_tasks.pop(k, None) if _inflight_tasks.get(k) is t else None
+    )
+    return task
+
+
+async def _persist_when_ready(
+    spec: _ComposeSpec,
+    task: asyncio.Task[dict[str, Any] | None],
+) -> None:
+    try:
+        item = await task
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        logger.warning(
+            "live_question background task failed for company=%s signal=%s",
+            spec.company_id,
+            spec.signal_id,
+            exc_info=True,
+        )
+        return
+    if item is None:
+        return
+    try:
+        async with open_session() as bg_db:
+            await upsert_live_questions(
+                bg_db,
+                company_id=spec.company_id,
+                signal_id=spec.signal_id,
+                state_hash=spec.state_hash,
+                questions=[item],
+                expires_at=spec.expires_at,
+            )
+            await bg_db.commit()
+    except Exception:
+        logger.warning(
+            "live_question background cache write failed for company=%s signal=%s",
+            spec.company_id,
+            spec.signal_id,
+            exc_info=True,
+        )
+
+
+def _schedule_bg_persist(
+    spec: _ComposeSpec,
+    task: asyncio.Task[dict[str, Any] | None],
+) -> None:
+    key = _cache_key(spec)
+    existing = _bg_persisters.get(key)
+    if existing is not None and not existing.done():
+        return
+    persister = asyncio.create_task(_persist_when_ready(spec, task))
+    _bg_persisters[key] = persister
+    persister.add_done_callback(
+        lambda t, k=key: _bg_persisters.pop(k, None) if _bg_persisters.get(k) is t else None
+    )
+
+
+def _task_item_or_none(task: asyncio.Task[dict[str, Any] | None]) -> dict[str, Any] | None:
+    if task.cancelled() or task.exception() is not None:
+        return None
+    return task.result()
 
 
 def _cached_items_for_order(
@@ -202,27 +330,37 @@ async def _fill_missing_live_questions(
     async with company_llm_scope(db, ctx.company.id):
         if not has_llm_credentials():
             return composed
+        bundle = current_bundle()
         await db.commit()
-        results = await asyncio.gather(
-            *[
-                _compose_one_live_question(ctx, sig, timeout_seconds=timeout_seconds)
-                for sig in missing
-            ]
-        )
-    for sig, item in zip(missing, results, strict=True):
+
+    specs = [_build_compose_spec(ctx, sig, now=now, bundle=bundle) for sig in missing]
+    pairs = [(spec, _get_or_start_task(spec)) for spec in specs]
+    _done, pending = await asyncio.wait(
+        [task for _, task in pairs],
+        timeout=timeout_seconds,
+    )
+    for spec, task in pairs:
+        if task in pending:
+            logger.warning(
+                "live_question exceeded %.1fs inline budget; continuing in background for company=%s signal=%s",
+                timeout_seconds,
+                spec.company_id,
+                spec.signal_id,
+            )
+            _schedule_bg_persist(spec, task)
+            continue
+        item = _task_item_or_none(task)
         if item is None:
             continue
-        expires_at = sig.expires_at or (now + LIVE_QUESTION_FALLBACK_TTL)
-        key = (sig.signal_id, sig.state_hash or "")
         await upsert_live_questions(
             db,
-            company_id=ctx.company.id,
-            signal_id=sig.signal_id,
-            state_hash=sig.state_hash or "",
+            company_id=spec.company_id,
+            signal_id=spec.signal_id,
+            state_hash=spec.state_hash,
             questions=[item],
-            expires_at=expires_at,
+            expires_at=spec.expires_at,
         )
-        composed[key] = [item]
+        composed[(spec.signal_id, spec.state_hash)] = [item]
     if composed:
         await db.commit()
     return composed
@@ -232,7 +370,7 @@ async def resolve_live_questions(
     db: AsyncSession,
     company: Entity,
     *,
-    timeout_seconds: float = 3.0,
+    timeout_seconds: float = LIVE_QUESTION_INLINE_TIMEOUT_SECONDS,
 ) -> list[RecommendedQuestionItem]:
     """Return up to 2 cached or freshly composed Live Questions for active breaking signals."""
     now = datetime.now(UTC)

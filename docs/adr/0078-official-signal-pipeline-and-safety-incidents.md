@@ -53,7 +53,7 @@ Breaking Official Signals and Calendar Lookahead signals feed different layers o
 - **Breaking Official Signals** feed session `ranked_signals` immediately and populate a **Live Question** slot on `GET /api/companies/{id}/recommended-questions` without recalculating the 12-hour scheduled batch:
   - **Lazy on-read:** Cached per `(company_id, signal_id, state_hash)` with `expires_at` tied to the signal's TTL. Inactive companies incur zero LLM cost.
   - **2-step fast path:** On cache miss for an `active` breaking signal, run `product_match` (PG retrieve) + 1 FAST-tier LLM call using `voice_pack` and the `TrendObject` (no Tavily, no DB transaction held across the LLM call per [ADR 0066](./0066-short-lived-db-transactions.md)).
-  - **Inline await with soft-fail timeout:** `GET /recommended-questions` awaits the fast path up to a short budget (~3s) and prepends 1–2 Live Questions ahead of the scheduled cards. On timeout or error, it soft-fails and returns the cached scheduled questions without blocking the landing page.
+  - **Inline await with shielded background fill:** `GET /recommended-questions` awaits the fast path up to a short inline budget (~3s) and prepends 1–2 Live Questions ahead of the scheduled cards. If the LLM call exceeds the inline budget, the GET soft-fails immediately to the cached scheduled questions without blocking the landing page, while the deduplicated in-flight task continues in the background (25s cap) and writes the result into `live_questions` via a fresh short-lived DB session so subsequent reads hit cache immediately.
   - **Instant withdrawal:** Once the underlying Official Signal transitions to `expired` (e.g. T8 lowered, MTR restored), its Live Question is omitted immediately on the next read.
 
 ## Considered Options
