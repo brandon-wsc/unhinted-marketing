@@ -1,14 +1,19 @@
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
+    and_,
     desc,
+    or_,
     select,
 )
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from internal.memory.models import (
+    LiveQuestion,
     QuestionNodeStep,
     QuestionRun,
     RecommendedQuestions,
@@ -82,17 +87,33 @@ async def list_recent_question_history(
         batches = batches[1:]
     return _question_history_lists(batches)
 
+def _find_question_in_batches(batches: Sequence[Any], question_id: str) -> dict | None:
+    for batch in batches:
+        for q in batch or []:
+            if isinstance(q, dict) and str(q.get("id") or "") == question_id:
+                return q
+    return None
+
+
 async def get_question_item(
     db: AsyncSession, company_id: uuid.UUID, question_id: str
 ) -> dict | None:
-    """Look up one landing-card question in the company's latest cache (handoff)."""
+    """Look up one landing-card question in scheduled or active live caches (handoff)."""
     row = await get_latest_questions(db, company_id)
-    if row is None:
-        return None
-    for q in row.questions or []:
-        if isinstance(q, dict) and str(q.get("id") or "") == question_id:
-            return q
-    return None
+    if row is not None:
+        found = _find_question_in_batches([row.questions], question_id)
+        if found is not None:
+            return found
+    live_rows = await db.scalars(
+        select(LiveQuestion.questions)
+        .where(
+            LiveQuestion.company_id == company_id,
+            LiveQuestion.expires_at > datetime.now(UTC),
+        )
+        .order_by(desc(LiveQuestion.created_at))
+        .limit(10)
+    )
+    return _find_question_in_batches(list(live_rows.all()), question_id)
 
 async def create_question_run(
     db: AsyncSession,
@@ -168,3 +189,63 @@ async def list_question_node_steps(db: AsyncSession, run_id: uuid.UUID) -> list[
         .order_by(QuestionNodeStep.seq)
     )
     return list(result.all())
+
+
+async def get_live_questions_map(
+    db: AsyncSession,
+    company_id: uuid.UUID,
+    keys: Sequence[tuple[str, str]],
+    *,
+    now: datetime | None = None,
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    if not keys:
+        return {}
+    cutoff = now or datetime.now(UTC)
+    pairs = [
+        and_(LiveQuestion.signal_id == sig_id, LiveQuestion.state_hash == state_hash)
+        for sig_id, state_hash in keys
+    ]
+    result = await db.scalars(
+        select(LiveQuestion).where(
+            LiveQuestion.company_id == company_id,
+            LiveQuestion.expires_at > cutoff,
+            or_(*pairs),
+        )
+    )
+    return {
+        (row.signal_id, row.state_hash): list(row.questions or [])
+        for row in result.all()
+    }
+
+
+async def upsert_live_questions(
+    db: AsyncSession,
+    *,
+    company_id: uuid.UUID,
+    signal_id: str,
+    state_hash: str,
+    questions: list[dict[str, Any]],
+    expires_at: datetime,
+) -> LiveQuestion:
+    stmt = (
+        insert(LiveQuestion)
+        .values(
+            id=uuid.uuid4(),
+            company_id=company_id,
+            signal_id=signal_id,
+            state_hash=state_hash,
+            questions=questions,
+            expires_at=expires_at,
+        )
+        .on_conflict_do_update(
+            constraint="uq_live_questions_company_signal_hash",
+            set_={
+                "questions": questions,
+                "expires_at": expires_at,
+            },
+        )
+        .returning(LiveQuestion)
+    )
+    row = await db.scalar(stmt)
+    assert row is not None
+    return row

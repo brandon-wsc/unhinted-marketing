@@ -372,6 +372,37 @@ class RecommendedQuestions(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class LiveQuestion(Base):
+    """ADR 0078 — per-company cached Live Question for an active breaking Official Signal."""
+
+    __tablename__ = "live_questions"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "signal_id",
+            "state_hash",
+            name="uq_live_questions_company_signal_hash",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("entities.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    signal_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    questions: Mapped[list] = mapped_column(JSONB, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class QuestionRun(Base):
     """One recommended-questions worker graph run (ADR 0018)."""
 

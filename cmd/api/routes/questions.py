@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -14,6 +15,7 @@ from internal.memory.repos import (
     get_latest_question_run,
     get_latest_questions,
 )
+from internal.perception.live_questions import resolve_live_questions
 from internal.perception.question_graph.runner import (
     TRIGGER_GET_MISS,
     TRIGGER_REFRESH,
@@ -26,6 +28,7 @@ from schemas.perception import (
 )
 
 router = APIRouter(prefix="/companies", tags=["questions"])
+logger = logging.getLogger(__name__)
 
 
 def _generating_response(
@@ -40,7 +43,6 @@ def _generating_response(
 async def _run_status_for_cache(
     db: AsyncSession, company_id: uuid.UUID, generated_at: datetime
 ) -> Literal["idle", "running", "failed"]:
-    """Idle unless a run is in-flight, or the latest run failed after this cache."""
     active = await get_active_question_run(db, company_id)
     if active is not None:
         return "running"
@@ -51,6 +53,39 @@ async def _run_status_for_cache(
     if finished >= generated_at:
         return "failed"
     return "idle"
+
+
+def _merge_signal_ids(
+    live_items: list[RecommendedQuestionItem],
+    scheduled_signal_ids: list[str],
+) -> list[str]:
+    merged: list[str] = []
+    live_sids = [sid for item in live_items for sid in item.source_signal_ids]
+    for sid in [*live_sids, *scheduled_signal_ids]:
+        if sid and sid not in merged:
+            merged.append(sid)
+    return merged
+
+
+def _merge_live_and_scheduled(
+    live_items: list[RecommendedQuestionItem],
+    scheduled_raw: list[dict],
+    scheduled_signal_ids: list[str],
+) -> tuple[list[RecommendedQuestionItem], list[str]]:
+    if not live_items:
+        return [RecommendedQuestionItem(**q) for q in scheduled_raw], list(scheduled_signal_ids)
+
+    seen_ids = {item.id for item in live_items}
+    live_signals = {sid for item in live_items for sid in item.source_signal_ids}
+    merged_questions = list(live_items)
+    for raw in scheduled_raw:
+        item = RecommendedQuestionItem(**raw)
+        if item.id in seen_ids or (live_signals and set(item.source_signal_ids) & live_signals):
+            continue
+        seen_ids.add(item.id)
+        merged_questions.append(item)
+
+    return merged_questions, _merge_signal_ids(live_items, scheduled_signal_ids)
 
 
 @router.get(
@@ -69,12 +104,21 @@ async def recommended_questions(
     row = await get_latest_questions(db, company_id)
     if row:
         is_stale = row.expires_at <= datetime.now(UTC)
+        # audit-allow(ERR-01): ADR 0078 locks live-question soft-fail to the cached scheduled list
+        try:
+            live_items = await resolve_live_questions(db, company)
+        except Exception:
+            logger.warning("live_questions soft-failed for company=%s", company_id, exc_info=True)
+            live_items = []
+        questions, source_signal_ids = _merge_live_and_scheduled(
+            live_items, row.questions, row.source_signal_ids
+        )
         # Stale cache still serves (ADR 0018: no surprise-cost auto-run).
         # Landing does not force-run; the scheduler replaces the row.
         return RecommendedQuestionsResponse(
             company_id=company_id,
-            questions=[RecommendedQuestionItem(**q) for q in row.questions],
-            source_signal_ids=row.source_signal_ids,
+            questions=questions,
+            source_signal_ids=source_signal_ids,
             generated_at=row.generated_at,
             expires_at=row.expires_at,
             is_stale=is_stale,
@@ -87,8 +131,6 @@ async def recommended_questions(
     latest_run = await get_latest_question_run(db, company_id)
     if latest_run is not None and latest_run.status == "failed":
         return _generating_response(company_id, run_id=latest_run.id, status="failed")
-    # Join an in-flight run or enqueue a questions job (ADR 0039). The worker
-    # creates the question_runs row on claim, so a queued fill has no run_id yet.
     run = await enqueue_or_join_run(db, company_id=company_id, trigger=TRIGGER_GET_MISS)
     await db.commit()
     return _generating_response(
