@@ -4,10 +4,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    and_,
+    case,
     delete,
     desc,
     or_,
     select,
+    update,
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +21,7 @@ from internal.memory.models import (
     Entity,
     RawNewsEvent,
     RecommendedQuestions,
+    SafetyIncident,
 )
 from internal.memory.repos._common import affected_rows
 
@@ -25,12 +29,17 @@ from internal.memory.repos._common import affected_rows
 def url_hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
+
 def _signal_update_fields(
     *,
     title: str,
     url: str | None,
     excerpt: str | None,
     metrics: dict,
+    status: str,
+    track: str,
+    state_hash: str | None,
+    expires_at: datetime | None,
     ingested_at: datetime,
 ) -> dict:
     return {
@@ -38,8 +47,38 @@ def _signal_update_fields(
         "url": url,
         "excerpt": excerpt,
         "metrics": metrics,
+        "status": status,
+        "track": track,
+        "state_hash": state_hash,
+        "expires_at": expires_at,
         "ingested_at": ingested_at,
     }
+
+
+def _conflict_update_fields(
+    fields: dict,
+    *,
+    status: str,
+    state_hash: str | None,
+    now: datetime,
+    preserve_ingested_at_if_unchanged: bool,
+) -> dict:
+    if not (preserve_ingested_at_if_unchanged and state_hash is not None):
+        return fields
+    return {
+        **fields,
+        "ingested_at": case(
+            (
+                and_(
+                    RawNewsEvent.state_hash == state_hash,
+                    RawNewsEvent.status == status,
+                ),
+                RawNewsEvent.ingested_at,
+            ),
+            else_=now,
+        ),
+    }
+
 
 async def upsert_signal(
     db: AsyncSession,
@@ -52,6 +91,11 @@ async def upsert_signal(
     metrics: dict,
     region: str = "HK",
     ingested_at: datetime | None = None,
+    status: str = "active",
+    track: str = "rss",
+    state_hash: str | None = None,
+    expires_at: datetime | None = None,
+    preserve_ingested_at_if_unchanged: bool = False,
 ) -> RawNewsEvent:
     """Insert or refresh a signal.
 
@@ -59,11 +103,26 @@ async def upsert_signal(
     URL with different ids — collide on ``url_hash`` must not abort the outer
     transaction. Keep the first ``signal_id`` so existing refs stay stable.
     """
-    dedupe_key = url or signal_id
+    dedupe_key = signal_id if track in ("breaking", "calendar") else (url or signal_id)
     hash_val = url_hash(dedupe_key)
     now = ingested_at or datetime.now(UTC)
     fields = _signal_update_fields(
-        title=title, url=url, excerpt=excerpt, metrics=metrics, ingested_at=now
+        title=title,
+        url=url,
+        excerpt=excerpt,
+        metrics=metrics,
+        status=status,
+        track=track,
+        state_hash=state_hash,
+        expires_at=expires_at,
+        ingested_at=now,
+    )
+    conflict_fields = _conflict_update_fields(
+        fields,
+        status=status,
+        state_hash=state_hash,
+        now=now,
+        preserve_ingested_at_if_unchanged=preserve_ingested_at_if_unchanged,
     )
     stmt = (
         insert(RawNewsEvent)
@@ -77,7 +136,7 @@ async def upsert_signal(
         )
         .on_conflict_do_update(
             index_elements=["signal_id"],
-            set_=fields,
+            set_=conflict_fields,
         )
         .returning(RawNewsEvent)
     )
@@ -94,13 +153,104 @@ async def upsert_signal(
         )
         if existing is None:
             raise
+        unchanged = (
+            preserve_ingested_at_if_unchanged
+            and state_hash is not None
+            and existing.state_hash == state_hash
+            and existing.status == status
+        )
         existing.title = title
         existing.url = url
         existing.excerpt = excerpt
         existing.metrics = metrics
-        existing.ingested_at = now
+        existing.status = status
+        existing.track = track
+        existing.state_hash = state_hash
+        existing.expires_at = expires_at
+        if not unchanged:
+            existing.ingested_at = now
         await db.flush()
         return existing
+
+
+async def expire_missing_official_signals(
+    db: AsyncSession,
+    *,
+    sources: Sequence[str],
+    active_signal_ids: set[str],
+    now: datetime,
+) -> int:
+    """Transition vanished official signals to ``expired``."""
+    if not sources:
+        return 0
+    stmt = (
+        update(RawNewsEvent)
+        .where(
+            RawNewsEvent.source.in_(sources),
+            RawNewsEvent.status.in_(("potential", "active")),
+        )
+        .values(status="expired", expires_at=now)
+    )
+    if active_signal_ids:
+        stmt = stmt.where(~RawNewsEvent.signal_id.in_(active_signal_ids))
+    result = await db.execute(stmt)
+    return affected_rows(result)
+
+
+async def upsert_safety_incident(
+    db: AsyncSession,
+    *,
+    incident_key: str,
+    source: str,
+    title: str,
+    summary: str,
+    scope: str,
+    expires_at: datetime,
+) -> SafetyIncident:
+    stmt = (
+        insert(SafetyIncident)
+        .values(
+            id=uuid.uuid4(),
+            incident_key=incident_key,
+            source=source,
+            title=title,
+            summary=summary,
+            scope=scope,
+            expires_at=expires_at,
+        )
+        .on_conflict_do_update(
+            index_elements=["incident_key"],
+            set_={
+                "source": source,
+                "title": title,
+                "summary": summary,
+                "scope": scope,
+                "expires_at": expires_at,
+            },
+        )
+        .returning(SafetyIncident)
+    )
+    row = await db.scalar(stmt)
+    assert row is not None
+    return row
+
+
+async def list_active_safety_incidents(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = 10,
+) -> list[SafetyIncident]:
+    cutoff = now or datetime.now(UTC)
+    q = (
+        select(SafetyIncident)
+        .where(SafetyIncident.expires_at > cutoff)
+        .order_by(desc(SafetyIncident.created_at))
+        .limit(limit)
+    )
+    result = await db.scalars(q)
+    return list(result.all())
+
 
 async def list_top_signals(
     db: AsyncSession,
@@ -110,20 +260,32 @@ async def list_top_signals(
     since: datetime | None = None,
     sources: Sequence[str] | None = None,
 ) -> list[RawNewsEvent]:
-    q = select(RawNewsEvent).where(RawNewsEvent.region == region)
+    now = datetime.now(UTC)
+    track_rank = case(
+        (RawNewsEvent.track == "breaking", 0),
+        (RawNewsEvent.track == "calendar", 1),
+        else_=2,
+    )
+    q = select(RawNewsEvent).where(
+        RawNewsEvent.region == region,
+        RawNewsEvent.status != "expired",
+        or_(RawNewsEvent.expires_at.is_(None), RawNewsEvent.expires_at > now),
+    )
     if since:
         q = q.where(RawNewsEvent.ingested_at >= since)
     if sources:
         q = q.where(RawNewsEvent.source.in_(sources))
-    q = q.order_by(desc(RawNewsEvent.ingested_at)).limit(limit)
+    q = q.order_by(track_rank, desc(RawNewsEvent.ingested_at)).limit(limit)
     result = await db.scalars(q)
     return list(result.all())
+
 
 async def get_signals_by_ids(db: AsyncSession, signal_ids: list[str]) -> list[RawNewsEvent]:
     if not signal_ids:
         return []
     result = await db.scalars(select(RawNewsEvent).where(RawNewsEvent.signal_id.in_(signal_ids)))
     return list(result.all())
+
 
 async def create_edge(
     db: AsyncSession,
@@ -145,6 +307,7 @@ async def create_edge(
     await db.flush()
     return edge
 
+
 async def get_or_create_topic_entity(
     db: AsyncSession, *, slug: str, name: str, profile: dict | None = None
 ) -> Entity:
@@ -159,9 +322,11 @@ async def get_or_create_topic_entity(
     await db.flush()
     return entity
 
+
 async def list_personas(db: AsyncSession) -> list[Entity]:
     result = await db.scalars(select(Entity).where(Entity.entity_type == "persona"))
     return list(result.all())
+
 
 async def signal_has_promotion_edge(db: AsyncSession, signal_id: str) -> bool:
     row = await db.scalar(
@@ -170,6 +335,7 @@ async def signal_has_promotion_edge(db: AsyncSession, signal_id: str) -> bool:
         .limit(1)
     )
     return row is not None
+
 
 async def reset_market_signals(db: AsyncSession) -> dict[str, int]:
     """Delete all ingested signals, graph edges, topic entities, and question cache."""

@@ -7,12 +7,13 @@ graph's shallow_research hop cheaper than title-only Trends.
 
 import hashlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from internal.memory.repos import upsert_signal
+from internal.memory.repos import upsert_safety_incident, upsert_signal
+from internal.perception.safety_gate import evaluate_brand_safety
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +77,50 @@ def parse_feed_xml(xml: str) -> list[dict]:
     return _entries_from_parsed(feedparser.parse(xml))
 
 
+RSS_INCIDENT_TTL = timedelta(hours=48)
+
+
+async def _ingest_rss_item(
+    db: AsyncSession,
+    *,
+    source: str,
+    item: dict,
+    now: datetime,
+    counts: dict[str, int],
+) -> None:
+    sig_id = _signal_id(source, item["key"])
+    verdict = evaluate_brand_safety(item["title"], item.get("excerpt") or "")
+    if verdict.blocked:
+        await upsert_safety_incident(
+            db,
+            incident_key=sig_id,
+            source=source,
+            title=item["title"][:500],
+            summary=(item.get("excerpt") or item["title"])[:500],
+            scope=verdict.scope,
+            expires_at=now + RSS_INCIDENT_TTL,
+        )
+        counts["blocked"] += 1
+        return
+    await upsert_signal(
+        db,
+        signal_id=sig_id,
+        source=source,
+        title=item["title"],
+        url=item.get("url"),
+        excerpt=item.get("excerpt"),
+        metrics={"feed": source},
+        ingested_at=now,
+        status="active",
+        track="rss",
+    )
+    counts[source] += 1
+
+
 async def ingest_rss_news(db: AsyncSession) -> dict[str, int]:
-    """Fetch configured RSS feeds and upsert into raw_news_events."""
+    """Fetch configured RSS feeds, apply brand-safety gate, and upsert."""
     counts: dict[str, int] = {feed["source"]: 0 for feed in FEEDS}
+    counts["blocked"] = 0
     counts["errors"] = 0
     now = datetime.now(UTC)
 
@@ -87,17 +129,7 @@ async def ingest_rss_news(db: AsyncSession) -> dict[str, int]:
         try:
             items = await fetch_feed(feed["url"])
             for item in items:
-                await upsert_signal(
-                    db,
-                    signal_id=_signal_id(source, item["key"]),
-                    source=source,
-                    title=item["title"],
-                    url=item.get("url"),
-                    excerpt=item.get("excerpt"),
-                    metrics={"feed": source},
-                    ingested_at=now,
-                )
-                counts[source] += 1
+                await _ingest_rss_item(db, source=source, item=item, now=now, counts=counts)
         except Exception:
             logger.exception("RSS feed fetch failed: %s", source)
             counts["errors"] += 1

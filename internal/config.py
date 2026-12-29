@@ -125,9 +125,12 @@ class Settings(BaseSettings):
     news_promote_trends_rank_max: int = 10
     news_promote_window_hours: int = 24
     scheduler_hot_search_interval_minutes: int = 60
-    # ADR 0050 — False disables the periodic hot tick (ingest + promote);
-    # manual `worker hot-search` / `promote` runs are unaffected.
+    # ADR 0050 — False disables the periodic hot tick (RSS ingest);
+    # manual `worker hot-search` runs are unaffected.
     scheduler_hot_search_enabled: bool = True
+    # ADR 0078 — Official HK Signal polling tracks
+    scheduler_official_breaking_interval_minutes: int = 15
+    scheduler_official_calendar_interval_hours: int = 24
     scheduler_questions_interval_hours: int = 12
     # Worker service (ADR 0039) — idle poll between claim attempts on the
     # jobs table; backs off while the queue stays empty. ADR 0058 demotes

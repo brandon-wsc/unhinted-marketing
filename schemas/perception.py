@@ -4,6 +4,33 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+SignalStatus = Literal["potential", "active", "expired"]
+SignalTrack = Literal["breaking", "calendar", "rss", "tavily"]
+SafetyScope = Literal["localized", "territory_wide"]
+
+
+class TrendObject(BaseModel):
+    signal_id: str
+    source: str
+    track: SignalTrack
+    status: SignalStatus
+    title: str
+    fact_summary: str
+    implied_public_mood: str
+    trigger_window: str | None = None
+    expires_at: datetime | None = None
+    url: str | None = None
+    state_hash: str
+
+
+class SafetyIncidentDraft(BaseModel):
+    incident_key: str
+    source: str
+    title: str
+    summary: str
+    scope: SafetyScope
+    expires_at: datetime
+
 
 class SignalMetrics(BaseModel):
     rank: int | None = None
@@ -19,6 +46,9 @@ class SignalResponse(BaseModel):
     excerpt: str | None = None
     region: str
     metrics: dict[str, Any] = Field(default_factory=dict)
+    status: SignalStatus = "active"
+    track: SignalTrack = "rss"
+    expires_at: datetime | None = None
     ingested_at: datetime
 
 

@@ -78,6 +78,7 @@ IDs are permanent and never reused. A gap can mean the decision was never writte
 | [0075](./0075-outbound-knowledge-sources-via-mcp.md) | Outbound Knowledge Sources via read-only MCP |
 | [0076](./0076-turn-in-flight-visibility-and-sse-stall-recovery.md) | In-flight turn visibility and SSE stall recovery |
 | [0077](./0077-session-context-continuity.md) | Session context continuity: persist park replies, native history, wider recap |
+| [0078](./0078-official-signal-pipeline-and-safety-incidents.md) | Official signal pipeline, safety incidents, and live questions |
 
 ## Format
 

@@ -276,6 +276,10 @@ Fail if any of:
 - no Bridge back to product benefit (pure venting)
 Pass only if copy is usable for preview at the company's roast_level.
 If signals_trusted is false, fail ungrounded market/news/stat claims that lean on ranked signals as current facts.
+If active_safety_incidents is present:
+- Fail if the draft references an active incident's location, event, or theme.
+- Do not fail unrelated commercial posts for `localized` incidents.
+- Fail tone-deaf banter or playful roasting during `territory_wide` disasters.
 """
 
 IMAGE_PLAN = """You design an image generation plan for a social post (no copyrighted brands/logos).

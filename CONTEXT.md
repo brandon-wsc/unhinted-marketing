@@ -42,6 +42,20 @@ _Avoid_: Task, worker run
 A single per-company execution record of the recommended-questions graph, used for deduplication and admin cost/step tracing. Created inside a `questions` Background Job (or a CLI run); it is not the queue entry or the concurrency unit.
 _Avoid_: Question job, worker job
 
+### Market Signals & Safety
+
+**Official Signal**:
+A territory-wide, holiday- or work-disrupting event or upcoming calendar milestone from authoritative Hong Kong sources, tracked by lifecycle state (`potential`, `active`, `expired`) rather than raw fetch time.
+_Avoid_: Breaking trend, HKO alert, raw news
+
+**Safety Incident**:
+A casualty, disaster, or severe accident record stored outside the signal pool for a bounded window so the draft reviewer can block incident-adjacent or tone-deaf copy without leaking into recommendations.
+_Avoid_: Blackout signal, dropped trend, negative signal
+
+**Live Question**:
+A short-lived recommended question generated on demand for an active breaking Official Signal and prepended to a company's landing questions until the signal expires.
+_Avoid_: Flash card, breaking prompt, urgent question
+
 ### External Knowledge
 
 **Knowledge Source**:

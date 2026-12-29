@@ -1,5 +1,5 @@
-"""Worker CLI + service: job queue serve mode, hot search ingest, question
-generation, news promotion, admin grants."""
+"""Worker CLI + service: job queue serve mode, official/RSS ingest, question
+generation, admin grants."""
 
 import argparse
 import asyncio
@@ -33,8 +33,10 @@ from internal.memory.repos import (
     upsert_social_account,
 )
 from internal.memory.wake import ListenLane
-from internal.perception.hot_search import ingest_hot_search
-from internal.perception.news_promoter import promote_signals
+from internal.perception.official_ingest import (
+    ingest_official_breaking,
+    ingest_official_calendar,
+)
 from internal.perception.question_generator import (
     generate_questions_all_companies,
     generate_questions_for_company,
@@ -63,14 +65,18 @@ class _WakeFanout:
 
 
 async def _job_hot_search(db: AsyncSession, job: QueuedJob) -> None:
-    counts = await ingest_hot_search(db)
     rss = await ingest_rss_news(db)
-    logger.info("job %s hot_search: trends=%s rss=%s", job.id, counts, rss)
+    logger.info("job %s hot_search: rss=%s", job.id, rss)
 
 
-async def _job_promote(db: AsyncSession, job: QueuedJob) -> None:
-    counts = await promote_signals(db)
-    logger.info("job %s promote_signals: %s", job.id, counts)
+async def _job_official_breaking(db: AsyncSession, job: QueuedJob) -> None:
+    counts = await ingest_official_breaking(db)
+    logger.info("job %s official_breaking: %s", job.id, counts)
+
+
+async def _job_official_calendar(db: AsyncSession, job: QueuedJob) -> None:
+    counts = await ingest_official_calendar(db)
+    logger.info("job %s official_calendar: %s", job.id, counts)
 
 
 async def _job_attachment_ingest(db: AsyncSession, job: QueuedJob) -> None:
@@ -120,7 +126,8 @@ async def _job_questions(db: AsyncSession, job: QueuedJob) -> None:
 # kind → handler. A new job type is one dict entry.
 _JOB_HANDLERS: dict[str, Callable[[AsyncSession, QueuedJob], Awaitable[None]]] = {
     "hot_search": _job_hot_search,
-    "promote_signals": _job_promote,
+    "official_breaking": _job_official_breaking,
+    "official_calendar": _job_official_calendar,
     "questions": _job_questions,
     "attachment_ingest": _job_attachment_ingest,
     "attachment_embed": _job_attachment_embed,
@@ -528,12 +535,25 @@ async def _cmd_serve() -> int:
 
 async def _cmd_hot_search() -> int:
     async with SessionLocal() as db:
-        counts = await ingest_hot_search(db)
         rss = await ingest_rss_news(db)
-    print(json.dumps({"trends": counts, "rss": rss}, indent=2))
-    errors = counts.get("errors", 0) + rss.get("errors", 0)
-    ingested = sum(v for k, v in {**counts, **rss}.items() if k != "errors")
+    print(json.dumps({"rss": rss}, indent=2))
+    errors = rss.get("errors", 0)
+    ingested = sum(v for k, v in rss.items() if k not in {"errors", "blocked"})
     return 0 if errors == 0 or ingested else 1
+
+
+async def _cmd_official_breaking() -> int:
+    async with SessionLocal() as db:
+        counts = await ingest_official_breaking(db)
+    print(json.dumps(counts, indent=2))
+    return 0 if counts.get("errors", 0) == 0 else 1
+
+
+async def _cmd_official_calendar() -> int:
+    async with SessionLocal() as db:
+        counts = await ingest_official_calendar(db)
+    print(json.dumps(counts, indent=2))
+    return 0 if counts.get("errors", 0) == 0 else 1
 
 
 async def _cmd_questions(force: bool, company_id: str | None) -> int:
@@ -548,13 +568,6 @@ async def _cmd_questions(force: bool, company_id: str | None) -> int:
         else:
             results = await generate_questions_all_companies(db, force=force)
             print(json.dumps(results, indent=2, ensure_ascii=False))
-    return 0
-
-
-async def _cmd_promote() -> int:
-    async with SessionLocal() as db:
-        counts = await promote_signals(db)
-    print(json.dumps(counts, indent=2))
     return 0
 
 
@@ -574,10 +587,11 @@ async def _cmd_signals(limit: int) -> int:
 
 
 async def _cmd_all(force: bool) -> int:
+    await _cmd_official_breaking()
+    await _cmd_official_calendar()
     rc = await _cmd_hot_search()
     if rc != 0:
         logger.warning("hot-search had errors; continuing")
-    await _cmd_promote()
     await _cmd_questions(force=force, company_id=None)
     return 0
 
@@ -588,11 +602,12 @@ async def _cmd_reset_signals(reingest: bool) -> int:
     print(json.dumps({"deleted": counts}, indent=2))
     if not reingest:
         return 0
-    logger.info("Re-ingesting Google Trends HK pipeline")
+    logger.info("Re-ingesting HK official & RSS signal pipeline")
+    await _cmd_official_breaking()
+    await _cmd_official_calendar()
     rc = await _cmd_hot_search()
     if rc != 0:
         logger.warning("hot-search had errors during reingest")
-    await _cmd_promote()
     await _cmd_questions(force=True, company_id=None)
     return rc
 
@@ -698,14 +713,15 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("serve", help="Run the job-queue worker service (ADR 0039)")
-    sub.add_parser("hot-search", help="Ingest Google Trends HK + RSS news")
+    sub.add_parser("hot-search", help="Ingest HK RSS news (brand-safety gated)")
+    sub.add_parser("official-breaking", help="Ingest HKO + TD official breaking signals")
+    sub.add_parser("official-calendar", help="Ingest 1823 holidays + lunar/western festivals")
     q = sub.add_parser("questions", help="Generate recommended questions (12h cache)")
     q.add_argument("--force", action="store_true", help="Ignore cache TTL")
     q.add_argument("--company-id", help="Single company UUID")
-    sub.add_parser("promote", help="Promote signals to topic entities in PostgreSQL")
     s = sub.add_parser("signals", help="Print top HK signals (CLI)")
     s.add_argument("--limit", type=int, default=20)
-    a = sub.add_parser("all", help="Run hot-search → promote → questions")
+    a = sub.add_parser("all", help="Run official ingest + RSS + questions")
     a.add_argument("--force", action="store_true")
     rs = sub.add_parser(
         "reset-signals",
@@ -714,7 +730,7 @@ def main() -> None:
     rs.add_argument(
         "--reingest",
         action="store_true",
-        help="After reset, run hot-search → promote → questions --force",
+        help="After reset, run official ingest + RSS + questions --force",
     )
     pr = sub.add_parser("set-platform-role", help="Set a user's platform level (ADR 0005)")
     pr.add_argument("--email", required=True, help="Account email")
@@ -737,8 +753,9 @@ def main() -> None:
     commands = {
         "serve": lambda: _cmd_serve(),
         "hot-search": lambda: _cmd_hot_search(),
+        "official-breaking": lambda: _cmd_official_breaking(),
+        "official-calendar": lambda: _cmd_official_calendar(),
         "questions": lambda: _cmd_questions(args.force, getattr(args, "company_id", None)),
-        "promote": lambda: _cmd_promote(),
         "signals": lambda: _cmd_signals(args.limit),
         "all": lambda: _cmd_all(args.force),
         "reset-signals": lambda: _cmd_reset_signals(getattr(args, "reingest", False)),
