@@ -104,6 +104,7 @@ async def recommended_questions(
     row = await get_latest_questions(db, company_id)
     if row:
         is_stale = row.expires_at <= datetime.now(UTC)
+        # audit-allow(ERR-01): ADR 0078 locks live-question soft-fail to the cached scheduled list
         try:
             live_items = await resolve_live_questions(db, company)
         except Exception:
