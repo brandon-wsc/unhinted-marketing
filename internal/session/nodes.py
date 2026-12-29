@@ -29,6 +29,7 @@ from internal.llm.router import (
 from internal.media.storage import media_object_key, persist_generated_image
 from internal.memory.repos import (
     get_signals_by_ids,
+    list_active_safety_incidents,
 )
 from internal.session import agent as SA
 from internal.session import prompts
@@ -711,6 +712,46 @@ def _product_claim_ok(state: SessionState) -> tuple[bool, str]:
         )
     return True, ""
 
+async def _load_active_safety_incidents() -> list[dict[str, str]]:
+    try:
+        async with short_db() as db:
+            rows = await list_active_safety_incidents(db, limit=10)
+    except Exception:
+        # audit-allow(ERR-01): fail-soft so transient DB errors do not block drafting turns
+        logger.warning("reviewer: active safety incident lookup failed", exc_info=True)
+        return []
+    return [
+        {"title": row.title, "summary": row.summary, "scope": row.scope}
+        for row in rows
+    ]
+
+
+def _reviewer_payload(
+    state: SessionState,
+    pack: dict[str, Any],
+    voice_warnings: list[dict[str, Any]],
+    incidents: list[dict[str, str]],
+) -> dict[str, Any]:
+    review_pack = dict(pack)
+    review_pack.pop("forbidden_phrases", None)
+    payload: dict[str, Any] = {
+        "draft": state.get("draft") or {},
+        "brief": state.get("brief") or {},
+        "company": _slim_company(state),
+        "voice_pack": review_pack,
+        "primary_product": state.get("primary_product"),
+        "source_signal_ids": state.get("source_signal_ids") or [],
+        "signals_trusted": _signals_trusted(state),
+        "grounding_ok": state.get("grounding_ok", True),
+        "mode": state.get("mode"),
+    }
+    if voice_warnings:
+        payload["voice_warnings"] = voice_warnings
+    if incidents:
+        payload["active_safety_incidents"] = incidents
+    return payload
+
+
 @agent_progress("reviewer")
 async def reviewer(state: SessionState) -> dict[str, Any]:
     attempts = int(state.get("review_attempts") or 0)
@@ -734,22 +775,10 @@ async def reviewer(state: SessionState) -> dict[str, Any]:
             "review_attempts": attempts,
         }
 
-    review_pack = dict(pack)
-    review_pack.pop("forbidden_phrases", None)
-    payload: dict[str, Any] = {
-        "draft": state.get("draft") or {},
-        "brief": state.get("brief") or {},
-        "company": _slim_company(state),
-        "voice_pack": review_pack,
-        "primary_product": state.get("primary_product"),
-        "source_signal_ids": state.get("source_signal_ids") or [],
-        "signals_trusted": _signals_trusted(state),
-        "grounding_ok": state.get("grounding_ok", True),
-        "mode": state.get("mode"),
-    }
-    warnings = voice_warning_payload(voice.warnings)
-    if warnings:
-        payload["voice_warnings"] = warnings
+    incidents = await _load_active_safety_incidents()
+    payload = _reviewer_payload(
+        state, pack, voice_warning_payload(voice.warnings), incidents
+    )
     parsed = await _parse_llm_json(
         NODE_MODEL_TIERS["reviewer"] or ModelTier.STRONG,
         prompts.REVIEWER,

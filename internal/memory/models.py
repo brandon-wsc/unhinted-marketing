@@ -307,7 +307,36 @@ class RawNewsEvent(Base):
     url_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     region: Mapped[str] = mapped_column(String(10), nullable=False, default="HK")
     metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(
+        String(20), default="active", server_default="active", nullable=False, index=True
+    )
+    track: Mapped[str] = mapped_column(
+        String(20), default="rss", server_default="rss", nullable=False, index=True
+    )
+    state_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SafetyIncident(Base):
+    """ADR 0078 — fail-closed brand-safety incidents kept out of raw_news_events."""
+
+    __tablename__ = "safety_incidents"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    incident_key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    source: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    scope: Mapped[str] = mapped_column(
+        String(32), default="localized", server_default="localized", nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

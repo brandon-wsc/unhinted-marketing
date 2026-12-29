@@ -13564,6 +13564,39 @@
             "type": "object",
             "title": "Metrics"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "potential",
+              "active",
+              "expired"
+            ],
+            "title": "Status",
+            "default": "active"
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "breaking",
+              "calendar",
+              "rss",
+              "tavily"
+            ],
+            "title": "Track",
+            "default": "rss"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "ingested_at": {
             "type": "string",
             "format": "date-time",

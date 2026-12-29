@@ -1,4 +1,3 @@
-# pyright: reportArgumentType=false
 """Periodic scheduler: enqueues pipeline jobs onto the Postgres queue (ADR 0039).
 
 The scheduler no longer runs pipelines itself — each tick inserts deduped rows
@@ -12,6 +11,7 @@ import hashlib
 import logging
 import signal
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from internal.config import settings
@@ -27,6 +27,22 @@ _stop = False
 _stop_event: asyncio.Event | None = None
 
 
+@dataclass
+class _ElapsedTimers:
+    hot: int
+    breaking: int
+    calendar: int
+    questions: int
+
+
+@dataclass
+class _FiredTimers:
+    hot: float
+    breaking: float
+    calendar: float
+    questions: float
+
+
 def _handle_sigterm(*_args) -> None:
     global _stop
     _stop = True
@@ -39,18 +55,31 @@ def _tick_bucket(interval_seconds: int) -> str:
     return str(int(time.time() // interval_seconds))
 
 
-async def _enqueue_hot_search_cycle(snap: InstanceSnapshot) -> None:
-    """Hot tick: one ingest job + one promote job per interval bucket."""
-    bucket = _tick_bucket(snap.scheduler_hot_search_interval_minutes * 60)
+async def _enqueue_single_kind(kind: str, interval_seconds: int) -> None:
+    bucket = _tick_bucket(interval_seconds)
     queue = get_job_queue()
     async with open_session() as db:
-        for kind in ("hot_search", "promote_signals"):
-            job = await queue.enqueue(
-                db, JobSpec(kind=kind, dedupe_key=f"{kind}:{bucket}")
-            )
-            if job is not None:
-                logger.info("enqueued %s job %s (bucket %s)", kind, job.id, bucket)
+        job = await queue.enqueue(db, JobSpec(kind=kind, dedupe_key=f"{kind}:{bucket}"))
+        if job is not None:
+            logger.info("enqueued %s job %s (bucket %s)", kind, job.id, bucket)
         await db.commit()
+
+
+async def _enqueue_hot_search_cycle(snap: InstanceSnapshot) -> None:
+    """Hot tick: one brand-safety-gated RSS ingest job per interval bucket."""
+    await _enqueue_single_kind("hot_search", snap.scheduler_hot_search_interval_minutes * 60)
+
+
+async def _enqueue_official_breaking_cycle() -> None:
+    await _enqueue_single_kind(
+        "official_breaking", settings.scheduler_official_breaking_interval_minutes * 60
+    )
+
+
+async def _enqueue_official_calendar_cycle() -> None:
+    await _enqueue_single_kind(
+        "official_calendar", settings.scheduler_official_calendar_interval_hours * 3600
+    )
 
 
 def _company_jitter_seconds(company_id) -> int:
@@ -81,9 +110,7 @@ async def _enqueue_questions_cycle(snap: InstanceSnapshot, force: bool = False) 
             if job is not None:
                 queued += 1
         await db.commit()
-    logger.info(
-        "questions: enqueued %d/%d jobs (bucket %s)", queued, len(companies), bucket
-    )
+    logger.info("questions: enqueued %d/%d jobs (bucket %s)", queued, len(companies), bucket)
 
 
 async def _current_snapshot() -> InstanceSnapshot:
@@ -93,100 +120,109 @@ async def _current_snapshot() -> InstanceSnapshot:
         return await load_snapshot(db)
 
 
-async def _poll_scheduler_tick(
-    snap: InstanceSnapshot, hot_elapsed: int, question_elapsed: int
-) -> tuple[InstanceSnapshot, int, int]:
+async def _reload_snapshot_safe(snap: InstanceSnapshot) -> InstanceSnapshot:
     try:
-        snap = await _current_snapshot()
+        return await _current_snapshot()
     except Exception:
+        # audit-allow(ERR-01): scheduler daemon keeps last known snapshot across transient DB errors
         logger.exception("instance snapshot reload failed; keeping last values")
+        return snap
 
+
+async def _run_enqueue_safe(name: str, coro) -> None:
+    try:
+        await coro
+    except Exception:
+        # audit-allow(ERR-03): isolate per-track enqueue errors so other scheduler tracks keep running
+        logger.exception("%s enqueue failed", name)
+
+
+async def _poll_scheduler_tick(snap: InstanceSnapshot, timers: _ElapsedTimers) -> InstanceSnapshot:
+    snap = await _reload_snapshot_safe(snap)
+    if timers.breaking >= settings.scheduler_official_breaking_interval_minutes * 60:
+        timers.breaking = 0
+        await _run_enqueue_safe("official-breaking", _enqueue_official_breaking_cycle())
+    if timers.calendar >= settings.scheduler_official_calendar_interval_hours * 3600:
+        timers.calendar = 0
+        await _run_enqueue_safe("official-calendar", _enqueue_official_calendar_cycle())
     if (
         snap.scheduler_hot_search_enabled
-        and hot_elapsed >= snap.scheduler_hot_search_interval_minutes * 60
+        and timers.hot >= snap.scheduler_hot_search_interval_minutes * 60
     ):
-        hot_elapsed = 0
-        try:
-            await _enqueue_hot_search_cycle(snap)
-        except Exception:
-            logger.exception("hot-search enqueue failed")
-
-    if question_elapsed >= snap.scheduler_questions_interval_hours * 3600:
-        question_elapsed = 0
-        try:
-            await _enqueue_questions_cycle(snap)
-        except Exception:
-            logger.exception("questions enqueue failed")
-    return snap, hot_elapsed, question_elapsed
+        timers.hot = 0
+        await _run_enqueue_safe("hot-search", _enqueue_hot_search_cycle(snap))
+    if timers.questions >= snap.scheduler_questions_interval_hours * 3600:
+        timers.questions = 0
+        await _run_enqueue_safe("questions", _enqueue_questions_cycle(snap))
+    return snap
 
 
 async def _run_polling(snap: InstanceSnapshot) -> None:
     """Legacy cadence — 60s loop with a snapshot reload per tick (ADR 0050)."""
-    hot_elapsed = snap.scheduler_hot_search_interval_minutes * 60
-    question_elapsed = snap.scheduler_questions_interval_hours * 3600
-
+    timers = _ElapsedTimers(
+        hot=snap.scheduler_hot_search_interval_minutes * 60,
+        breaking=settings.scheduler_official_breaking_interval_minutes * 60,
+        calendar=settings.scheduler_official_calendar_interval_hours * 3600,
+        questions=snap.scheduler_questions_interval_hours * 3600,
+    )
     while not _stop:
         await asyncio.sleep(60)
-        hot_elapsed += 60
-        question_elapsed += 60
-        snap, hot_elapsed, question_elapsed = await _poll_scheduler_tick(
-            snap, hot_elapsed, question_elapsed
-        )
+        timers.hot += 60
+        timers.breaking += 60
+        timers.calendar += 60
+        timers.questions += 60
+        snap = await _poll_scheduler_tick(snap, timers)
 
 
-def _quiet_due_delay(snap: InstanceSnapshot, hot_fired: float, question_fired: float) -> float:
-    due_in = [question_fired + snap.scheduler_questions_interval_hours * 3600]
+def _quiet_due_delay(snap: InstanceSnapshot, fired: _FiredTimers) -> float:
+    due_in = [
+        fired.breaking + settings.scheduler_official_breaking_interval_minutes * 60,
+        fired.calendar + settings.scheduler_official_calendar_interval_hours * 3600,
+        fired.questions + snap.scheduler_questions_interval_hours * 3600,
+    ]
     if snap.scheduler_hot_search_enabled:
-        due_in.append(hot_fired + snap.scheduler_hot_search_interval_minutes * 60)
+        due_in.append(fired.hot + snap.scheduler_hot_search_interval_minutes * 60)
     return max(1.0, min(due_in) - time.monotonic())
 
 
-async def _quiet_fire_due(
-    snap: InstanceSnapshot, hot_fired: float, question_fired: float
-) -> tuple[InstanceSnapshot, float, float]:
-    try:
-        snap = await _current_snapshot()
-    except Exception:
-        logger.exception("instance snapshot reload failed; keeping last values")
-
+async def _quiet_fire_due(snap: InstanceSnapshot, fired: _FiredTimers) -> InstanceSnapshot:
+    snap = await _reload_snapshot_safe(snap)
     now = time.monotonic()
+    if now >= fired.breaking + settings.scheduler_official_breaking_interval_minutes * 60:
+        fired.breaking = now
+        await _run_enqueue_safe("official-breaking", _enqueue_official_breaking_cycle())
+    if now >= fired.calendar + settings.scheduler_official_calendar_interval_hours * 3600:
+        fired.calendar = now
+        await _run_enqueue_safe("official-calendar", _enqueue_official_calendar_cycle())
     if snap.scheduler_hot_search_enabled and now >= (
-        hot_fired + snap.scheduler_hot_search_interval_minutes * 60
+        fired.hot + snap.scheduler_hot_search_interval_minutes * 60
     ):
-        hot_fired = now
-        try:
-            await _enqueue_hot_search_cycle(snap)
-        except Exception:
-            logger.exception("hot-search enqueue failed")
-
-    if now >= (question_fired + snap.scheduler_questions_interval_hours * 3600):
-        question_fired = now
-        try:
-            await _enqueue_questions_cycle(snap)
-        except Exception:
-            logger.exception("questions enqueue failed")
-    return snap, hot_fired, question_fired
+        fired.hot = now
+        await _run_enqueue_safe("hot-search", _enqueue_hot_search_cycle(snap))
+    if now >= fired.questions + snap.scheduler_questions_interval_hours * 3600:
+        fired.questions = now
+        await _run_enqueue_safe("questions", _enqueue_questions_cycle(snap))
+    return snap
 
 
-async def _run_quiet(snap: InstanceSnapshot) -> None:
+async def _run_quiet(snap: InstanceSnapshot, stop_event: asyncio.Event, kick_port: int) -> None:
     """ADR 0058 §9 — resident but silent: sleep until a tick is due or a kick
     arrives; reload the snapshot on every wake so portal edits keep ADR 0050's
     ~1-minute apply without a 60s DB read."""
     from internal.memory import wake as wake_lib
 
     kick_ev = asyncio.Event()
-    server, task = await wake_lib.serve_kick(settings.kick_port, kick_ev.set)
-    logger.info("Scheduler quiet mode (kick port %s)", settings.kick_port)
+    server, task = await wake_lib.serve_kick(kick_port, kick_ev.set)
+    logger.info("Scheduler quiet mode (kick port %s)", kick_port)
     try:
-        hot_fired = question_fired = time.monotonic()
+        now = time.monotonic()
+        fired = _FiredTimers(hot=now, breaking=now, calendar=now, questions=now)
         while not _stop:
-            delay = _quiet_due_delay(snap, hot_fired, question_fired)
-            reason = await wake_lib.wait_for_trigger(_stop_event, kick_ev, delay)
+            delay = _quiet_due_delay(snap, fired)
+            reason = await wake_lib.wait_for_trigger(stop_event, kick_ev, delay)
             if reason == "stop":
                 break
-            snap, hot_fired, question_fired = await _quiet_fire_due(
-                snap, hot_fired, question_fired
-            )
+            snap = await _quiet_fire_due(snap, fired)
     finally:
         server.should_exit = True
         with contextlib.suppress(Exception):
@@ -202,19 +238,24 @@ async def run_scheduler(*, once: bool = False) -> None:
     snap = await _current_snapshot()
 
     if once:
+        await _enqueue_official_breaking_cycle()
+        await _enqueue_official_calendar_cycle()
         await _enqueue_hot_search_cycle(snap)
         await _enqueue_questions_cycle(snap, force=True)
         return
 
     logger.info(
-        "Scheduler started (hot-search every %sm, questions every %sh)",
+        "Scheduler started (breaking every %sm, calendar every %sh, rss every %sm, questions every %sh)",
+        settings.scheduler_official_breaking_interval_minutes,
+        settings.scheduler_official_calendar_interval_hours,
         snap.scheduler_hot_search_interval_minutes,
         snap.scheduler_questions_interval_hours,
     )
 
     if settings.kick_port:
-        _stop_event = asyncio.Event()
-        await _run_quiet(snap)
+        stop_event = asyncio.Event()
+        _stop_event = stop_event
+        await _run_quiet(snap, stop_event, settings.kick_port)
     else:
         await _run_polling(snap)
 

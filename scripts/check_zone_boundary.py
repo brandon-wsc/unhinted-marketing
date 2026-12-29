@@ -110,6 +110,7 @@ WRITE_VERBS = {
 ZONE_WRITE_ALLOW = {
     # Signal + knowledge ingest — the zone's job
     "upsert_signal",
+    "upsert_safety_incident",
     "create_edge",
     "get_or_create_topic_entity",
     "update_company_profile",

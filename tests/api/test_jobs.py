@@ -149,13 +149,9 @@ async def test_worker_tick_runs_hot_search_job_to_success(
     """Enqueue -> one worker tick -> succeeded (handlers stubbed)."""
     from cmd.worker.main import _claim_and_run
 
-    async def fake_hot_search(db):
-        return {"google_trends_hk": 3, "errors": 0}
-
     async def fake_rss(db):
         return {"google_news_hk": 2, "errors": 0}
 
-    monkeypatch.setattr("cmd.worker.main.ingest_hot_search", fake_hot_search)
     monkeypatch.setattr("cmd.worker.main.ingest_rss_news", fake_rss)
 
     async with session_factory() as db:

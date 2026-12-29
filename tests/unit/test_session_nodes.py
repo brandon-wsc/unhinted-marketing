@@ -371,6 +371,43 @@ async def test_reviewer_clean_draft_payload_omits_voice_warnings(
 
 
 @pytest.mark.asyncio
+async def test_reviewer_includes_active_safety_incidents_in_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    from types import SimpleNamespace
+
+    from internal.session.context import session_db
+
+    fake_incident = SimpleNamespace(
+        title="佐敦三級火警",
+        summary="現場發生三級火警，消防正全力撲救。",
+        scope="territory_wide",
+    )
+    monkeypatch.setattr(
+        N, "list_active_safety_incidents", AsyncMock(return_value=[fake_incident])
+    )
+
+    with session_db(AsyncMock()):
+        out = await N.reviewer(
+            _base_state(
+                grounding_ok=True,
+                draft={"caption": "茶餐廳收碟", "hashtags": ["#打工仔"], "cta": "留言講吓"},
+            )
+        )
+
+    assert out["reviewer_passed"] is True
+    payload = json.loads(calls[0]["user"])
+    assert payload["active_safety_incidents"] == [
+        {
+            "title": "佐敦三級火警",
+            "summary": "現場發生三級火警，消防正全力撲救。",
+            "scope": "territory_wide",
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_executor_image_gen_placeholder_without_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

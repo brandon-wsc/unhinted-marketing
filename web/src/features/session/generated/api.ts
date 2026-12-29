@@ -4680,6 +4680,20 @@ export type components = {
                 [key: string]: unknown;
             };
             /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "potential" | "active" | "expired";
+            /**
+             * Track
+             * @default rss
+             * @enum {string}
+             */
+            track: "breaking" | "calendar" | "rss" | "tavily";
+            /** Expires At */
+            expires_at?: string | null;
+            /**
              * Ingested At
              * Format: date-time
              */

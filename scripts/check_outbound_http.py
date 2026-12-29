@@ -65,6 +65,13 @@ OUTBOUND_ALLOW: dict[tuple[str, str], str] = {
     ),
     ("internal/perception/tavily.py", "search_tavily"): "fixed Tavily search endpoint",
     ("internal/perception/rss_news.py", "fetch_feed"): "hardcoded public RSS feed URLs",
+    ("internal/perception/hko.py", "_fetch_hko_json"): "hardcoded official HKO Open Data API endpoint",
+    ("internal/perception/td_traffic.py", "fetch_td_traffic_xml"): (
+        "hardcoded official Transport Department XML feed"
+    ),
+    ("internal/perception/hk_calendar.py", "fetch_1823_holidays_json"): (
+        "hardcoded official GovHK 1823 public holidays JSON feed"
+    ),
     ("internal/memory/wake.py", "_kick_http"): (
         "operator-configured kick URLs; shared-secret header"
     ),

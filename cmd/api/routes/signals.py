@@ -29,6 +29,9 @@ async def top_signals(
             excerpt=r.excerpt,
             region=r.region,
             metrics=r.metrics or {},
+            status=getattr(r, "status", "active"),
+            track=getattr(r, "track", "rss"),
+            expires_at=getattr(r, "expires_at", None),
             ingested_at=r.ingested_at,
         )
         for r in rows

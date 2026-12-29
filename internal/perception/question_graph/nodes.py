@@ -28,7 +28,6 @@ from internal.memory.repos import (
     update_company_profile,
     upsert_signal,
 )
-from internal.perception.hot_search import ingest_hot_search
 from internal.perception.question_graph import prompts
 from internal.perception.question_graph.context import get_db
 from internal.perception.question_graph.state import QuestionGraphState
@@ -50,7 +49,12 @@ RESEARCH_MAX = 8
 DEEP_MAX = 8
 PRODUCTS_PER_CANDIDATE = 2
 # Timing fuel only — Tavily persists (ADR 0009) but must not dominate next-run recency.
-TIMING_SOURCES = ("google_trends_hk", "google_news_hk", "yahoo_news_hk")
+TIMING_SOURCES = (
+    "hk_holiday",
+    "hk_festival",
+    "google_news_hk",
+    "yahoo_news_hk",
+)
 
 _TOPIC_STOP = frozenset(
     {
@@ -222,11 +226,6 @@ async def ensure_signals(state: QuestionGraphState) -> dict[str, Any]:
     signals = await list_top_signals(db, limit=CORPUS_LIMIT, region="HK", sources=sources)
     flags: list[str] = []
     if len(signals) < THIN_CORPUS:
-        try:
-            await ingest_hot_search(db)
-        except Exception:
-            logger.exception("ensure_signals: hot-search ingest failed")
-            flags.append("hot_search_ingest_failed")
         try:
             await ingest_rss_news(db)
         except Exception:
