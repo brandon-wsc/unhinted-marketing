@@ -146,6 +146,7 @@ async def upsert_signal(
             assert row is not None
             return row
     except IntegrityError:
+        # audit-allow(ERR-01): url_hash collision updates the existing row to preserve first signal_id
         existing = await db.scalar(
             select(RawNewsEvent).where(
                 or_(RawNewsEvent.signal_id == signal_id, RawNewsEvent.url_hash == hash_val)

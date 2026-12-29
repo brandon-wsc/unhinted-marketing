@@ -105,10 +105,7 @@ def _extract_rss_items(root: ET.Element) -> list[_RawTrafficItem]:
 def _extract_xml_items(xml: str) -> list[_RawTrafficItem]:
     if not xml.strip():
         return []
-    try:
-        root = ET.fromstring(xml)
-    except ET.ParseError:
-        return []
+    root = ET.fromstring(xml)
     return _extract_message_items(root) or _extract_rss_items(root)
 
 

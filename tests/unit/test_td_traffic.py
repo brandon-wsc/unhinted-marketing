@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
+
+import pytest
 
 from internal.perception.td_traffic import parse_td_traffic_xml
 
@@ -60,3 +63,8 @@ def test_fatal_traffic_accident_routes_only_to_safety_incident() -> None:
     assert len(incidents) == 1
     assert incidents[0].source == "td_traffic"
     assert incidents[0].scope == "localized"
+
+
+def test_malformed_xml_raises_parse_error_instead_of_empty() -> None:
+    with pytest.raises(ET.ParseError):
+        parse_td_traffic_xml("<html><body>Under Maintenance</body>", NOW)

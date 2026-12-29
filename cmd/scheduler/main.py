@@ -124,6 +124,7 @@ async def _reload_snapshot_safe(snap: InstanceSnapshot) -> InstanceSnapshot:
     try:
         return await _current_snapshot()
     except Exception:
+        # audit-allow(ERR-01): scheduler daemon keeps last known snapshot across transient DB errors
         logger.exception("instance snapshot reload failed; keeping last values")
         return snap
 
@@ -132,6 +133,7 @@ async def _run_enqueue_safe(name: str, coro) -> None:
     try:
         await coro
     except Exception:
+        # audit-allow(ERR-03): isolate per-track enqueue errors so other scheduler tracks keep running
         logger.exception("%s enqueue failed", name)
 
 
