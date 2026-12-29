@@ -330,17 +330,25 @@ async def test_guarded_request_encodes_query_params_on_pinned_url(
 
     res = await guarded_request(
         "GET",
-        "https://data.weather.gov.hk/weatherAPI/opendata/weather.php",
+        "https://data.weather.gov.hk/weatherAPI/opendata/weather.php?existing=1",
         params={"dataType": "warnsum", "lang": "tc"},
         transport=httpx.MockTransport(handler),
     )
     assert res.status_code == 200
     assert seen == [
         (
-            "https://1.1.1.1/weatherAPI/opendata/weather.php?dataType=warnsum&lang=tc",
+            "https://1.1.1.1/weatherAPI/opendata/weather.php?existing=1&dataType=warnsum&lang=tc",
             "data.weather.gov.hk",
         )
     ]
+
+    with pytest.raises(UnsafeUrlError):
+        await guarded_request(
+            "GET",
+            "https://example.com:notaport/bad",
+            params={"a": "1"},
+            transport=httpx.MockTransport(handler),
+        )
 
 
 def test_max_redirects_constant() -> None:
