@@ -302,7 +302,6 @@ async def guarded_request(
     current = str(httpx.URL(url, params=params)) if params is not None else url
     current_method = method.upper()
     extra = {str(k): str(v) for k, v in (headers or {}).items()}
-    # Never let a caller override Host — pinning owns it.
     extra.pop("Host", None)
     extra.pop("host", None)
 
