@@ -21,6 +21,7 @@ import {
   type VerifyEmailResponse,
 } from "@/lib/api";
 import { API_BASE } from "@/lib/api-base";
+import { API_FETCH_TIMEOUT_MS, withTimeoutSignal } from "@/lib/fetch-timeout";
 import { parseApiErrorResponse } from "@/lib/parse-api-error";
 import { rememberFromAuthUser } from "@/lib/remembered-user";
 
@@ -186,13 +187,23 @@ export async function fetchWithAuth(
 ): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  const res = await fetch(input, { ...init, headers, credentials: "include" });
+  const res = await fetch(input, {
+    ...init,
+    headers,
+    credentials: "include",
+    signal: withTimeoutSignal(init?.signal, API_FETCH_TIMEOUT_MS),
+  });
   if (res.status === 401 && accessToken) {
     try {
       const refreshed = await apiRefresh();
       onTokenRefreshed?.(refreshed);
       headers.set("Authorization", `Bearer ${refreshed.access_token}`);
-      return fetch(input, { ...init, headers, credentials: "include" });
+      return fetch(input, {
+        ...init,
+        headers,
+        credentials: "include",
+        signal: withTimeoutSignal(init?.signal, API_FETCH_TIMEOUT_MS),
+      });
     } catch {
       return res;
     }

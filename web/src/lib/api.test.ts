@@ -133,4 +133,23 @@ describe("fetchWithAuth", () => {
     const res = await fetchWithAuth("tok-stale", "/api/a");
     expect(res.status).toBe(401);
   });
+
+  it("attaches a timeout AbortSignal and composes caller signal", async () => {
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return jsonRes({ ok: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchWithAuth("tok-valid", "/api/a");
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]?.aborted).toBe(false);
+
+    const caller = new AbortController();
+    await fetchWithAuth("tok-valid", "/api/b", { signal: caller.signal });
+    expect(signals[1]).toBeInstanceOf(AbortSignal);
+    caller.abort("user-cancel");
+    expect(signals[1]?.aborted).toBe(true);
+  });
 });

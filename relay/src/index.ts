@@ -44,6 +44,7 @@ const SHORT_LIVED_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const LONG_LIVED_TOKEN_URL = "https://graph.instagram.com/access_token";
 const ME_FIELDS = "user_id,id,username,account_type";
 const PROFESSIONAL_TYPES = new Set(["BUSINESS", "MEDIA_CREATOR", "CREATOR"]);
+const UPSTREAM_FETCH_TIMEOUT_MS = 15_000;
 
 class RelayError extends Error {
   constructor(public code: string) {
@@ -144,6 +145,7 @@ async function exchangeCode(
       redirect_uri: redirectUri,
       code,
     }),
+    signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
   });
   const tokenPayload = asJson(await tokenResp.json().catch(() => ({})));
   if (!tokenResp.ok) {
@@ -156,7 +158,9 @@ async function exchangeCode(
   longUrl.searchParams.set("grant_type", "ig_exchange_token");
   longUrl.searchParams.set("client_secret", env.META_APP_SECRET);
   longUrl.searchParams.set("access_token", shortToken);
-  const longResp = await fetch(longUrl);
+  const longResp = await fetch(longUrl, {
+    signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+  });
   const longPayload = asJson(await longResp.json().catch(() => ({})));
   if (!longResp.ok) {
     throw new RelayError(graphErrorCode(longPayload, longResp.status));
@@ -173,7 +177,9 @@ async function exchangeCode(
   );
   meUrl.searchParams.set("fields", ME_FIELDS);
   meUrl.searchParams.set("access_token", accessToken);
-  const meResp = await fetch(meUrl);
+  const meResp = await fetch(meUrl, {
+    signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+  });
   const mePayload = asJson(await meResp.json().catch(() => ({})));
   if (!meResp.ok) {
     throw new RelayError(graphErrorCode(mePayload, meResp.status));
@@ -325,6 +331,7 @@ async function forwardToInstance(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ kind, ig_user_id: igUserId, sig }),
+    signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
   });
 }
 

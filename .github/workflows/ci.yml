@@ -144,8 +144,8 @@ jobs:
         run: python -m scripts.check_async_blocking
       - name: Outbound HTTP uses guarded helpers
         run: python -m scripts.check_outbound_http
-      - name: Semgrep web api-transport boundary
-        run: semgrep scan --config .semgrep/ --error web/src
+      - name: Semgrep web + relay boundaries
+        run: semgrep scan --config .semgrep/ --error web/src relay/src
 
   backend-unit:
     name: Backend unit
