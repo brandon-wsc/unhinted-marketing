@@ -38,6 +38,13 @@ logger = logging.getLogger(__name__)
 DEFAULT_PLATFORM = "instagram"
 
 
+def storable_preview_ref(ref: str | None) -> str | None:
+    if ref is None or not ref.lstrip().lower().startswith("data:"):
+        return ref
+    logger.warning("dropping legacy data: media ref instead of persisting it in a new row")
+    return None
+
+
 async def list_latest_session_media(db: AsyncSession, session: Session) -> list[dict[str, Any]]:
     draft = await repos.get_latest_preview_draft(db, session.id)
     ids = list(draft.media_ids or []) if draft else []
@@ -260,6 +267,7 @@ async def _media_for_new_draft(
     - else reuse_media_ids: caption-only path keeps same image versions.
     """
     if create_image_row and (image_url or image_plan):
+        image_url = storable_preview_ref(image_url)
         fmt = image_format_from_plan(image_plan, fallback=image_format or "single")
         row = await repos.insert_preview_image(
             db,
@@ -331,26 +339,28 @@ async def copy_session_preview(
 
     id_map: dict[uuid.UUID, uuid.UUID] = {}
     for img in await repos.get_preview_images_by_ids(db, list(draft.media_ids or [])):
+        url = storable_preview_ref(img.url)
         row = await repos.insert_preview_image(
             db,
             session_id=target.id,
-            url=img.url,
+            url=url,
             plan=img.plan,
             format=img.format,
             role=img.role,
             seq=img.seq,
-            status=img.status,
+            status=img.status if url is not None else "pending",
         )
         id_map[img.id] = row.id
     media_ids = [id_map[i] for i in (draft.media_ids or []) if i in id_map]
 
     token = secrets.token_urlsafe(24)
+    image_url = storable_preview_ref(draft.image_url)
     await repos.upsert_preview_draft(
         db,
         session_id=target.id,
         revision=1,
         copy=copy.deepcopy(draft.copy or {}),
-        image_url=draft.image_url,
+        image_url=image_url,
         image_plan=copy.deepcopy(draft.image_plan) if draft.image_plan else None,
         source_signal_ids=list(draft.source_signal_ids or []),
         approval_token=token,
@@ -363,7 +373,7 @@ async def copy_session_preview(
         "draft": copy.deepcopy(draft.copy or {}),
         "revision": 1,
         "approval_token": token,
-        "image_url": draft.image_url,
+        "image_url": image_url,
         "media_ids": [str(i) for i in media_ids],
         "pending_confirm": False,
         "need_image": False,
@@ -549,6 +559,7 @@ async def _bump_preview_revision(
     state, draft_copy, rev, token, source_signal_ids, platform = await _next_preview_revision(
         db, session, copy
     )
+    primary_url = storable_preview_ref(primary_url)
     await repos.upsert_preview_draft(
         db,
         session_id=session.id,

@@ -79,7 +79,10 @@ fetched at generation time and written under our own key
 ([ADR 0043](./0043-publish-image-public-url.md) §2); `placeholder://` mocks
 stay as full URLs — they are not objects in our store.
 The short token (`r{revision}-{hex}`) means concurrent regen/upload can never
-overwrite the same bytes.
+overwrite the same bytes. Writes that would persist a `data:` URI are rejected
+at the ORM boundary and by Postgres `CHECK` constraints. A legacy `data:` ref
+is never copied into a new revision or fork; the new row drops the inline ref
+and the bytes stay on the source row.
 
 `resolve_stored_url` is the read choke point for **browser** URLs:
 

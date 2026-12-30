@@ -158,10 +158,11 @@ async def _swap_image_and_bump(
     media_ids: list[uuid.UUID],
     spec: _ImageRowSpec,
 ) -> dict[str, Any]:
+    url = previews.storable_preview_ref(spec.url)
     row = await repos.insert_preview_image(
         db,
         session_id=session.id,
-        url=spec.url,
+        url=url,
         plan=spec.plan,
         format=spec.fmt,
         role=spec.role,
