@@ -141,3 +141,48 @@ def test_repo_tree_passes() -> None:
             f"{f.file}:{f.line} {f.function}: {f.message}" for f in findings
         )
     assert failures == []
+
+
+def test_helper_wrapping_http_after_db_use_is_flagged() -> None:
+    source = """
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+async def _fetch_token(url: str) -> str:
+    async with httpx.AsyncClient() as client:
+        return (await client.get(url)).text
+
+async def handler(db: AsyncSession):
+    row = await db.get(object, 1)
+    token = await _fetch_token("https://example.com")
+    return row, token
+"""
+    findings = check_source(source, "internal/synthetic.py")
+    assert [(f.function, f.call) for f in findings] == [("handler", "_fetch_token")]
+
+
+def test_helper_fetch_before_first_db_use_passes() -> None:
+    source = """
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+async def _fetch_token(url: str) -> str:
+    async with httpx.AsyncClient() as client:
+        return (await client.get(url)).text
+
+async def handler(db: AsyncSession):
+    token = await _fetch_token("https://example.com")
+    await db.execute(token)
+    return token
+"""
+    assert check_source(source, "internal/synthetic.py") == []
+
+
+def test_single_word_inline_suppression_reason_is_rejected() -> None:
+    source = """
+from sqlalchemy.ext.asyncio import AsyncSession
+
+async def handler(db: AsyncSession):
+    return await complete_json("prompt")  # db-session-io-allow: ok
+"""
+    assert hits(source) == [("handler", "complete_json")]

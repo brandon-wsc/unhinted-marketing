@@ -185,3 +185,79 @@ def test_repo_tree_passes():
             for f in findings
         )
     assert failures == []
+
+
+def test_broad_contextlib_suppress_is_flagged_e1():
+    source = """
+import contextlib
+
+def handler():
+    with contextlib.suppress(Exception):
+        cleanup()
+"""
+    findings = check_source(source, "internal/synthetic.py")
+    assert [(f.function, f.rule) for f in findings] == [("handler", "E1")]
+    assert "suppress" in findings[0].message
+
+
+def test_documented_broad_suppress_passes_and_narrow_suppress_passes():
+    documented = """
+import contextlib
+
+def handler():
+    # audit-allow(ERR-03): cleanup failure must not block shutdown
+    with contextlib.suppress(Exception):
+        cleanup()
+"""
+    narrow = """
+from contextlib import suppress
+
+def handler():
+    with suppress(ValueError):
+        cleanup()
+"""
+    assert check_source(documented, "internal/synthetic.py") == []
+    assert check_source(narrow, "internal/synthetic.py") == []
+
+
+def test_raise_inside_nested_def_does_not_count_as_reraise():
+    source = """
+def handler():
+    try:
+        return work()
+    except Exception:
+        def inner():
+            raise RuntimeError("later")
+        return inner
+"""
+    assert rules(source) == [("handler", "E1")]
+
+
+def test_audit_allow_marker_is_scoped_to_one_handler():
+    source = """
+import logging
+
+logger = logging.getLogger(__name__)
+
+def handler():
+    try:
+        first()
+    except Exception:  # audit-allow(ERR-01): first failure is logged and skipped
+        logger.warning("first failed")
+    try:
+        second()
+    except Exception:
+        logger.warning("second failed")
+"""
+    assert rules(source) == [("handler", "E2")]
+
+
+def test_single_word_audit_allow_reason_is_rejected():
+    source = """
+def handler():
+    try:
+        return work()
+    except Exception:  # audit-allow(ERR-01): x
+        return None
+"""
+    assert rules(source) == [("handler", "E1")]

@@ -7,11 +7,15 @@ Rules:
     E1  An unlogged, non-raising broad ``except`` (bare ``except:``,
         ``except Exception:``, ``except BaseException:``, or a tuple containing
         either) is banned unless documented with
-        ``# audit-allow(ERR-NN): <reason>`` (or ``*``) or listed in
-        ``UNLOGGED_BROAD_ALLOW``.
+        ``# audit-allow(ERR-NN): <reason>`` (or ``*``) on the handler or its
+        ``try`` line, or listed in ``UNLOGGED_BROAD_ALLOW``. The same applies
+        to ``contextlib.suppress(Exception)`` / ``suppress(BaseException)``.
     E2  Logged, non-raising, undocumented broad ``except`` handlers are
         ratcheted per file via ``BROAD_EXCEPT_BASELINE`` (default ``0`` for
         any unlisted file).
+
+Documentation is scoped to one handler — a marker on one handler never
+exempts another handler in the same function.
 
 Run: ``python -m scripts.check_except_hygiene``
 """
@@ -26,7 +30,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCAN_DIRS = ("internal", "cmd")
-ALLOW_RE = re.compile(r"#\s*audit-allow\((ERR-\d+|TEST-\d+|\*)\)\s*:\s*\S")
+ALLOW_RE = re.compile(
+    r"#\s*audit-allow\((ERR-\d+|TEST-\d+|\*)\)\s*:\s*\S+(?:\s+\S+)+"
+)
 BROAD_NAMES = frozenset({"Exception", "BaseException"})
 LOG_METHODS = frozenset(
     {"debug", "info", "warning", "error", "exception", "critical", "log"}
@@ -120,11 +126,65 @@ def _is_broad_handler(node: ast.ExceptHandler) -> bool:
     return False
 
 
+def _walk_own_scope(node: ast.AST) -> list[ast.AST]:
+    found: list[ast.AST] = []
+    stack: list[tuple[ast.AST, bool]] = [(node, True)]
+    while stack:
+        current, is_root = stack.pop()
+        if not is_root and isinstance(
+            current,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef),
+        ):
+            continue
+        found.append(current)
+        stack.extend((child, False) for child in ast.iter_child_nodes(current))
+    return found
+
+
 def _has_raise(handler: ast.ExceptHandler) -> bool:
     return any(
         isinstance(node, ast.Raise)
         for stmt in handler.body
-        for node in ast.walk(stmt)
+        if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        for node in _walk_own_scope(stmt)
+    )
+
+
+def _collect_imports(tree: ast.Module) -> dict[str, str]:
+    imports: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".")[0]
+                imports[local] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                imports[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return imports
+
+
+def _dotted_name(node: ast.expr) -> str:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return ""
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _is_broad_suppress(call: ast.Call, imports: dict[str, str]) -> bool:
+    raw = _dotted_name(call.func)
+    if not raw:
+        return False
+    first, _, rest = raw.partition(".")
+    target = imports.get(first, first)
+    resolved = f"{target}.{rest}" if rest else target
+    if resolved != "contextlib.suppress":
+        return False
+    return any(
+        isinstance(arg, ast.Name) and arg.id in BROAD_NAMES for arg in call.args
     )
 
 
@@ -145,24 +205,26 @@ def _range_has_allow(lines: list[str], start: int, end: int) -> bool:
 
 
 def _is_documented(
-    handler: ast.ExceptHandler,
-    fn: _FuncNode | None,
+    node: ast.AST,
     lines: list[str],
+    *,
+    try_line: int | None = None,
 ) -> bool:
-    h_end = handler.end_lineno if handler.end_lineno is not None else handler.lineno
-    if _range_has_allow(lines, handler.lineno - 2, h_end):
+    end = node.end_lineno if node.end_lineno is not None else node.lineno
+    if _range_has_allow(lines, node.lineno - 2, end):
         return True
-    if fn is None:
+    if try_line is None:
         return False
-    fn_end = fn.end_lineno if fn.end_lineno is not None else fn.lineno
-    return _range_has_allow(lines, fn.lineno, fn_end)
+    return _range_has_allow(lines, try_line - 1, try_line)
 
 
 class _Collector(ast.NodeVisitor):
-    def __init__(self, filename: str, lines: list[str]) -> None:
+    def __init__(self, filename: str, lines: list[str], imports: dict[str, str]) -> None:
         self.filename = filename
         self.lines = lines
+        self.imports = imports
         self.fn_stack: list[_FuncNode] = []
+        self.try_stack: list[int] = []
         self.unlogged_findings: list[Finding] = []
         self.logged_handlers: list[tuple[int, str]] = []
 
@@ -176,15 +238,51 @@ class _Collector(ast.NodeVisitor):
         self.generic_visit(node)
         self.fn_stack.pop()
 
+    def visit_Try(self, node: ast.Try) -> None:
+        self.try_stack.append(node.lineno)
+        self.generic_visit(node)
+        self.try_stack.pop()
+
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         self._check_handler(node)
         self.generic_visit(node)
+
+    def visit_With(self, node: ast.With) -> None:
+        self._check_suppress(node)
+        self.generic_visit(node)
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        self._check_suppress(node)
+        self.generic_visit(node)
+
+    def _check_suppress(self, node: ast.With | ast.AsyncWith) -> None:
+        for item in node.items:
+            expr = item.context_expr
+            if not isinstance(expr, ast.Call) or not _is_broad_suppress(
+                expr, self.imports
+            ):
+                continue
+            if _is_documented(node, self.lines):
+                continue
+            fn_name = self.fn_stack[-1].name if self.fn_stack else "<module>"
+            self.unlogged_findings.append(
+                Finding(
+                    self.filename,
+                    node.lineno,
+                    fn_name,
+                    "E1",
+                    "unlogged broad contextlib.suppress without audit-allow — narrow "
+                    "the exception type or document with "
+                    "# audit-allow(ERR-0X): <reason>",
+                )
+            )
 
     def _check_handler(self, node: ast.ExceptHandler) -> None:
         if not _is_broad_handler(node) or _has_raise(node):
             return
         fn = self.fn_stack[-1] if self.fn_stack else None
-        if _is_documented(node, fn, self.lines):
+        try_line = self.try_stack[-1] if self.try_stack else None
+        if _is_documented(node, self.lines, try_line=try_line):
             return
         fn_name = fn.name if fn is not None else "<module>"
         if _has_log_call(node):
@@ -206,7 +304,7 @@ class _Collector(ast.NodeVisitor):
 
 def check_source(source: str, filename: str) -> list[Finding]:
     tree = ast.parse(source, filename=filename)
-    collector = _Collector(filename, source.splitlines())
+    collector = _Collector(filename, source.splitlines(), _collect_imports(tree))
     collector.visit(tree)
     findings = list(collector.unlogged_findings)
     limit = BROAD_EXCEPT_BASELINE.get(filename, 0)

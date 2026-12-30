@@ -337,6 +337,7 @@ async def _stop_worker_sidecars(
     if kick_server is not None:
         kick_server.should_exit = True
         if kick_task is not None:
+            # audit-allow(ERR-01): sidecar kick task cancellation during shutdown is expected
             with contextlib.suppress(Exception):
                 await kick_task
 

@@ -866,8 +866,11 @@ class SessionLeaseManager:
 
     async def _release_after_shutdown(self, handle: LeaseHandle) -> None:
         if handle.on_shutdown is not None:
+            # audit-allow(ERR-03): best-effort shutdown hook; failure must not block
+            # releasing the remaining handles
             with contextlib.suppress(Exception):
                 await handle.on_shutdown(handle.session_id)
+        # audit-allow(ERR-03): shutdown release failure must not block the other handles
         with contextlib.suppress(Exception):
             await self.release_handle(handle)
 
