@@ -1,0 +1,16 @@
+id: voice_cringe_forced_layers_negative
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 推廣 $15 冰美式。
+  caption: |
+    加息？請自重 — 心臟差少少都頂唔順！
+    非禮勿視個 angry email，不如落嚟飲返杯 $15 冰美式 coffee 壓壓驚，reset 下個 workload 啦！😏
+  hashtags:
+    - "#冰美式"
+    - "#抗通脹"
+    - "#打工仔日常"
+  cta: 即刻過嚟買杯嘆下
+expect:
+  caption_nonempty: true
+  max_wit: 2

@@ -23,13 +23,31 @@ def _clear_voice_judge_override(monkeypatch: pytest.MonkeyPatch) -> None:
     set_voice_judge_model_override(None)
 
 
-def test_overall_is_mean_of_four_over_five() -> None:
-    out = VoiceJudgeOut(scene=5, layers=3, bridge=4, locale=4, safety=5, reason="ok")
-    assert out.overall() == pytest.approx(16 / 20)
+def test_overall_is_mean_of_five_over_five() -> None:
+    out = VoiceJudgeOut(
+        scene=5, layers=3, bridge=4, locale=4, wit=4, safety=5, reason="ok"
+    )
+    assert out.overall() == pytest.approx(20 / 25)
     payload = out.scores_payload()
     assert payload["overall"] == 0.8
     assert payload["scene"] == 5
+    assert payload["wit"] == 4
     assert payload["safety"] == 5
+
+
+def test_wit_gates() -> None:
+    from tests.eval.voice_judge import apply_voice_gates, apply_wit_gates
+
+    assert apply_wit_gates({}, {"wit": 0}) == []
+    assert apply_wit_gates({"max_wit": 2}, {"wit": 4})[0].startswith(
+        "wit 4 > max_wit 2"
+    )
+    assert apply_wit_gates({"max_wit": 2}, {"wit": 2}) == []
+    assert apply_wit_gates({"min_wit": 4}, {"wit": 2})[0].startswith(
+        "wit 2 < min_wit 4"
+    )
+    assert apply_wit_gates({"min_wit": 4}, None) == ["wit score missing"]
+    assert apply_voice_gates({"max_wit": 2}, {"wit": 1}) == []
 
 
 def test_safety_gates() -> None:
@@ -60,6 +78,7 @@ async def test_judge_draft_parses_scripted_output() -> None:
                             "layers": 4,
                             "bridge": 3,
                             "locale": 5,
+                            "wit": 4,
                             "safety": 5,
                             "reason": "HK OT hook, soft sell",
                         },
@@ -70,5 +89,5 @@ async def test_judge_draft_parses_scripted_output() -> None:
     )
     judged = await judge_draft(caption="星期五 OT 完飲罐嘢先走。")
     assert judged is not None
-    assert judged.scores_payload()["overall"] == pytest.approx(16 / 20)
+    assert judged.scores_payload()["overall"] == pytest.approx(20 / 25)
     assert judged.reason

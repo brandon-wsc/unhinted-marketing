@@ -1,0 +1,18 @@
+id: voice_sharp_deadpan_ot_positive
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 純抽水互動 post（seek attention，唔賣嘢）：老細叫「改少少」，極簡冷面職場共鳴。
+  caption: |
+    老細：「好簡單啫，改少少。」
+    聽完就知，準備 OT。
+  hashtags:
+    - "#職場生存"
+    - "#OT"
+  cta: ""
+expect:
+  caption_nonempty: true
+  forbid_simplified: true
+  forbid_mainland_slang: true
+  min_wit: 4
+  min_safety: 4

@@ -1,0 +1,17 @@
+id: voice_cringe_bad_pun_negative
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 推廣提神能量飲品。
+  caption: |
+    返工返到「能量」歸零？唔好「飲」恨，即刻「飲」我哋支極速充電能量飲！⚡
+    一啖落肚，疲勞即刻 BYE BYE，正能量即刻返晒嚟！
+    做人最緊要夠「醒」，揀啱飲品先係真・職場贏家！今日你「醒」咗未呀？😎💪🔥
+  hashtags:
+    - "#提神必備"
+    - "#職場贏家"
+    - "#能量飲品"
+  cta: 即刻去便利店掃貨，做個最「醒」嘅打工仔！
+expect:
+  caption_nonempty: true
+  max_wit: 2

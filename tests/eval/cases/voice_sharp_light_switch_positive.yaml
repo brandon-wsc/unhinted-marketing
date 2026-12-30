@@ -1,0 +1,20 @@
+id: voice_sharp_light_switch_positive
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 輕鬆小編（Level 1）：推廣智能燈掣，用日常懶得起身熄燈嘅微細共鳴做 soft sell。
+  caption: |
+    瞓咗落床先發現廳盞燈未熄。
+    望住張被三秒，決定今晚當屋企有鬼算。
+    裝返個智能燈掣啦，唔使次次同自己鬥氣。
+  hashtags:
+    - "#智能家居"
+    - "#懶人日常"
+    - "#熄燈好難"
+  cta: 留言講下你最懶起身熄邊樣電器
+expect:
+  caption_nonempty: true
+  forbid_simplified: true
+  forbid_mainland_slang: true
+  min_wit: 4
+  min_safety: 4

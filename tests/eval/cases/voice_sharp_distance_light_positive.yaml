@@ -1,0 +1,18 @@
+id: voice_sharp_distance_light_positive
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 輕鬆小編（Level 1）：推廣智能燈掣，簡短直接唔硬銷。
+  caption: |
+    世界上最遙遠嘅距離，係張床同房門開關嘅距離。
+    裝返個智能燈掣啦，唔使次次同自己鬥氣。
+  hashtags:
+    - "#智能家居"
+    - "#懶人日常"
+  cta: ""
+expect:
+  caption_nonempty: true
+  forbid_simplified: true
+  forbid_mainland_slang: true
+  min_wit: 4
+  min_safety: 4
