@@ -55,7 +55,7 @@ Nested [`web/AGENTS.md`](web/AGENTS.md) and [`migrations/AGENTS.md`](migrations/
 | Web HTTP goes through api modules; outbound web/relay `fetch()` sets an `AbortSignal` timeout | semgrep `.semgrep/web-boundary.yml` |
 | Unused web exports/dependencies | `pnpm run knip` |
 | Applied Alembic migrations are immutable | CI `conventions` job (`.github/workflows/ci.yml`) |
-| Broad/silent `except` handler audit | `scripts/except_audit.py` (advisory in `.github/workflows/audit-gate.yml`) |
+| Broad/silent `except` handler audit | `check_except_hygiene` (E1–E2) + advisory `scripts/except_audit.py` (`.github/workflows/audit-gate.yml`) |
 | Agent doc commands resolve | `check_agents_commands` |
 | PR titles/branches, dependency audit, secrets | CI `conventions`, `deps`, `secrets` jobs |
 | No narrating comments; two-axis review | local `pr-gate` hook stamps (`comment-sicko`, `code-review`) — not CI-enforced |
