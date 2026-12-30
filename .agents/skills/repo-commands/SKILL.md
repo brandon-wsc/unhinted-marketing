@@ -28,6 +28,8 @@ python -m scripts.check_zone_boundary   # LLM-zone commit boundary — hard boun
 python -m scripts.check_route_auth     # live-membership guards + public-route rate limits (CI gate)
 python -m scripts.check_async_blocking # blocking sync calls inside async def are banned (CI gate)
 python -m scripts.check_outbound_http  # raw outbound HTTP clients only via guarded helpers (CI gate)
+python -m scripts.check_except_hygiene # silent/undocumented broad except handlers (CI gate)
+python -m scripts.check_db_session_io  # no external LLM/HTTP I/O inside AsyncSession functions (CI gate)
 python -m scripts.check_agents_commands # documented commands in AGENTS.md + .agents/skills/ must resolve (CI gate)
 python -m scripts.check_contract_drift <base> <head>  # contract-surface diffs need docs/adr|STATUS (CI gate)
 cd scripts/typescript_gen && npm install && npm run generate  # session TS mirrors
