@@ -117,22 +117,32 @@ async def _ingest_rss_item(
     counts[source] += 1
 
 
-async def ingest_rss_news(db: AsyncSession) -> dict[str, int]:
-    """Fetch configured RSS feeds, apply brand-safety gate, and upsert."""
-    counts: dict[str, int] = {feed["source"]: 0 for feed in FEEDS}
-    counts["blocked"] = 0
-    counts["errors"] = 0
-    now = datetime.now(UTC)
-
+async def _fetch_all_feeds() -> tuple[list[tuple[str, list[dict]]], int]:
+    fetched: list[tuple[str, list[dict]]] = []
+    errors = 0
     for feed in FEEDS:
         source = feed["source"]
         try:
             items = await fetch_feed(feed["url"])
-            for item in items:
-                await _ingest_rss_item(db, source=source, item=item, now=now, counts=counts)
+            fetched.append((source, items))
+        # audit-allow(ERR-03): isolate per-feed fetch failures so other RSS feeds still ingest
         except Exception:
             logger.exception("RSS feed fetch failed: %s", source)
-            counts["errors"] += 1
+            errors += 1
+    return fetched, errors
+
+
+async def ingest_rss_news(db: AsyncSession) -> dict[str, int]:
+    """Fetch configured RSS feeds, apply brand-safety gate, and upsert."""
+    counts: dict[str, int] = {feed["source"]: 0 for feed in FEEDS}
+    counts["blocked"] = 0
+    fetched, errors = await _fetch_all_feeds()
+    counts["errors"] = errors
+    now = datetime.now(UTC)
+
+    for source, items in fetched:
+        for item in items:
+            await _ingest_rss_item(db, source=source, item=item, now=now, counts=counts)
 
     await db.commit()
     return counts

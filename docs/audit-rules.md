@@ -28,10 +28,15 @@ update `scripts/except_audit.py` and this file together.
 
 ## Suppression
 
-`# audit-allow(ERR-NN): reason` or `# audit-allow(*): reason` inside the
-enclosing function suppresses the named rules for that candidate. The
-`audit-exempt` PR label skips the run. A bare marker without a reason is not
-a suppression — leave the why.
+`# audit-allow(ERR-NN): reason` or `# audit-allow(*): reason` suppresses the
+named rules. The deterministic CI gate (`scripts/check_except_hygiene.py`)
+accepts the marker on the handler, its `try` line, inside the handler body,
+or a comment line directly above either — one marker never exempts a sibling
+handler in the same function, and the reason must be more than one word. The
+advisory judge above accepts the marker anywhere in the enclosing function
+body. The `audit-exempt` PR label
+skips the advisory run. A bare marker without a reason is not a suppression —
+leave the why.
 
 ## Known context
 

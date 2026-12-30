@@ -80,20 +80,14 @@ async def _upsert_incident(db: AsyncSession, draft: SafetyIncidentDraft) -> None
     )
 
 
-async def _ingest_breaking_source(
+async def _persist_breaking_source(
     db: AsyncSession,
+    batch: tuple[str, list[TrendObject], list[SafetyIncidentDraft]],
     *,
-    source: str,
-    fetcher: Callable[[], Awaitable[tuple[list[TrendObject], list[SafetyIncidentDraft]]]],
     now: datetime,
     counts: dict[str, int],
 ) -> None:
-    try:
-        trends, incidents = await fetcher()
-    except Exception:
-        logger.exception("Official breaking source failed: %s", source)
-        counts["errors"] += 1
-        return
+    source, trends, incidents = batch
     active_ids: set[str] = set()
     for trend in trends:
         await _upsert_trend(db, trend, now=now)
@@ -134,18 +128,9 @@ async def _fetch_parse_td(
     return parse_td_traffic_xml(await fetch_td_traffic_xml(), now)
 
 
-async def ingest_official_breaking(db: AsyncSession) -> dict[str, int]:
-    """Fetch HKO + TD traffic breaking signals with isolated error handling and expiry."""
-    now = datetime.now(UTC)
-    counts: dict[str, int] = {
-        HKO_SOURCE_WARNING: 0,
-        HKO_SOURCE_SWT: 0,
-        HKO_SOURCE_FORECAST: 0,
-        TD_SOURCE: 0,
-        "expired": 0,
-        "incidents": 0,
-        "errors": 0,
-    }
+async def _fetch_breaking_sources(
+    now: datetime,
+) -> tuple[list[tuple[str, list[TrendObject], list[SafetyIncidentDraft]]], int]:
     sources: tuple[
         tuple[str, Callable[[], Awaitable[tuple[list[TrendObject], list[SafetyIncidentDraft]]]]],
         ...,
@@ -155,30 +140,58 @@ async def ingest_official_breaking(db: AsyncSession) -> dict[str, int]:
         (HKO_SOURCE_FORECAST, lambda: _fetch_parse_fnd(now)),
         (TD_SOURCE, lambda: _fetch_parse_td(now)),
     )
+    fetched: list[tuple[str, list[TrendObject], list[SafetyIncidentDraft]]] = []
+    errors = 0
     for source, fetcher in sources:
-        await _ingest_breaking_source(db, source=source, fetcher=fetcher, now=now, counts=counts)
+        try:
+            trends, incidents = await fetcher()
+            fetched.append((source, trends, incidents))
+        # audit-allow(ERR-03): isolate per-source fetch failures so other official feeds still ingest
+        except Exception:
+            logger.exception("Official breaking source failed: %s", source)
+            errors += 1
+    return fetched, errors
+
+
+async def ingest_official_breaking(db: AsyncSession) -> dict[str, int]:
+    """Fetch HKO + TD traffic breaking signals with isolated error handling and expiry."""
+    now = datetime.now(UTC)
+    fetched, errors = await _fetch_breaking_sources(now)
+    counts: dict[str, int] = {
+        HKO_SOURCE_WARNING: 0,
+        HKO_SOURCE_SWT: 0,
+        HKO_SOURCE_FORECAST: 0,
+        TD_SOURCE: 0,
+        "expired": 0,
+        "incidents": 0,
+        "errors": errors,
+    }
+    for batch in fetched:
+        await _persist_breaking_source(db, batch, now=now, counts=counts)
     await db.commit()
     return counts
+
+
+async def _fetch_1823_holidays() -> tuple[dict[str, object], bool]:
+    try:
+        return await fetch_1823_holidays_json(), True
+    # audit-allow(ERR-01): 1823 fetch failure falls back to local lunar/western festival rules
+    except Exception:
+        logger.exception("1823 holidays fetch failed; continuing with local festival rules")
+        return {}, False
 
 
 async def ingest_official_calendar(db: AsyncSession) -> dict[str, int]:
     """Fetch 1823 holidays + compute lunar/western lookahead signals."""
     now = datetime.now(UTC)
     today_hk = now.astimezone(HK_TZ).date()
+    holidays_json, holidays_ok = await _fetch_1823_holidays()
     counts: dict[str, int] = {
         HOLIDAY_SOURCE: 0,
         FESTIVAL_SOURCE: 0,
         "expired": 0,
-        "errors": 0,
+        "errors": 0 if holidays_ok else 1,
     }
-    holidays_ok = True
-    try:
-        holidays_json = await fetch_1823_holidays_json()
-    except Exception:
-        logger.exception("1823 holidays fetch failed; continuing with local festival rules")
-        holidays_json = {}
-        holidays_ok = False
-        counts["errors"] += 1
 
     trends = build_calendar_signals(holidays_json, today_hk)
     active_ids: set[str] = set()

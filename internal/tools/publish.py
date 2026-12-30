@@ -351,7 +351,9 @@ async def _publish_instagram(
         await before_external_call()
 
     caption = compose_caption(req.draft_copy)
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+    async with httpx.AsyncClient(  # db-session-io-allow: _before_external_publish commits first
+        timeout=httpx.Timeout(30.0)
+    ) as client:
         media_id, permalink, err = await _instagram_container_publish(
             client, ig_user_id, token, image_url, caption
         )

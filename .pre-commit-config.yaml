@@ -15,3 +15,15 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: check-except-hygiene
+        name: check-except-hygiene
+        entry: python -m scripts.check_except_hygiene
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: check-db-session-io
+        name: check-db-session-io
+        entry: python -m scripts.check_db_session_io
+        language: system
+        types: [python]
+        pass_filenames: false

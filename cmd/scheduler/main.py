@@ -225,6 +225,7 @@ async def _run_quiet(snap: InstanceSnapshot, stop_event: asyncio.Event, kick_por
             snap = await _quiet_fire_due(snap, fired)
     finally:
         server.should_exit = True
+        # audit-allow(ERR-01): quiet-mode kick server task cancellation on shutdown is expected
         with contextlib.suppress(Exception):
             await task
     logger.info("Scheduler stopped")

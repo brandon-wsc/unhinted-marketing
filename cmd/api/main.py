@@ -74,11 +74,11 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).warning("instance settings seed failed", exc_info=True)
         try:
             await ensure_storage_config_seeded(db)
-        except Exception:
+        except Exception:  # audit-allow(ERR-01): seed failure is logged; API still serves
             logging.getLogger(__name__).warning("storage config seed failed", exc_info=True)
     try:
         await resume_open_migration()
-    except Exception:
+    except Exception:  # audit-allow(ERR-01): resume failure is logged; API still serves
         logging.getLogger(__name__).warning("resume storage migration failed", exc_info=True)
     try:
         yield
@@ -90,7 +90,7 @@ async def lifespan(app: FastAPI):
 
         try:
             await session_leases.shutdown()
-        except Exception:
+        except Exception:  # audit-allow(ERR-01): shutdown failure is logged; teardown continues
             logging.getLogger(__name__).warning("lease shutdown failed", exc_info=True)
         set_session_graph(None)
         await drain_llm_records()

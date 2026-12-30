@@ -504,9 +504,10 @@ async def exchange_code(
     if parsed is None:
         raise MetaOAuthError("meta_oauth_invalid_state")
     row, payload = await _validated_pending_row(db, parsed[0], csrf_token)
+    await db.commit()
 
     fields = _oauth_fields(redirect_uri=str(payload.get("redirect_uri") or "") or None)
-    access_token, expires_at, granted_scopes, ig_user_id = await _exchange_ig_user_token(
+    access_token, expires_at, granted_scopes, ig_user_id = await _exchange_ig_user_token(  # db-session-io-allow: pending row read is committed above before the Meta token exchange
         fields, code
     )
 
@@ -569,10 +570,13 @@ async def redeem_relay_ticket(
     if parsed is None:
         raise MetaOAuthError("meta_oauth_invalid_state")
     row, _ = await _validated_pending_row(db, parsed[0], csrf_token)
+    await db.commit()
 
     relay = snap.meta_oauth_relay_url.rstrip("/")
     timeout = httpx.Timeout(30.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(  # db-session-io-allow: pending row read is committed above before the relay ticket GET
+        timeout=timeout
+    ) as client:
         resp = await client.get(
             f"{relay}/ticket/{ticket}",
             params={
