@@ -205,6 +205,18 @@ def _range_has_allow(lines: list[str], start: int, end: int) -> bool:
     return any(ALLOW_RE.search(lines[line - 1]) for line in range(lo, hi + 1))
 
 
+def _comment_line_has_allow(lines: list[str], lineno: int) -> bool:
+    current = lineno
+    while 1 <= current <= len(lines):
+        stripped = lines[current - 1].strip()
+        if not stripped.startswith("#"):
+            return False
+        if ALLOW_RE.search(stripped):
+            return True
+        current -= 1
+    return False
+
+
 def _is_documented(
     node: ast.AST,
     lines: list[str],
@@ -212,11 +224,15 @@ def _is_documented(
     try_line: int | None = None,
 ) -> bool:
     end = node.end_lineno if node.end_lineno is not None else node.lineno
-    if _range_has_allow(lines, node.lineno - 2, end):
+    if _range_has_allow(lines, node.lineno, end):
+        return True
+    if _comment_line_has_allow(lines, node.lineno - 1):
         return True
     if try_line is None:
         return False
-    return _range_has_allow(lines, try_line - 1, try_line)
+    return _comment_line_has_allow(lines, try_line - 1) or _range_has_allow(
+        lines, try_line, try_line
+    )
 
 
 class _Collector(ast.NodeVisitor):

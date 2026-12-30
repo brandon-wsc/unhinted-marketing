@@ -274,3 +274,20 @@ def handler():
         return inner
 """
     assert rules(source) == [("handler", "E1")]
+
+
+def test_marker_on_previous_handler_does_not_exempt_next_handler():
+    source = """
+import logging
+
+logger = logging.getLogger(__name__)
+
+def handler():
+    try:
+        first()
+    except Exception:
+        logger.warning("a")  # audit-allow(ERR-01): first failure is logged
+    except Exception:
+        pass
+"""
+    assert rules(source) == [("handler", "E1")]
