@@ -218,7 +218,7 @@ def _comment_line_has_allow(lines: list[str], lineno: int) -> bool:
 
 
 def _is_documented(
-    node: ast.AST,
+    node: ast.ExceptHandler | ast.With | ast.AsyncWith,
     lines: list[str],
     *,
     try_line: int | None = None,

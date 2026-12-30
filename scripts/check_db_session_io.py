@@ -143,7 +143,7 @@ def _annotation_references_async_session(annotation: ast.expr | None) -> bool:
     return False
 
 
-def _db_param_names(node: ast.AsyncFunctionDef) -> frozenset[str]:
+def _db_param_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
     params = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
     return frozenset(
         arg.arg for arg in params if _annotation_references_async_session(arg.annotation)
