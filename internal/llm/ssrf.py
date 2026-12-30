@@ -278,10 +278,20 @@ async def read_bounded_response(response: httpx.Response, max_bytes: int) -> htt
     return _response_from_body(response, body)
 
 
+def _merge_url_params(url: str, params: Mapping[str, str] | None) -> str:
+    if not params:
+        return url
+    try:
+        return str(httpx.URL(url).copy_merge_params(params))
+    except httpx.InvalidURL as exc:
+        raise UnsafeUrlError("Invalid URL.") from exc
+
+
 async def guarded_request(
     method: str,
     url: str,
     *,
+    params: Mapping[str, str] | None = None,
     headers: Mapping[str, str] | None = None,
     json: Any = None,
     content: bytes | None = None,
@@ -298,10 +308,9 @@ async def guarded_request(
     if json is not None and content is not None:
         raise ValueError("Pass json or content, not both.")
 
-    current = url
+    current = _merge_url_params(url, params)
     current_method = method.upper()
     extra = {str(k): str(v) for k, v in (headers or {}).items()}
-    # Never let a caller override Host — pinning owns it.
     extra.pop("Host", None)
     extra.pop("host", None)
 

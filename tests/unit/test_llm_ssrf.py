@@ -315,5 +315,41 @@ async def test_guarded_request_rejects_oversized_body(
     assert pulled <= 6
 
 
+@pytest.mark.asyncio
+async def test_guarded_request_encodes_query_params_on_pinned_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("internal.llm.ssrf._resolve_addresses", lambda *_a, **_k: (
+        ipaddress.ip_address("1.1.1.1"),
+    ))
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("host")))
+        return httpx.Response(200, json={"ok": True})
+
+    res = await guarded_request(
+        "GET",
+        "https://data.weather.gov.hk/weatherAPI/opendata/weather.php?existing=1",
+        params={"dataType": "warnsum", "lang": "tc"},
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.status_code == 200
+    assert seen == [
+        (
+            "https://1.1.1.1/weatherAPI/opendata/weather.php?existing=1&dataType=warnsum&lang=tc",
+            "data.weather.gov.hk",
+        )
+    ]
+
+    with pytest.raises(UnsafeUrlError):
+        await guarded_request(
+            "GET",
+            "https://example.com:notaport/bad",
+            params={"a": "1"},
+            transport=httpx.MockTransport(handler),
+        )
+
+
 def test_max_redirects_constant() -> None:
     assert MAX_REDIRECTS == 3

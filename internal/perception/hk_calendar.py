@@ -8,9 +8,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-import httpx
 from lunar_python import Solar
 
+from internal.llm.ssrf import guarded_request
 from schemas.perception import TrendObject
 
 if TYPE_CHECKING:
@@ -247,12 +247,12 @@ def build_calendar_signals(
 
 
 async def fetch_1823_holidays_json() -> dict[str, object]:
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0),
+    resp = await guarded_request(
+        "GET",
+        GOVHK_1823_HOLIDAYS_URL,
         headers={"User-Agent": USER_AGENT},
-        follow_redirects=True,
-    ) as client:
-        resp = await client.get(GOVHK_1823_HOLIDAYS_URL)
-        resp.raise_for_status()
+        timeout=15.0,
+    )
+    resp.raise_for_status()
     data = resp.json()
     return data if isinstance(data, dict) else {}
