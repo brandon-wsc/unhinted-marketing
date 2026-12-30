@@ -167,7 +167,7 @@ async def _swap_image_and_bump(
         format=spec.fmt,
         role=spec.role,
         seq=spec.seq,
-        status=spec.status,
+        status=spec.status if url is not None else "pending",
     )
     new_ids = _replace_media_id(media_ids, image_id, row.id)
     rows = await repos.get_preview_images_by_ids(db, new_ids)
