@@ -98,8 +98,9 @@ async def test_dual_write_puts_local_and_s3(
     monkeypatch.setattr(S, "_boto3_session", lambda: FakeSession())
     publish_snapshot(_dual_snap())
 
-    url = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
-    assert url == f"/api/media/{KEY}"
+    stored_key = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
+    assert stored_key == KEY
+    assert S.public_url(stored_key) == f"/api/media/{KEY}"
     assert (local_media / KEY).read_bytes() == TINY_PNG
     assert fake.objects[KEY] == TINY_PNG
 
@@ -119,8 +120,9 @@ async def test_dual_write_s3_failure_still_serves_local(
     monkeypatch.setattr(S, "_boto3_session", lambda: FakeSession())
     publish_snapshot(_dual_snap())
 
-    url = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
-    assert url.endswith(KEY)
+    stored_key = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
+    assert stored_key == KEY
+    assert S.public_url(stored_key).endswith(KEY)
     assert (local_media / KEY).read_bytes() == TINY_PNG
 
 

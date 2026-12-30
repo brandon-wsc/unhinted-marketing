@@ -56,6 +56,7 @@ Nested [`web/AGENTS.md`](web/AGENTS.md) and [`migrations/AGENTS.md`](migrations/
 | Web HTTP goes through api modules; outbound web/relay `fetch()` sets an `AbortSignal` timeout | semgrep `.semgrep/web-boundary.yml` |
 | Unused web exports/dependencies | `pnpm run knip` |
 | Applied Alembic migrations are immutable | CI `conventions` job (`.github/workflows/ci.yml`) |
+| No base64 / `data:` URIs in `preview_images.url` or `preview_drafts.image_url`; store object keys | `StoredMediaRef` (`internal/memory/media_ref_type.py`), Postgres `CHECK` constraints (`ck_preview_images_no_data_uri` / `ck_preview_drafts_no_data_uri`), and `tests/unit/test_preview_media_ref_guard.py` |
 | Broad/silent `except` handler audit | `check_except_hygiene` (E1–E2) + advisory `scripts/except_audit.py` (`.github/workflows/audit-gate.yml`) |
 | Agent doc commands resolve | `check_agents_commands` |
 | PR titles/branches, dependency audit, secrets | CI `conventions`, `deps`, `secrets` jobs |

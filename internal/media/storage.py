@@ -9,7 +9,6 @@ import logging
 import re
 import secrets
 import uuid
-from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -405,12 +404,6 @@ def _delete_s3_sync(*, snap: StorageSnapshot, key: str) -> None:
             raise MediaStorageError(f"delete_object failed: {exc}") from exc
 
 
-@dataclass
-class _PutOutcome:
-    url: str
-    dual_s3_copied: bool = False
-
-
 def _dual_s3_put(
     target: StorageSnapshot, *, key: str, data: bytes, content_type: str
 ) -> bool:
@@ -435,7 +428,7 @@ def _best_effort_local_put(*, key: str, data: bytes) -> None:
         logger.warning("dual-write local put failed for key=%s", key, exc_info=True)
 
 
-def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
+def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> bool:
     snap = get_snapshot()
     write_local = snap.backend == "local" or snap.dual_write
     write_s3 = snap.backend == "s3" or snap.dual_write
@@ -447,7 +440,7 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
             dual_s3_copied = _dual_s3_put(
                 snap.dual_s3(), key=key, data=data, content_type=content_type
             )
-        return _PutOutcome(url=public_url_for(key, snap), dual_s3_copied=dual_s3_copied)
+        return dual_s3_copied
 
     if not write_s3:
         raise MediaStorageError("S3 media storage is not selected.")
@@ -455,7 +448,7 @@ def _put_bytes_sync(*, key: str, data: bytes, content_type: str) -> _PutOutcome:
     dual_s3_copied = True
     if write_local:
         _best_effort_local_put(key=key, data=data)
-    return _PutOutcome(url=public_url_for(key, snap), dual_s3_copied=dual_s3_copied)
+    return dual_s3_copied
 
 
 def _get_bytes_sync(key: str) -> bytes:
@@ -486,11 +479,11 @@ def _delete_key_sync(key: str) -> None:
 
 
 async def put_bytes(*, key: str, data: bytes, content_type: str) -> str:
-    """Write bytes; return a browser-fetchable URL (Postgres stores the key, not this)."""
-    outcome = await asyncio.to_thread(
+    """Write bytes and return the stored object ``key`` (derive browser URLs via ``public_url``)."""
+    dual_s3_copied = await asyncio.to_thread(
         _put_bytes_sync, key=key, data=data, content_type=content_type
     )
-    if outcome.dual_s3_copied and get_snapshot().dual_write:
+    if dual_s3_copied and get_snapshot().dual_write:
         try:
             from internal.memory.database import open_session
             from internal.memory.repos import mark_migration_key_done
@@ -500,7 +493,7 @@ async def put_bytes(*, key: str, data: bytes, content_type: str) -> str:
                 await db.commit()
         except Exception:
             logger.warning("migration_done_keys insert failed for key=%s", key, exc_info=True)
-    return outcome.url
+    return key
 
 
 async def delete_key(key: str) -> None:

@@ -54,9 +54,9 @@ seeds the first row on boot only; after that the system admin console
 ### 2. One facade, two implementations
 
 Callers keep `put_bytes` / `persist_generated_image` / `media_object_key`.
-`put_bytes` returns a browser-fetchable URL for convenience; **Postgres does
-not store that return value** — store-backed rows persist the object key
-(§3). `persist_generated_image` for `data:` returns the key.
+Both `put_bytes` and `persist_generated_image` return the stored object `key`
+so Postgres rows persist the key directly (§3). Derive browser URLs at read
+time via `public_url(key)` (or `resolve_stored_url`).
 
 - Local: always relative `/api/media/{key}` for browser/SSE (follows the SPA
   origin — Vite may hop ports). Unauthenticated `GET /api/media/{key:path}`
@@ -73,13 +73,16 @@ not store that return value** — store-backed rows persist the object key
 
 Store-backed uploads and `data:` generation results persist the **object key**
 (`sessions/{id}/r{revision}-{hex}.{ext}`) in `preview_images.url` and
-`preview_drafts.image_url` (and graph `image_url` during a turn) — not a baked
-origin, and not `put_bytes`'s returned URL. Provider `http(s)://` results are
+`preview_drafts.image_url` (and graph `image_url` during a turn) — never a
+baked origin URL or inline `data:` URI. Provider `http(s)://` results are
 fetched at generation time and written under our own key
 ([ADR 0043](./0043-publish-image-public-url.md) §2); `placeholder://` mocks
 stay as full URLs — they are not objects in our store.
 The short token (`r{revision}-{hex}`) means concurrent regen/upload can never
-overwrite the same bytes.
+overwrite the same bytes. Writes that would persist a `data:` URI are rejected
+at the ORM boundary and by Postgres `CHECK` constraints. A legacy `data:` ref
+is never copied into a new revision or fork; the new row drops the inline ref
+and the bytes stay on the source row.
 
 `resolve_stored_url` is the read choke point for **browser** URLs:
 

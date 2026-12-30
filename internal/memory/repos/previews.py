@@ -10,6 +10,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from internal.memory.media_ref_type import validate_stored_media_ref
 from internal.memory.models import (
     PreviewDraft,
     PreviewImage,
@@ -38,7 +39,7 @@ async def insert_preview_image(
         role=role,
         format=format,
         status=status,
-        url=url,
+        url=validate_stored_media_ref(url),
         plan=dict(plan or {}),
     )
     db.add(row)
@@ -114,7 +115,7 @@ async def upsert_preview_draft(
         session_id=session_id,
         revision=revision,
         copy=copy,
-        image_url=image_url,
+        image_url=validate_stored_media_ref(image_url),
         image_plan=image_plan,
         media_ids=list(media_ids or []),
         source_signal_ids=source_signal_ids,

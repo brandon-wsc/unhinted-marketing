@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from internal.memory.embeddings import EMBEDDING_DIM
+from internal.memory.media_ref_type import StoredMediaRef
 from internal.memory.pgvector_type import Vector
 
 OrgRole = Literal["owner", "admin", "member"]
@@ -557,6 +558,12 @@ class PreviewImage(Base):
     """Append-only image asset version for a session (ADR 0008)."""
 
     __tablename__ = "preview_images"
+    __table_args__ = (
+        CheckConstraint(
+            "url IS NULL OR lower(ltrim(url)) NOT LIKE 'data:%'",
+            name="ck_preview_images_no_data_uri",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     session_id: Mapped[uuid.UUID] = mapped_column(
@@ -569,7 +576,7 @@ class PreviewImage(Base):
     role: Mapped[str] = mapped_column(String(40), nullable=False, default="primary")
     format: Mapped[str] = mapped_column(String(40), nullable=False, default="single")
     status: Mapped[str] = mapped_column(String(40), nullable=False, default="ready")
-    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(StoredMediaRef(), nullable=True)
     plan: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -580,6 +587,10 @@ class PreviewDraft(Base):
     __tablename__ = "preview_drafts"
     __table_args__ = (
         UniqueConstraint("session_id", "revision", name="uq_preview_drafts_session_revision"),
+        CheckConstraint(
+            "image_url IS NULL OR lower(ltrim(image_url)) NOT LIKE 'data:%'",
+            name="ck_preview_drafts_no_data_uri",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -591,7 +602,7 @@ class PreviewDraft(Base):
     )
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     copy: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    image_url: Mapped[str | None] = mapped_column(StoredMediaRef(), nullable=True)
     image_plan: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # Ordered refs into preview_images (ADR 0008). Empty = no media.
     media_ids: Mapped[list] = mapped_column(ARRAY(UUID(as_uuid=True)), nullable=False, default=list)
