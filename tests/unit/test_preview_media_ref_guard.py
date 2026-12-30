@@ -1,5 +1,3 @@
-"""Write-boundary guard tests forbidding data: URIs in preview media columns."""
-
 from __future__ import annotations
 
 import uuid
