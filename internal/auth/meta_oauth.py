@@ -572,7 +572,9 @@ async def redeem_relay_ticket(
 
     relay = snap.meta_oauth_relay_url.rstrip("/")
     timeout = httpx.Timeout(30.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(  # db-session-io-allow: one-time OAuth relay ticket redemption
+        timeout=timeout
+    ) as client:
         resp = await client.get(
             f"{relay}/ticket/{ticket}",
             params={
