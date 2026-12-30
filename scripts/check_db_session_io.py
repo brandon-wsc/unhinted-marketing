@@ -16,7 +16,8 @@ Rules (runtime trees ``internal/`` and ``cmd/``):
     I/O (directly or transitively) once the function has already used its
     session; a helper awaited before the first DB use is allowed because the
     session has not checked out a connection yet. Detection is name-based and
-    intra-module — dynamic callbacks passed as parameters are not traced.
+    intra-module — cross-module helpers, dynamic callbacks passed as
+    parameters, and closures are not traced.
 
 Run: ``python -m scripts.check_db_session_io``
 """
@@ -147,10 +148,6 @@ def _db_param_names(node: ast.AsyncFunctionDef) -> frozenset[str]:
     return frozenset(
         arg.arg for arg in params if _annotation_references_async_session(arg.annotation)
     )
-
-
-def _takes_async_session(node: ast.AsyncFunctionDef) -> bool:
-    return bool(_db_param_names(node))
 
 
 def _walk_own_scope(node: ast.AST) -> list[ast.AST]:

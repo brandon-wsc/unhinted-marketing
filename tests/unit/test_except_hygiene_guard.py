@@ -261,3 +261,16 @@ def handler():
         return None
 """
     assert rules(source) == [("handler", "E1")]
+
+
+def test_log_call_inside_nested_def_does_not_count_as_logged():
+    source = """
+def handler():
+    try:
+        return work()
+    except Exception:
+        def inner():
+            logger.warning("later")
+        return inner
+"""
+    assert rules(source) == [("handler", "E1")]

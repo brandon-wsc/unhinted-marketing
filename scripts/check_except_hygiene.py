@@ -194,7 +194,8 @@ def _has_log_call(handler: ast.ExceptHandler) -> bool:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in LOG_METHODS
         for stmt in handler.body
-        for node in ast.walk(stmt)
+        if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        for node in _walk_own_scope(stmt)
     )
 
 
