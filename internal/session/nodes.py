@@ -734,9 +734,13 @@ def _reviewer_payload(
 ) -> dict[str, Any]:
     review_pack = dict(pack)
     review_pack.pop("forbidden_phrases", None)
+    # Blind-reader barrier: strip angle_ideas (observation/expected_frame/twist)
+    # so the reviewer judges the caption cold without seeing the joke blueprint.
+    review_brief = dict(state.get("brief") or {})
+    review_brief.pop("angle_ideas", None)
     payload: dict[str, Any] = {
         "draft": state.get("draft") or {},
-        "brief": state.get("brief") or {},
+        "brief": review_brief,
         "company": _slim_company(state),
         "voice_pack": review_pack,
         "primary_product": state.get("primary_product"),

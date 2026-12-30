@@ -385,6 +385,8 @@ async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
     )
     if parsed:
         brief = parsed.model_dump()
+        if not brief.get("angles") and brief.get("angle_ideas"):
+            brief["angles"] = offered_angles(brief)
         idx = brief.get("recommended_angle_index")
         if (
             not isinstance(idx, int)
@@ -466,7 +468,7 @@ async def run_draft_post(payload: dict[str, Any]) -> DraftWriteResult:
         draft = {
             "caption": parsed.caption,
             "hashtags": parsed.hashtags or ["#HongKong", "#Marketing"],
-            "cta": parsed.cta or "了解更多",
+            "cta": (parsed.cta or "").strip(),
         }
     else:
         title = signals[0].get("title") if signals else "香港熱話"

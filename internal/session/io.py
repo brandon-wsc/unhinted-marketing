@@ -49,10 +49,30 @@ class TrendRank(BaseModel):
     notes: str = ""
 
 
+ComedyDevice = Literal[
+    "deadpan",
+    "understatement",
+    "absurd_escalation",
+    "self_deprecation",
+    "straight",
+]
+
+
+class AngleIdea(BaseModel):
+    """Structured comedy idea — forces concrete observation + frame-shift before copy."""
+
+    device: ComedyDevice = "deadpan"
+    observation: str = ""
+    expected_frame: str = ""
+    twist: str = ""
+    angle: str = ""
+
+
 class BriefOut(BaseModel):
     can_do: list[str] = Field(default_factory=list)
     cannot_do: list[str] = Field(default_factory=list)
     angles: list[str] = Field(default_factory=list)
+    angle_ideas: list[AngleIdea] = Field(default_factory=list)
     # ADR 0051 §10 — 0-based index of the strongest angle; out of range = null.
     recommended_angle_index: int | None = None
     persona: str | None = None
@@ -61,7 +81,36 @@ class BriefOut(BaseModel):
 
 def offered_angles(brief: dict[str, Any] | None) -> list[str]:
     """Non-empty angle strings from a brief — the ADR 0029 pick options."""
-    return [a for a in ((brief or {}).get("angles") or []) if isinstance(a, str) and a.strip()]
+    raw = [a for a in ((brief or {}).get("angles") or []) if isinstance(a, str) and a.strip()]
+    if raw:
+        return raw
+    ideas = (brief or {}).get("angle_ideas") or []
+    return [
+        str(item.get("angle") or "").strip()
+        for item in ideas
+        if isinstance(item, dict) and str(item.get("angle") or "").strip()
+    ]
+
+
+class HumorCandidate(BaseModel):
+    """One device-assigned candidate with explicit Frame-shifting structure."""
+
+    device: ComedyDevice = "deadpan"
+    observation: str = ""
+    expected_frame: str = ""
+    twist: str = ""
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+    cta: str = ""
+    source_signal_ids: list[str] = Field(default_factory=list)
+
+
+class HumorCandidatesOut(BaseModel):
+    """Stage-1 divergent batch — multiple comedy devices plus an explicit SKIP exit."""
+
+    candidates: list[HumorCandidate] = Field(default_factory=list)
+    skip_humor: bool = False
+    skip_reason: str = ""
 
 
 class DraftOut(BaseModel):

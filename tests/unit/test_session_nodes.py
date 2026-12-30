@@ -539,3 +539,27 @@ async def test_grounding_rejects_invented_product_price(
         )
     assert out["grounding_ok"] is False
     assert "999" in out["reviewer_feedback"]
+
+
+def test_reviewer_payload_strips_angle_ideas_blueprint() -> None:
+    state = _base_state(
+        draft={"caption": "重大宣布聽日 10 號。", "hashtags": ["#十號"], "cta": ""},
+        brief={
+            "summary": "冷面誤導互動 post",
+            "angles": ["重大宣布聽日 10 號"],
+            "angle_ideas": [
+                {
+                    "device": "deadpan",
+                    "observation": "聽日係 10 號",
+                    "expected_frame": "以為打十號風球",
+                    "twist": "其實只係日曆 10 號",
+                    "angle": "重大宣布聽日 10 號",
+                }
+            ],
+        },
+    )
+    payload = N._reviewer_payload(state, {"roast_level": 2}, [], [])
+    assert "angle_ideas" not in payload["brief"]
+    assert payload["brief"]["summary"] == "冷面誤導互動 post"
+    # Original state brief stays untouched.
+    assert "angle_ideas" in state["brief"]

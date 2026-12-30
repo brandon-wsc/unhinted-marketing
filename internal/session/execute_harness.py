@@ -8,6 +8,8 @@ same model call.
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -16,12 +18,18 @@ from langchain_core.language_models import BaseChatModel
 from internal.llm.router import ModelTier
 from internal.session import harness as H
 from internal.session import prompts
-from internal.session.io import DraftOut, EditOut
+from internal.session.anti_cringe import scan_anti_cringe
+from internal.session.io import DraftOut, EditOut, HumorCandidate, HumorCandidatesOut
 from internal.session.tiers import NODE_MODEL_TIERS
+from internal.session.voice import normalize_roast_level, scan_draft_voice
+
+logger = logging.getLogger(__name__)
 
 EXECUTE_TOOL_NAMES = frozenset({"query_market_trends"})
 
 _model_override: BaseChatModel | None = None
+_diverge_model_override: BaseChatModel | None = None
+_compress_model_override: BaseChatModel | None = None
 _edit_model_override: BaseChatModel | None = None
 
 
@@ -29,6 +37,17 @@ def set_execute_model_override(model: BaseChatModel | None) -> None:
     """Test hook: inject a scripted chat model. Pass None to restore live."""
     global _model_override
     _model_override = model
+
+
+def set_humor_pipeline_overrides(
+    *,
+    diverge: BaseChatModel | None = None,
+    compress: BaseChatModel | None = None,
+) -> None:
+    """Test hook: inject scripted chat models for the 3-stage humor harness."""
+    global _diverge_model_override, _compress_model_override
+    _diverge_model_override = diverge
+    _compress_model_override = compress
 
 
 def set_edit_model_override(model: BaseChatModel | None) -> None:
@@ -46,10 +65,87 @@ def _caption_ok(parsed: Any) -> bool:
     return bool((parsed.caption or "").strip())
 
 
-async def run_executor_post_agent(
-    user_prompt: str,
-) -> DraftOut | None:
-    """Run the execute agent; return DraftOut or None on parse miss."""
+def _candidates_ok(parsed: Any) -> bool:
+    cands = getattr(parsed, "candidates", None) or []
+    return any(bool((c.caption or "").strip()) for c in cands)
+
+
+def _parse_payload(user_prompt: str) -> dict[str, Any]:
+    try:
+        data = json.loads(user_prompt)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _payload_roast_level(payload: dict[str, Any]) -> int:
+    vp = payload.get("voice_pack")
+    if isinstance(vp, dict) and "roast_level" in vp:
+        return normalize_roast_level(vp.get("roast_level"))
+    company = payload.get("company") or payload.get("company_context") or {}
+    if isinstance(company, dict):
+        voice = company.get("voice") or company.get("profile") or {}
+        if isinstance(voice, dict) and "roast_level" in voice:
+            return normalize_roast_level(voice.get("roast_level"))
+    return 1
+
+
+def _payload_forbidden_phrases(payload: dict[str, Any]) -> list[str]:
+    vp = payload.get("voice_pack")
+    if isinstance(vp, dict) and isinstance(vp.get("forbidden_phrases"), list):
+        return [str(p) for p in vp["forbidden_phrases"] if str(p).strip()]
+    return []
+
+
+def _candidate_to_draft(cand: HumorCandidate) -> DraftOut:
+    return DraftOut(
+        caption=cand.caption.strip(),
+        hashtags=list(cand.hashtags),
+        cta=(cand.cta or "").strip(),
+        source_signal_ids=list(cand.source_signal_ids),
+    )
+
+
+def cull_humor_candidates(
+    batch: HumorCandidatesOut,
+    *,
+    company_forbidden: Sequence[str] = (),
+) -> tuple[list[HumorCandidate], HumorCandidate | None]:
+    """Run deterministic anti-cringe + voice-lint gates over divergent candidates.
+
+    Returns ``(surviving_comedy, best_straight)``. Comedy candidates that hit
+    any anti-cringe or hard voice-lint rule are culled before selection.
+    """
+    surviving_comedy: list[HumorCandidate] = []
+    clean_straight: HumorCandidate | None = None
+    fallback_straight: HumorCandidate | None = None
+
+    for cand in batch.candidates:
+        if not (cand.caption or "").strip():
+            continue
+        draft_dict = {
+            "caption": cand.caption,
+            "hashtags": cand.hashtags,
+            "cta": cand.cta,
+        }
+        voice_res = scan_draft_voice(draft_dict, company_forbidden=company_forbidden)
+        cringe_res = scan_anti_cringe(draft_dict, device=cand.device)
+        clean = (not voice_res.hard_hits) and cringe_res.passed
+
+        if cand.device == "straight":
+            if fallback_straight is None:
+                fallback_straight = cand
+            if clean and clean_straight is None:
+                clean_straight = cand
+            continue
+
+        if clean:
+            surviving_comedy.append(cand)
+
+    return surviving_comedy, clean_straight or fallback_straight
+
+
+async def _run_single_pass_executor(user_prompt: str) -> DraftOut | None:
     if _model_override is not None:
         chat, label = _model_override, H.model_label(_model_override)
     else:
@@ -65,6 +161,101 @@ async def run_executor_post_agent(
         is_valid=_caption_ok,
         log_tag="executor_post",
     )
+
+
+async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
+    """3-stage humor harness: Frame-Shift Diverge -> Anti-Cringe Gate -> Select & Compress."""
+    payload = _parse_payload(user_prompt)
+    forbidden = _payload_forbidden_phrases(payload)
+
+    if _diverge_model_override is not None:
+        diverge_chat, diverge_label = (
+            _diverge_model_override,
+            H.model_label(_diverge_model_override),
+        )
+    else:
+        diverge_chat, diverge_label = H.live_lc_model(
+            NODE_MODEL_TIERS["executor_post"] or ModelTier.MEDIUM
+        )
+
+    batch = await H.run_typed_lc_agent(
+        chat=diverge_chat,
+        label=diverge_label,
+        tier=NODE_MODEL_TIERS["executor_post"],
+        system=prompts.EXECUTOR_POST_DIVERGE,
+        user_prompt=user_prompt,
+        tools=execute_tools(),
+        out_type=HumorCandidatesOut,
+        is_valid=_candidates_ok,
+        log_tag="executor_post_diverge",
+    )
+    if batch is None:
+        logger.warning("humor diverge stage missed; falling back to single-pass executor")
+        return await _run_single_pass_executor(user_prompt)
+
+    surviving_comedy, straight = cull_humor_candidates(
+        batch, company_forbidden=forbidden
+    )
+
+    if batch.skip_humor or not surviving_comedy:
+        if straight is not None:
+            return _candidate_to_draft(straight)
+        first_nonempty = next(
+            (c for c in batch.candidates if (c.caption or "").strip()), None
+        )
+        return _candidate_to_draft(first_nonempty) if first_nonempty else None
+
+    pool = list(surviving_comedy)
+    if straight is not None:
+        pool.append(straight)
+
+    compress_payload = {
+        "user_request": payload.get("user_request"),
+        "chosen_angle": payload.get("chosen_angle"),
+        "voice_pack": payload.get("voice_pack"),
+        "primary_product": payload.get("primary_product"),
+        "allowed_signal_ids": payload.get("allowed_signal_ids") or [],
+        "candidates": [c.model_dump() for c in pool],
+    }
+
+    if _compress_model_override is not None:
+        compress_chat, compress_label = (
+            _compress_model_override,
+            H.model_label(_compress_model_override),
+        )
+    else:
+        compress_chat, compress_label = H.live_lc_model(
+            NODE_MODEL_TIERS["executor_post"] or ModelTier.MEDIUM
+        )
+
+    selected = await H.run_typed_lc_agent(
+        chat=compress_chat,
+        label=compress_label,
+        tier=NODE_MODEL_TIERS["executor_post"],
+        system=prompts.EXECUTOR_POST_COMPRESS,
+        user_prompt=json.dumps(compress_payload, ensure_ascii=False),
+        tools=[],
+        out_type=DraftOut,
+        is_valid=_caption_ok,
+        log_tag="executor_post_compress",
+    )
+    if selected is not None:
+        return selected
+    return _candidate_to_draft(surviving_comedy[0])
+
+
+async def run_executor_post_agent(
+    user_prompt: str,
+) -> DraftOut | None:
+    """Run the execute agent; routes roast_level >= 1 through the 3-stage humor harness."""
+    if _diverge_model_override is not None:
+        return await run_humor_draft_pipeline(user_prompt)
+    if _model_override is not None:
+        return await _run_single_pass_executor(user_prompt)
+    payload = _parse_payload(user_prompt)
+    if _payload_roast_level(payload) >= 1:
+        return await run_humor_draft_pipeline(user_prompt)
+    return await _run_single_pass_executor(user_prompt)
 
 
 async def run_edit_copy_agent(
