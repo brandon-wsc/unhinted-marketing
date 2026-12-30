@@ -167,8 +167,9 @@ def test_local_path_rejects_traversal() -> None:
 
 @pytest.mark.asyncio
 async def test_put_bytes_local_and_delete(local_media: Path) -> None:
-    url = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
-    assert url == f"/api/media/{KEY}"
+    stored_key = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
+    assert stored_key == KEY
+    assert S.public_url(stored_key) == f"/api/media/{KEY}"
     path = local_media / KEY
     assert path.read_bytes() == TINY_PNG
     await S.delete_key(KEY)
@@ -194,8 +195,9 @@ async def test_put_bytes_s3_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(S, "_boto3_session", lambda: FakeSession())
     publish_snapshot(_s3_snap())
 
-    url = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
-    assert url == f"{S3_PUBLIC}/{KEY}"
+    stored_key = await S.put_bytes(key=KEY, data=TINY_PNG, content_type="image/png")
+    assert stored_key == KEY
+    assert S.public_url(stored_key) == f"{S3_PUBLIC}/{KEY}"
     assert put_calls[0]["Bucket"] == "unhinted-media"
     assert put_calls[0]["Key"] == KEY
     assert put_calls[0]["Body"] == TINY_PNG
