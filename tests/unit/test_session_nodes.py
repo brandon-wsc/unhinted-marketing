@@ -541,6 +541,28 @@ async def test_grounding_rejects_invented_product_price(
     assert "999" in out["reviewer_feedback"]
 
 
+@pytest.mark.asyncio
+async def test_reviewer_anti_cringe_skips_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _capture_reviewer_llm(monkeypatch)
+    out = await N.reviewer(
+        _base_state(
+            grounding_ok=True,
+            review_attempts=1,
+            draft={
+                "caption": "老細話改少少（因為每次改少少其實即係由頭做過）",
+                "hashtags": ["#OT"],
+                "cta": "",
+            },
+        )
+    )
+    assert calls == []
+    assert out["reviewer_passed"] is False
+    assert out["review_attempts"] == 1
+    assert "explanation" in out["reviewer_feedback"]
+
+
 def test_reviewer_payload_strips_angle_ideas_blueprint() -> None:
     state = _base_state(
         draft={"caption": "重大宣布聽日 10 號。", "hashtags": ["#十號"], "cta": ""},

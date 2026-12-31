@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -127,3 +127,12 @@ def scan_anti_cringe(
             )
 
     return AntiCringeResult(tuple(hits))
+
+
+def anti_cringe_feedback(hits: Sequence[AntiCringeHit]) -> str:
+    """Format deterministic anti-cringe hits into actionable feedback."""
+    details = "；".join(hit.detail for hit in hits)
+    return (
+        f"Copy check failed: {details}。"
+        "刪走套路句式同解畫尾句，停喺笑點就夠。"
+    )

@@ -106,6 +106,34 @@ def _candidate_to_draft(cand: HumorCandidate) -> DraftOut:
     )
 
 
+def _blind_candidate_payload(cand: HumorCandidate) -> dict[str, Any]:
+    return {
+        "device": cand.device,
+        "caption": cand.caption.strip(),
+        "hashtags": list(cand.hashtags),
+        "cta": (cand.cta or "").strip(),
+        "source_signal_ids": list(cand.source_signal_ids),
+    }
+
+
+def _draft_passes_gates(
+    draft: DraftOut,
+    *,
+    company_forbidden: Sequence[str] = (),
+    device: str | None = None,
+) -> bool:
+    draft_dict = {
+        "caption": draft.caption,
+        "hashtags": draft.hashtags,
+        "cta": draft.cta,
+    }
+    voice_res = scan_draft_voice(draft_dict, company_forbidden=company_forbidden)
+    if voice_res.hard_hits:
+        return False
+    cringe_res = scan_anti_cringe(draft_dict, device=device)
+    return cringe_res.passed
+
+
 def cull_humor_candidates(
     batch: HumorCandidatesOut,
     *,
@@ -210,12 +238,15 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
         pool.append(straight)
 
     compress_payload = {
+        "company": payload.get("company") or payload.get("company_context"),
         "user_request": payload.get("user_request"),
         "chosen_angle": payload.get("chosen_angle"),
+        "image_format": payload.get("image_format"),
         "voice_pack": payload.get("voice_pack"),
         "primary_product": payload.get("primary_product"),
+        "signals_trusted": payload.get("signals_trusted"),
         "allowed_signal_ids": payload.get("allowed_signal_ids") or [],
-        "candidates": [c.model_dump() for c in pool],
+        "candidates": [_blind_candidate_payload(c) for c in pool],
     }
 
     if _compress_model_override is not None:
@@ -240,7 +271,22 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
         log_tag="executor_post_compress",
     )
     if selected is not None:
-        return selected
+        straight_caption = (straight.caption or "").strip() if straight else ""
+        check_device = (
+            "deadpan"
+            if all(c.device == "deadpan" for c in surviving_comedy)
+            and selected.caption.strip() != straight_caption
+            else None
+        )
+        if _draft_passes_gates(
+            selected,
+            company_forbidden=forbidden,
+            device=check_device,
+        ):
+            return selected
+        logger.warning(
+            "humor compress output tripped post-compress gate; falling back to clean survivor"
+        )
     return _candidate_to_draft(surviving_comedy[0])
 
 
