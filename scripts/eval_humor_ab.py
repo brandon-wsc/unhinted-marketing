@@ -206,6 +206,7 @@ async def _score_arm(
     *,
     brief: str,
     skip_judge: bool,
+    device: str | None = None,
 ) -> dict[str, Any]:
     if draft is None:
         return {
@@ -223,7 +224,7 @@ async def _score_arm(
         "cta": draft.cta,
     }
     voice_res = scan_draft_voice(draft_dict)
-    cringe_res = scan_anti_cringe(draft_dict)
+    cringe_res = scan_anti_cringe(draft_dict, device=device)
     judge_payload = None
     if not skip_judge:
         judged = await judge_draft(
@@ -257,8 +258,21 @@ async def run_ab_case(
     with EH.capture_humor_traces() as traces:
         harness_draft = await EH.run_humor_draft_pipeline(prompt)
 
-    single_arm = await _score_arm(single_draft, brief=brief, skip_judge=skip_judge)
-    harness_arm = await _score_arm(harness_draft, brief=brief, skip_judge=skip_judge)
+    trace_obj = traces[-1] if traces else None
+    is_notice = EH._is_explicit_no_joke_request(case["payload"])
+    single_device = "straight" if is_notice else None
+    harness_device = (
+        trace_obj.selected_device
+        if trace_obj and trace_obj.selected_device
+        else single_device
+    )
+
+    single_arm = await _score_arm(
+        single_draft, brief=brief, skip_judge=skip_judge, device=single_device
+    )
+    harness_arm = await _score_arm(
+        harness_draft, brief=brief, skip_judge=skip_judge, device=harness_device
+    )
 
     pairwise_winner: str | None = None
     pairwise_reason = ""

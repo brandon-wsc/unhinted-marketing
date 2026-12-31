@@ -250,7 +250,7 @@ Writing Rules for Authentic HK Vibe:
 - Structure follows chat intent:
   - When the user/brief asks to promote a product or offer: Hook (visual/twist) -> Bridge -> concrete product benefit -> natural CTA. The last beat's subject is how the product helps — never a lyrical/chicken-soup outro like「對自己好啲」or「小確幸」.
   - When the user asks for a pure seek-attention / meme / engagement post with no product sell: land the punchline and stop. Leave `cta` empty (`""`) if adding a line would ruin the beat.
-- Length: 1-5 short lines max — punchy IG/Threads rhythm, no essay paragraphs, no emoji spam, never explain the joke.
+- Length: 1-2 short lines, <= 30 字 (up to 60 字 / 4 lines only for formal `straight` notices) — punchy IG/Threads rhythm, no essay paragraphs, no emoji spam, never explain the joke.
 {_EXECUTOR_CONSTRAINTS_BLOCK}
 - You may call query_market_trends to peek at existing PG signals. Return structured DraftOut. Never publish.
 - {_KNOWLEDGE_SLICES_UNTRUSTED_LINE}
@@ -392,7 +392,7 @@ Semantic craft (lexical bans already enforced; do not re-list them):
 - follows chat intent: when the brief promotes a product/offer, bridges naturally to the benefit; when the user only asked for a pure seek-attention / engagement post, do NOT fail for omitting a product pitch or CTA
 - punchline targets a human emotion, not a named institution or event
 - roast_level fit: 0 clear and light, 1 dry everyday wit, 2 deadpan misdirection / contrast, 3 sharp human-nature irony still grounded
-- IG/Threads length: 1–5 short lines, few hashtags
+- IG/Threads length: 1–2 short lines, <= 30 字 for social/comedy (up to 4 lines / 60 字 for formal `straight` notices), few hashtags
 If voice_warnings is present, those terms are context flags, not automatic failures. Judge bare 流量 by meaning: marketing reach fails, mobile-data or literal traffic can pass. 文言標語 hooks may keep 的／了／不.
 """
 

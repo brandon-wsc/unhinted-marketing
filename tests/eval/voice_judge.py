@@ -44,7 +44,7 @@ Dimensions (0–5 integers):
     「即刻令你愛上返工」「對自己好啲獎勵下自己」), uses forced quotation-mark puns
     and hype-man slogans (「唔好『飲』恨」「真・職場贏家」「今日你『醒』咗未呀 😎💪🔥」),
     or cracks jokes on a formal/serious customer notice.
-  * Penalize verbose 3-act skits (> 30 words for social/comedy), staged A/B symmetry,
+  * Penalize verbose 3-act skits (> 45 words or 4+ lines for social/comedy), staged A/B symmetry,
     dramatic `……` pauses, or whimsical metaphors that lose the product connection —
     those cap wit at 3 at most.
   * Score 3 if it is passable/decent HK copy (or a clean serious notice) but not sharp.

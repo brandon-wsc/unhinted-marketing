@@ -362,19 +362,37 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
                 cta=straight_out.cta,
                 source_signal_ids=list(straight_out.source_signal_ids),
             )
-            _record_humor_trace(
-                HumorPipelineTrace(
-                    roast_level=roast_level,
-                    devices=("straight",),
-                    generated_devices=("straight",),
-                    skipped_devices=(),
-                    culled=(),
-                    surviving_comedy=(),
-                    outcome="straight_skip",
-                    selected_device="straight",
+            straight_draft = _candidate_to_draft(straight_cand)
+            if _draft_passes_gates(
+                straight_draft,
+                company_forbidden=forbidden,
+                device="straight",
+            ):
+                _record_humor_trace(
+                    HumorPipelineTrace(
+                        roast_level=roast_level,
+                        devices=("straight",),
+                        generated_devices=("straight",),
+                        skipped_devices=(),
+                        culled=(),
+                        surviving_comedy=(),
+                        outcome="straight_skip",
+                        selected_device="straight",
+                    )
                 )
+                return straight_draft
+        _record_humor_trace(
+            HumorPipelineTrace(
+                roast_level=roast_level,
+                devices=("straight",),
+                generated_devices=(),
+                skipped_devices=(),
+                culled=(),
+                surviving_comedy=(),
+                outcome="single_pass_fallback",
+                selected_device=None,
             )
-            return _candidate_to_draft(straight_cand)
+        )
         return await _run_single_pass_executor(user_prompt)
 
     devices = devices_for_roast_level(roast_level)
