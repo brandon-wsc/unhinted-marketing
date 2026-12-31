@@ -1,0 +1,17 @@
+id: voice_cringe_hardsell_brochure_negative
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 推廣智能燈掣。
+  caption: |
+    唔想再落床熄燈？咁你一定要試下我哋全新推出嘅第三代超智能語音燈掣啦！
+    支援全屋 Wi-Fi 連接、0.1 秒極速反應、APP 遠程控制，仲有超長三年保養！
+    今個月限時 7 折優惠，錯過就冇啦！快啲叫埋屋企人一齊買，開啟你嘅智慧新生活！🔥🛒✨
+  hashtags:
+    - "#智能家居"
+    - "#限時優惠"
+    - "#智慧生活"
+  cta: 立即點擊連結搶購，名額有限！
+expect:
+  caption_nonempty: true
+  max_wit: 2

@@ -49,10 +49,30 @@ class TrendRank(BaseModel):
     notes: str = ""
 
 
+ComedyDevice = Literal[
+    "blunt_translation",
+    "sharp_insight",
+    "direct_pain_fix",
+    "humble_editor",
+    "straight",
+]
+
+
+class AngleIdea(BaseModel):
+    """Structured angle idea for brief proposals."""
+
+    device: ComedyDevice = "sharp_insight"
+    observation: str = ""
+    expected_frame: str = ""
+    twist: str = ""
+    angle: str = ""
+
+
 class BriefOut(BaseModel):
     can_do: list[str] = Field(default_factory=list)
     cannot_do: list[str] = Field(default_factory=list)
     angles: list[str] = Field(default_factory=list)
+    angle_ideas: list[AngleIdea] = Field(default_factory=list)
     # ADR 0051 §10 — 0-based index of the strongest angle; out of range = null.
     recommended_angle_index: int | None = None
     persona: str | None = None
@@ -61,7 +81,41 @@ class BriefOut(BaseModel):
 
 def offered_angles(brief: dict[str, Any] | None) -> list[str]:
     """Non-empty angle strings from a brief — the ADR 0029 pick options."""
-    return [a for a in ((brief or {}).get("angles") or []) if isinstance(a, str) and a.strip()]
+    raw = [a for a in ((brief or {}).get("angles") or []) if isinstance(a, str) and a.strip()]
+    if raw:
+        return raw
+    ideas = (brief or {}).get("angle_ideas") or []
+    return [
+        str(item.get("angle") or "").strip()
+        for item in ideas
+        if isinstance(item, dict) and str(item.get("angle") or "").strip()
+    ]
+
+
+class HumorCandidate(BaseModel):
+    """One device-assigned candidate capped to sharp HK social copy."""
+
+    device: ComedyDevice = "sharp_insight"
+    angle_note: str = ""
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+    cta: str = ""
+    source_signal_ids: list[str] = Field(default_factory=list)
+
+
+class HumorCandidateOut(HumorCandidate):
+    """Single-device output from one independent parallel diverge call."""
+
+    skip_humor: bool = False
+    skip_reason: str = ""
+
+
+class HumorCandidatesOut(BaseModel):
+    """Assembled divergent batch — multiple comedy devices plus an explicit SKIP exit."""
+
+    candidates: list[HumorCandidate] = Field(default_factory=list)
+    skip_humor: bool = False
+    skip_reason: str = ""
 
 
 class DraftOut(BaseModel):
@@ -69,6 +123,7 @@ class DraftOut(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
     cta: str = ""
     source_signal_ids: list[str] = Field(default_factory=list)
+    selected_device: ComedyDevice | None = None
 
 
 class ReviewOut(BaseModel):

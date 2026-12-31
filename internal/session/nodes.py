@@ -33,6 +33,7 @@ from internal.memory.repos import (
 )
 from internal.session import agent as SA
 from internal.session import prompts
+from internal.session.anti_cringe import anti_cringe_feedback, scan_anti_cringe
 from internal.session.context import short_db
 from internal.session.events import session_event_bus
 from internal.session.image_format import (
@@ -726,6 +727,12 @@ async def _load_active_safety_incidents() -> list[dict[str, str]]:
     ]
 
 
+def _blind_review_brief(brief: Any) -> dict[str, Any]:
+    review_brief = dict(brief or {})
+    review_brief.pop("angle_ideas", None)
+    return review_brief
+
+
 def _reviewer_payload(
     state: SessionState,
     pack: dict[str, Any],
@@ -736,7 +743,7 @@ def _reviewer_payload(
     review_pack.pop("forbidden_phrases", None)
     payload: dict[str, Any] = {
         "draft": state.get("draft") or {},
-        "brief": state.get("brief") or {},
+        "brief": _blind_review_brief(state.get("brief")),
         "company": _slim_company(state),
         "voice_pack": review_pack,
         "primary_product": state.get("primary_product"),
@@ -764,14 +771,26 @@ async def reviewer(state: SessionState) -> dict[str, Any]:
         }
 
     pack = _voice_pack(state)
+    draft = state.get("draft") or {}
     voice = scan_draft_voice(
-        state.get("draft") or {},
+        draft,
         company_forbidden=pack.get("forbidden_phrases") or [],
     )
     if voice.hard_hits:
         return {
             "reviewer_passed": False,
             "reviewer_feedback": voice_lint_feedback(voice.hard_hits),
+            "review_attempts": attempts,
+        }
+
+    cringe = scan_anti_cringe(draft)
+    hard_cringe = [
+        h for h in cringe.hits if h.kind in ("cringe_phrase", "explain_joke")
+    ]
+    if hard_cringe:
+        return {
+            "reviewer_passed": False,
+            "reviewer_feedback": anti_cringe_feedback(hard_cringe),
             "review_attempts": attempts,
         }
 

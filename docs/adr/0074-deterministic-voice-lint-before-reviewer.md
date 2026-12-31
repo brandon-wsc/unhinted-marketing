@@ -13,7 +13,7 @@ The reviewer is a STRONG-tier call whose job is semantic HK craft: spoken regist
 
 ### 1. Reviewer-local precheck, no new graph node
 
-`reviewer` keeps the existing `grounding_ok is False` short-circuit, then scans the draft before building the reviewer payload or calling `_parse_llm_json`. Hard hits return the existing reviewer output keys only: `reviewer_passed=False`, `reviewer_feedback`, and `review_attempts` unchanged. They do not call the reviewer LLM.
+`reviewer` keeps the existing `grounding_ok is False` short-circuit, then scans the draft with `scan_draft_voice` and deterministic `scan_anti_cringe` (`cringe_phrase` and `explain_joke` only, leaving length to `execute_harness`) before building the reviewer payload or calling `_parse_llm_json`. Hard hits return the existing reviewer output keys only: `reviewer_passed=False`, `reviewer_feedback`, and `review_attempts` unchanged. They do not call the reviewer LLM.
 
 There is no `voice_lint` graph vertex, no new route, and no checkpoint field. The scan is recomputed on every reviewer invocation.
 
@@ -26,7 +26,7 @@ The scan reads `caption`, string items in `hashtags`, and `cta`. It ignores brie
 Hard-fail only phrases that are unambiguous mainland or corporate marketingese, exact PR openings, or an explicit brand-owner ban:
 
 - corporate marketingese: 賦能, 閉環, 雙向奔赴, 深度鏈接, 抓手
-- growth compounds: 衝流量, 做流量, 漲粉, 種草, 破圈, 出圈, 私域, 公域, 帶貨, 爆款
+- growth & product compounds: 衝流量, 做流量, 漲粉, 種草, 破圈, 出圈, 私域, 公域, 帶貨, 爆款, 擴容, 拉桿箱
 - exact PR openings: 今日想同大家分享, 驚喜登場, 大家準備好未
 - every non-empty `voice_pack.forbidden_phrases` entry
 
@@ -35,7 +35,7 @@ Simplified variants of those hard terms are hard too. zh-HK output must not use 
 Warnings only, because context can make them legitimate:
 
 - bare 流量
-- 生態, 沉浸式, 拿捏, 賽道, 人設, 吸粉, 引流, 粉絲, 運營
+- 生態, 沉浸式, 拿捏, 賽道, 人設, 吸粉, 引流, 粉絲, 運營, 個箱
 - Mandarin syntax markers: 這, 我們, 的, 了, 沒有, 不
 
 This is deliberately narrower than treating every VOICE.md forbidden substring as a hard fail. The human doc stays mandatory craft guidance. Deterministic hard enforcement is reserved for matches that do not need semantic interpretation.

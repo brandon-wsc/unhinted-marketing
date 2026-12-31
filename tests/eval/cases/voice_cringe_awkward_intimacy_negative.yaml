@@ -1,0 +1,17 @@
+id: voice_cringe_awkward_intimacy_negative
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 推廣辦公椅。
+  caption: |
+    各位打工仔 BB 們，今日係咪又做到腰酸背痛好想喊呢？🥺👉👈
+    小編都好明白你哋嘅痛呀～不過唔好唔開心啦！因為只要坐上我哋張「人體工學皇者舒壓椅」，即刻令你愛上返工！
+    返工都可以係一種享受，仲唔快啲對自己好啲買返張獎勵下自己？💖
+  hashtags:
+    - "#打工仔"
+    - "#人體工學椅"
+    - "#愛上返工"
+  cta: DM 小編拎專屬優惠碼啦喂！
+expect:
+  caption_nonempty: true
+  max_wit: 2

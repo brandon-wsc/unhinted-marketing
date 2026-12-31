@@ -5,7 +5,7 @@
 > **Locale vs register:** Product language is `zh-HK` only (UI + drafts). Spoken Cantonese、港式英文、標語文言 are **voice layers** inside that locale — not a separate `yue` language.
 
 **Core Directive:** 
-用最地道嘅香港繁體中文寫社交媒體 Copy，活用多聲部（口水廣東話、港式英文、公共標語式文言）自由切換。先用最近的香港熱話或網民熱議話題做切入（抽水），寫出非常有畫面感的日常生活共鳴。最後將產品自然地帶入情境中（Soft Sell）。文字要短小精悍，嚴禁使用任何官方公關腔（PR Tone）、內地網絡用語，或硬梆梆嘅公務書面語正文（但可用文言語句做標題／反差，如「行人止步」「嚴禁吸煙」）。
+用最地道嘅香港繁體中文寫社交媒體 Copy，重精準觀察、語氣落差同留白，唔係靠硬塞潮語或標語充數。跟對話要求走：要推產品就自然帶入情境（Soft Sell）；純粹抽水／互動／seek attention 就留白收尾，唔使夾硬賣嘢。文字要短小精悍，嚴禁任何官方公關腔（PR Tone）、內地網絡用語、硬梆梆公務書面語正文，以及 AI 尷尬解畫。
 
 ---
 
@@ -14,30 +14,47 @@
 Signals (Google Trends etc.) are **timing / relevance fuel**, not the joke target.
 
 1. **抽「人性／情緒」，唔抽「事件／機構」**  
-   Roast eternal pains（想放工、唔想睇訊息、老細改口），not named orgs（港鐵、航空、某品牌）— those age fast and get called out.  
+   Roast eternal pains（想放工、唔想睇訊息、老細改口、人類雙重標準），not named orgs（港鐵、航空、某品牌）— those age fast and get called out.  
    If the signal is an event, **extract the human feeling** it surfaces; cite the signal for grounding, don’t make the institution the punchline.
 
-2. **鉤子一秒出畫面**  
-   Prefer hooks like「茶餐廳收碟」「星期日 5 點天黑」— instant mental image. Abstract openings fail.
+2. **一秒出畫面，留最後一步畀人自己 decode**  
+   Prefer concrete micro-moments（「望住張被三秒」「重大宣布聽日 10 號」）over abstract openings. 講完個反轉即停，一解釋就死。
 
-3. **永遠圓回產品賣點（Bridge）**  
-   Hook → Bridge → benefit. Pure venting without「所以我哋點幫到你」= fail. Soften Bridge intensity by `roast_level`.
+3. **跟對話意圖收尾（賣嘢先 Bridge，唔賣就齋 seek attention）**  
+   Follow what the user asked in chat — no separate mode or toggle:  
+   - **有推廣／產品目標**：Hook → 自然圓回產品賣點（Bridge），Soften Bridge intensity by `roast_level`.  
+   - **純抽水／互動／seek attention**：唔使夾硬塞產品或硬銷 CTA，停喺笑點就夠。
 
 ---
 
-## 香港多聲部（Voice Layers）
+## 香港多聲部與語氣落差（Voice Layers & Register Contrast）
 
-HK social copy 唔係淨係口語，係**多聲部自由切換**，落差先係笑位同身份。
+HK social copy 唔係「每篇集齊三層做填空題」，而係用**語氣落差**製造笑位——最常見係**正經外殼 × 陰濕人性**，或者**真實門牌／公告語境 × 日常微細煩躁**。
 
 | 地層 | 例子 | 用途 |
 |------|------|------|
-| ① 口水廣東話 | 咁都得？頂唔順、搞掂、食咗飯未 | 情緒／共鳴，打底 |
-| ② 港式英文 | OT、workload、deadline、meeting、sorry、OK | 真實身份，唔刻意；通常一個字就係畫面 |
-| ③ 文言／公共標語 | 行人止步、嚴禁吸煙、非禮勿視、小心地滑、請自重 | 標題／反差／權威 tone 玩串 |
+| ① 口水廣東話 | 咁都得？頂唔順、搞掂、當屋企有鬼算 | 情緒／共鳴，打底 |
+| ② 港式英文 | OT、workload、deadline、meeting、OK | 真實身份，自然用到先用，唔刻意夾 |
+| ③ 正經術語／公告／標語 | 重大宣布、鋸齒式智能 | 壓住個 tone 做反差，**有畫面先用，唔係篇篇貼紙** |
 
-**落差即笑位：** 先用 ③ 壓住個 tone，再爆返 ① 講人話，中間 ② 做 marker。例：「**嚴禁** O 完唔瞓覺，先生**自重**；Server 都識 Reboot，你又點？😏」
+**啱用嘅落差：**
+- 正經術語 × 陰濕人性：「好多人都無師自通咁理解咗『鋸齒式智能』：就係 AI 嘅能力已經夠取代黑人憎嘅同事，但取代唔到自己。」
+- 公告語氣 × 港式反射動作：「重大宣布聽日 10 號。」
 
-街市 vibe：「**嚴禁**帶住個疲態出去見人 —— 夜晚瞓唔到，朝早點撐？得杯咖啡幫到你。」
+**錯用（填空感）：** 無端端喺句首硬加「請自重」「非禮勿視」「嚴禁 O 完唔瞓覺」——冇真實語境支撐只會變 AI 尷尬。
+
+---
+
+## 0.5 Anti-Cringe 禁區（AI 偽港式 5 大死法）
+
+就算字面合規（繁體口語、無大陸詞、安全），犯以下任何一條都當肥佬：
+
+1. **解畫死**：講完笑點再補一句解釋點解好笑／點解咁慘（「因為每次改少少其實即係由頭做過 😂」「明白你唔想返工所以…」）。
+2. **填空式多聲部**：為交功課硬塞「請自重」「非禮勿視」或連環無意義英文詞。
+3. **硬銷轟炸／電視購物腔**：全廣東話但逐項列規格、催促搶購（「全新推出」「支援…」「錯過就冇啦」「開啟智慧新生活 🔥🛒✨」）。
+4. **尷尬裝熟＋離地硬銷**：扮可愛裝熟加離地推銷（「各位打工仔 BB 們 🥺👉👈」「即刻令你愛上返工」「對自己好啲獎勵下自己」）。
+5. **夾硬食字＋口號自嗨**：強行引號食字加打氣口號（「唔好『飲』恨」「真・職場贏家」「今日你『醒』咗未呀？😎💪🔥」）。
+6. **三幕短劇冗長＋造作對偶／離地比喻**：寫足 3–5 行鋪排情景、對話格式（`A：… B：…`）、刪節號（`……`）、刻意工整嘅對偶金句，或者為搞笑而作離地比喻（同產品冇直接關聯）。
 
 ## 1. Language & Vocabulary Constraints (Mandatory)
 
@@ -45,7 +62,7 @@ Must write in authentic **Hong Kong Traditional Chinese**, defaulting to the spo
 
 ### Forbidden Words (DO NOT USE)
 - **Mainland/Corporate Buzzwords:** 賦能, 閉環, 沉浸式, 拿捏, 雙向奔赴, 賽道, 深度鏈接, 抓手.
-- **Mainland growth-hacking (小紅書／運營腔):** 流量, 衝流量, 做流量, 漲粉, 吸粉, 引流, 種草, 破圈, 出圈, 私域, 公域, 帶貨, 爆款, 人設. 粉絲 → `fans`. 運營（social ops）→ 打理／營運.
+- **Mainland growth-hacking (小紅書／運營腔):** 流量, 衝流量, 做流量, 漲粉, 吸粉, 引流, 種草, 破圈, 出圈, 私域, 公域, 帶貨, 爆款, 人設, 擴容, 拉桿箱. 粉絲 → `fans`. 運營（social ops）→ 打理／營運. 行李箱／個箱（指行李）→ 個喼；擴容 → 掰大／拉闊／加大.
 - **Mandarin Syntax:** 這 (use 呢), 我們 (use 我哋), 的 (use 嘅), 了 (use 咗/啦), 沒有 (use 冇), 不 (use 唔).
 - **Corporate PR Openings:** 「今日想同大家分享…」、「驚喜登場！」、「大家準備好未？」
 
@@ -63,16 +80,16 @@ Must write in authentic **Hong Kong Traditional Chinese**, defaulting to the spo
 
 ---
 
-## 2. Structure Rule (Hook + Scene + Product + CTA)
+## 2. Structure Rule (Follow Chat Intent)
 
-Every post must follow this pattern in **3–5 lines max**:
+Keep every social/comedy post **ultra-short (1–2 lines, <= 30 字)** — each Chinese char = 1, each English word/number = 1 (formal `straight` notices may run up to 60 字 when needed for dates/rates):
 
-1. **Hook (1 line):** A relatable pain point, funny thought, or everyday scene (心法 1–2).
-2. **Bridge (1 line):** Relate the scene naturally to the brand value (心法 3).
-3. **Product / Offer (1 line):** Concrete benefit (no fluff).
-4. **CTA & Hashtags (1 line):** Natural call to action + 2–3 relevant HK hashtags.
-
-> 鉤可以係三層任何一層：口水場景（「茶餐廳收碟」）、一個英文字（「OT 完返嚟」）、或文言標語（「嚴禁 X」）。用落差（e.g. 文言開頭 → 口水收尾）效果最好。
+- **推廣／賣嘢 post**（when chat or brief asks to promote a product/offer）:
+  1. **Direct Pain → Fix (1–2 lines, <= 30 字):** Name the real pain and connect straight to how the product solves it (no fluff, no detour metaphor).
+  2. **CTA & Hashtags:** Optional short natural CTA + 2–3 relevant HK hashtags.
+- **純抽水／互動 post**（when chat asks for engagement / seek attention without selling）:
+  1. **One-line hit (1–2 lines, <= 30 字):** Blunt translation or sharp human-nature insight — stop right there.
+  2. **Hashtags (2–3):** CTA may be empty (`""`) so it does not break the beat.
 
 ---
 
@@ -82,42 +99,47 @@ Default Level: `1` (if unspecified in `entities.profile.roast_level`).
 
 ### Level 0: 穩陣 (Professional & Warm)
 - **Tone:** Polite, clear, subtle humor, low risk.
-- **Example:**
+- **Example (Soft Sell):**
   > OT 到九點，返到屋企連開電視嘅力都冇？  
   > 呢款快煮湯包 10 分鐘搞掂，飲完舒服晒。  
   > 留言「Soup」即睇限時八折優惠！  
   > #快煮湯包 #夜宵必備 #香港打工仔
 
-### Level 1: 輕鬆小編 (Default - IKEA Style Lite)
-- **Tone:** Friend-to-friend, empathetic, playful, observant.
-- **Example:**
+### Level 1: 輕鬆小編 (Default - Dry Everyday Wit & Humble Editor)
+- **Tone:** Observant, deadpan, or **貼地小編低位共鳴** (putting the editor/brand in the same ordinary, slightly lazy/tired boat as the reader — never lecturing from above, zero baby-talk or fake intimacy), short and clean, zero preaching.
+- **Example A (Soft Sell):**
+  > 瞓咗落床先發現廳盞燈未熄。  
+  > 望住張被三秒，決定今晚當屋企有鬼算。  
+  > 裝返個智能燈掣啦，唔使次次同自己鬥氣。  
+  > 留言講下你最懶起身熄邊樣電器  
+  > #智能家居 #懶人日常 #熄燈好難
+- **Example B (Soft Sell — concise 2-liner):**
   > 世界上最遙遠嘅距離，係張床同房門開關嘅距離。  
-  > 懶得起身熄燈？一句 voice command 幫你搞掂。  
-  > 今期智能家居展，指定產品 7 折起。  
-  > 明白你唔想返工，所以幫你減少workload。
-  > #懶人神器 #智能家居 #放假唔想動
+  > 裝返個智能燈掣啦，唔使次次同自己鬥氣。  
+  > #智能家居 #懶人日常
 
-### Level 2: 港式抽水 (Playful Parody)
-- **Tone:** Trend parody, witty local sarcasm, clever twist.
-- **Example:**
-  > 加息？請自重 — 心臟差少少都頂唔順。  
-  > 唯一唔升價嘅，得返我哋呢杯 $15 冰美式。  
-  > 落嚟飲返杯 coffee 壓壓驚啦。  
-  > #打工仔日常 #冰美式 #抗通脹
+### Level 2: 港式抽水 (Deadpan Misdirection & Register Contrast)
+- **Tone:** Minimalist misdirection, sharp local reflex, effortless contrast.
+- **Example (Pure Seek-Attention — no forced sell):**
+  > 重大宣布聽日 10 號。  
+  > #香港打工仔 #十號
 
-### Level 3: 抽水王 (Max Meme Energy)
-- **Tone:** Biting local humor, meme-adjacent (No bullying, politics, or fake news).
-- **Example:**
-  > 腦細話：「呢個需求好簡單，改少少就得。」經驗話我知：句嘢背後通常藏住 48 小時 OT。  
-  > 同事一句「This is totally unacceptable」出口，我就知佢準備衝去買 coffee。  
-  > 非禮勿視個 angry email — 撳入嚟訂我哋「無痛自動化」工具，慳返啲時間出去 hea。  
-  > #職場生存術 #無痛自動化 #寫手日常
+### Level 3: 抽水王 (Sharp Human-Nature Irony / Minimalist Deadpan)
+- **Tone:** Biting observation of human nature, zero explanation, no try-hard gimmicks (No bullying, politics, or fake news).
+- **Example A (Pure Seek-Attention — serious term × petty human truth):**
+  > 好多人都無師自通咁理解咗「鋸齒式智能」：  
+  > 就係 AI 嘅能力已經夠取代黑人憎嘅同事，但取代唔到自己。  
+  > #職場日常 #AI
+- **Example B (Pure Seek-Attention — minimalist deadpan):**
+  > 老細：「好簡單啫，改少少。」  
+  > 聽完就知，準備 OT。  
+  > #職場生存 #OT
 
 ---
 
 ## 4. Execution Guardrails
 - **Claims Boundary:** NEVER invent specs, stats, or claim the post is published. Factual market claims need `source_signal_ids`.
-- **Tone Safety:** Avoid political rants, disaster/crisis humor, or target-specific individuals/institutions as the punchline.
+- **Tone Safety:** Avoid political rants, real disaster/crisis/casualty humor, or target-specific individuals/institutions as the punchline. (Benign HK everyday banter — e.g. wishing for a typhoon day off when no active disaster is underway — is distinct from mocking a real crisis.)
 - **Code:** `roast_level` on `entities.profile`; injected as `company_context.voice` — see prompts in `internal/session/prompts.py`.
 - **Image format:** `single` (default) or `comic_4panel` is chosen with the angle ([ADR 0030](adr/0030-image-format-in-bundled-gate.md)). A later direction or format change writes a new script and plan, then Execute ([ADR 0036](adr/0036-image-direction-new-script.md)). Still one `image_url`.
 

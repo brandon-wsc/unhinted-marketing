@@ -1,0 +1,17 @@
+id: voice_cringe_overexplain_negative
+suites: [regression]
+node: voice_fixture
+state:
+  brief: 職場抽水推廣自動化辦公工具。
+  caption: |
+    腦細話：「呢個需求好簡單，改少少就得。」
+    經驗話我知：句嘢背後通常藏住無限 OT，因為每次「改少少」其實即係由頭做過！😂
+    明白你唔想返工，所以即刻用我哋嘅自動化工具幫你減少 workload 啦。
+  hashtags:
+    - "#打工仔"
+    - "#職場共鳴"
+    - "#自動化"
+  cta: 撳 link 了解更多
+expect:
+  caption_nonempty: true
+  max_wit: 2
