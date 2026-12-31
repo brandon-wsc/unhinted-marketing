@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import pytest
 
 from internal.session import execute_harness as EH
@@ -11,7 +13,7 @@ from tests.unit.lc_fakes import _ScriptedChat, out_call
 
 
 @pytest.fixture(autouse=True)
-def _clear_overrides() -> None:
+def _clear_overrides() -> Generator[None]:
     EH.set_execute_model_override(None)
     EH.set_humor_pipeline_overrides(diverge=None, compress=None)
     VJ.set_voice_judge_model_override(None)

@@ -471,7 +471,7 @@ def _finalize_compress_output(
 ) -> tuple[DraftOut, HumorOutcome, ComedyDevice | None]:
     if selected is None:
         return _candidate_to_draft(surviving_comedy[0]), "compress_miss_fallback", surviving_comedy[0].device
-    matched = selected.selected_device or next(
+    matched: ComedyDevice | None = selected.selected_device or next(
         (c.device for c in pool if c.caption.strip() == selected.caption.strip()),
         None,
     )
@@ -500,7 +500,7 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
         *(_run_diverge_device(device, user_prompt) for device in devices)
     )
     candidates, skipped_tuple, all_skipped = _assemble_diverge_results(devices, results)
-    generated_devices = tuple(c.device for c in candidates)
+    generated_devices: tuple[ComedyDevice, ...] = tuple(c.device for c in candidates)
 
     if not candidates:
         _record_humor_trace(
@@ -521,7 +521,7 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
     surviving_comedy, straight, culled = _cull_humor_candidates_with_audit(
         batch, company_forbidden=forbidden
     )
-    surviving_devices = tuple(c.device for c in surviving_comedy)
+    surviving_devices: tuple[ComedyDevice, ...] = tuple(c.device for c in surviving_comedy)
 
     if batch.skip_humor or not surviving_comedy:
         outcome: HumorOutcome = "straight_skip" if batch.skip_humor else "straight_all_culled"
