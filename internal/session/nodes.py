@@ -446,21 +446,34 @@ def _session_agent_ids(state: SessionState) -> tuple[uuid.UUID | None, uuid.UUID
 
 def _session_agent_payload(state: SessionState, user: str) -> str:
     pack = _voice_pack(state)
+    research = state.get("research") or {}
     payload: dict[str, Any] = {
         "latest": user,
         "thread_summary": _thread_summary(state),
         "mode": state.get("mode", MODE_CHAT),
+        "company": _slim_company(state),
         "has_draft": bool((state.get("draft") or {}).get("caption")),
         "research_rule_pass": bool(state.get("research_rule_pass")),
         "research_signals": (state.get("research_signals") or [])[:8],
+        "ranked_signals": _ranked_signals(state)[:8],
+        "allowed_signal_ids": list(state.get("source_signal_ids") or []),
         "signals_trusted": _signals_trusted(state),
+        "entity_surface": str(research.get("entity_surface") or "").strip(),
+        "need_facts": bool(research.get("need_facts")),
         "voice_pack": {
             "roast_level": pack.get("roast_level"),
+            "roast_level_label": pack.get("roast_level_label"),
             "locale": pack.get("locale"),
+            "tone_notes": pack.get("tone_notes"),
+            "forbidden_phrases": pack.get("forbidden_phrases") or [],
+            "exemplar_captions": pack.get("exemplar_captions") or [],
         },
+        "active_persona": state.get("active_persona"),
         "product_clarify": bool(state.get("product_clarify")),
         "product_candidates": (state.get("product_candidates") or [])[:3],
         "primary_product": state.get("primary_product"),
+        "related_products": (state.get("related_products") or [])[:2],
+        "brief": state.get("brief") or {},
         "offered_angles": offered_angles(state.get("brief")),
         "chosen_angle": state.get("chosen_angle"),
         "angle_feedback": state.get("angle_feedback"),
@@ -468,6 +481,7 @@ def _session_agent_payload(state: SessionState, user: str) -> str:
         "reviewer_feedback": state.get("reviewer_feedback"),
         "review_attempts": int(state.get("review_attempts") or 0),
         "need_image": bool(state.get("need_image")),
+        "image_format": recommended_image_format(state),
         "image_plan": state.get("image_plan"),
         "attachments": _chat_attachment_digests(state),
     }
@@ -477,7 +491,6 @@ def _session_agent_payload(state: SessionState, user: str) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 def _draft_in_payload(state: SessionState, user: str) -> dict[str, Any]:
-    """Context payload for the agent's draft tools (propose/draft/revise)."""
     return {
         "user_request": user,
         "company_id": state.get("company_id"),
@@ -493,7 +506,6 @@ def _draft_in_payload(state: SessionState, user: str) -> dict[str, Any]:
         "image_format": recommended_image_format(state),
         "chosen_image_format": state.get("chosen_image_format"),
         "current_image_format": state.get("image_format"),
-        # draft_post / revise_draft context (post-park or revise turns).
         "draft": state.get("draft") or {},
         "ranked_signals": _ranked_signals(state)[:20],
         "active_persona": state.get("active_persona"),
@@ -529,7 +541,6 @@ def _research_in_payload(state: SessionState, user: str) -> dict[str, Any]:
 
 @agent_progress("session_agent")
 async def session_agent(state: SessionState) -> dict[str, Any]:
-    """ADR 0062 main agent — replies directly, researches inline, or hands off."""
     user = _last_user_text(state)
     chinese = any("\u4e00" <= c <= "\u9fff" for c in user)
     company_id, user_id = _session_agent_ids(state)
