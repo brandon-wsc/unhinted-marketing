@@ -1,9 +1,7 @@
-# pyright: reportArgumentType=false, reportInvalidTypeForm=false, reportOptionalSubscript=false, reportReturnType=false
-"""ADR 0062 / 0080 session_agent vertex + hybrid primitive tools — mocked LLM, no Postgres."""
-
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -17,7 +15,7 @@ from tests.unit.lc_fakes import _ScriptedChat
 
 
 @pytest.fixture(autouse=True)
-def _clear_agent_model_override() -> None:
+def _clear_agent_model_override() -> Iterator[None]:
     SA.set_agent_model_override(None)
     yield
     SA.set_agent_model_override(None)
@@ -130,7 +128,6 @@ async def test_submit_angles_refuses_when_brief_summary_already_ready() -> None:
 
 @pytest.mark.asyncio
 async def test_agent_save_draft_routes_to_grounding(monkeypatch) -> None:
-    """Angle picked -> save_draft writes the draft; node routes to grounding."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     SA.set_agent_model_override(
         _scripted(
@@ -155,7 +152,6 @@ async def test_agent_save_draft_routes_to_grounding(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_save_draft_gate_rejects_bloat_then_accepts_react_retry(monkeypatch) -> None:
-    """Caption >30 words is rejected so the agent tightens via ReAct."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     long_caption = "呢句超過三十字嘅測試文案應該要被擋低再叫個模型收緊佢先至可以過關架嘛仲有好多多餘字眼"
     short_caption = "OT 到收工，開一罐頂住先"
@@ -180,7 +176,6 @@ async def test_save_draft_gate_rejects_bloat_then_accepts_react_retry(monkeypatc
 
 @pytest.mark.asyncio
 async def test_save_draft_gate_caps_retries() -> None:
-    """After MAX_DRAFT_GATE_RETRIES rejections, the next attempt commits."""
     deps = SA.SessionAgentDeps(
         draft_in={"brief": {"summary": "s"}, "voice_pack": {"roast_level": 2}}
     )
@@ -198,7 +193,6 @@ async def test_save_draft_gate_caps_retries() -> None:
 
 @pytest.mark.asyncio
 async def test_agent_continuation_reply_persists_when_parked(monkeypatch) -> None:
-    """ADR 0077: agent_next set still persists a non-empty reply."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     SA.set_agent_model_override(_scripted(_plan_call(), "整緊個圖 plan…"))
     out = await N.session_agent(
@@ -210,7 +204,6 @@ async def test_agent_continuation_reply_persists_when_parked(monkeypatch) -> Non
 
 @pytest.mark.asyncio
 async def test_agent_revise_via_save_draft_routes_to_grounding(monkeypatch) -> None:
-    """User edit -> save_draft rewrites existing draft and routes to grounding."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     SA.set_agent_model_override(_scripted(_save_draft_call(caption="改咗 caption"), ""))
     out = await N.session_agent(
@@ -233,7 +226,6 @@ async def test_agent_handoff_confirm_routes_to_ack_confirm(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_agent_research_tool_writes_state_then_submit_angles(monkeypatch) -> None:
-    """research runs inline; submit_angles parks at angle_gate."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     seen: list[dict] = []
 
@@ -271,7 +263,6 @@ async def test_agent_research_tool_writes_state_then_submit_angles(monkeypatch) 
 
 @pytest.mark.asyncio
 async def test_research_tool_fails_closed_when_rule_blocks(monkeypatch) -> None:
-    """research_rule_pass False -> deterministic refusal, sub-agent never runs."""
     called = False
 
     async def fake_research(payload: dict) -> RH.ResearchToolResult:
@@ -307,7 +298,6 @@ def test_route_after_session_agent_follows_marker() -> None:
 
 @pytest.mark.asyncio
 async def test_save_draft_refuses_unpicked_angles() -> None:
-    """ADR 0029: offered angles must pass the park — the tool fails closed."""
     deps = SA.SessionAgentDeps(
         draft_in={"brief": {"angles": ["a", "b"]}, "chosen_angle": None}
     )
@@ -319,7 +309,6 @@ async def test_save_draft_refuses_unpicked_angles() -> None:
 
 @pytest.mark.asyncio
 async def test_save_draft_allows_zero_angle_brief() -> None:
-    """0-angle brief drafts directly — no park when there is nothing to pick."""
     deps = SA.SessionAgentDeps(draft_in={"brief": {"angles": []}})
     tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
     await tool.ainvoke({"caption": "x", "hashtags": ["#香港"]})
@@ -327,7 +316,6 @@ async def test_save_draft_allows_zero_angle_brief() -> None:
 
 
 def test_route_after_fast_rules_confirm_intercept() -> None:
-    """ADR 0062 — confirm flag short-circuits to ack_confirm before the agent."""
     assert N.route_after_fast_rules(_base_state(confirm_intent=True)) == (
         "ack_confirm"
     )
@@ -338,7 +326,6 @@ def test_route_after_fast_rules_confirm_intercept() -> None:
 
 
 def test_route_after_session_agent_whitelist() -> None:
-    """Unknown / migrated-away markers never route — fail closed to END."""
     for marker in (
         "query_generator",
         "research_ingest",
@@ -445,7 +432,6 @@ async def test_parked_turn_reply_persisted_as_assistant_message(monkeypatch) -> 
 
 
 def test_graph_topology() -> None:
-    """ADR 0064 — single topology: agent cognition + outer guarantees only."""
     edges = {(e.source, e.target) for e in build_session_graph().get_graph().edges}
     assert ("fast_rule_checker", "ack_confirm") in edges
     assert ("fast_rule_checker", "thread_recap") in edges
@@ -480,7 +466,6 @@ def test_graph_topology() -> None:
 
 @pytest.mark.asyncio
 async def test_agent_submit_image_plan_routes_to_gen_park(monkeypatch) -> None:
-    """need_image hop -> submit_image_plan writes the plan; node parks at gen."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     SA.set_agent_model_override(_scripted(_plan_call("studio shot"), ""))
     out = await N.session_agent(
@@ -496,7 +481,6 @@ async def test_agent_submit_image_plan_routes_to_gen_park(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_agent_to_preview_skips_image(monkeypatch) -> None:
-    """Model decides no image -> persist_preview + need_image cleared."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     SA.set_agent_model_override(_scripted(_to_preview_call(), ""))
     out = await N.session_agent(
@@ -508,7 +492,6 @@ async def test_agent_to_preview_skips_image(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_submit_image_plan_refuses_unreviewed_draft() -> None:
-    """A draft written this call must pass review before image planning."""
     deps = SA.SessionAgentDeps(
         draft_in={"need_image": True, "draft": {"caption": "old"}},
         write_out={"draft": {"caption": "new"}},
@@ -520,7 +503,6 @@ async def test_submit_image_plan_refuses_unreviewed_draft() -> None:
 
 @pytest.mark.asyncio
 async def test_submit_image_plan_refuses_reviewer_pending() -> None:
-    """ADR 0062: a bounced draft must be revised, never parked at Execute."""
     deps = SA.SessionAgentDeps(
         draft_in={
             "draft": {"caption": "x"},
@@ -555,7 +537,6 @@ async def test_to_preview_requires_need_image() -> None:
 
 @pytest.mark.asyncio
 async def test_to_preview_refuses_while_image_parked() -> None:
-    """Parked awaiting card can never be dropped — the model must re-plan."""
     deps = SA.SessionAgentDeps(
         draft_in={"need_image": True, "hold_image_park": True}
     )
@@ -567,7 +548,6 @@ async def test_to_preview_refuses_while_image_parked() -> None:
 
 @pytest.mark.asyncio
 async def test_to_preview_refuses_reviewer_pending() -> None:
-    """A bounced draft cannot be persisted to preview behind the reviewer's back."""
     deps = SA.SessionAgentDeps(
         draft_in={
             "draft": {"caption": "x"},

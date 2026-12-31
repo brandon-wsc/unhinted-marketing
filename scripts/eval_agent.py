@@ -137,8 +137,6 @@ def _tool_stubs(signals: list[dict[str, Any]]) -> Generator[None]:
 
 
 async def _run_query_generator(state: SessionState) -> dict[str, Any]:
-    """Hybrid experiment: restored research sub-agent."""
-
     async def _no_pg_signals(*_args: Any, **_kwargs: Any) -> list[Any]:
         return []
 
@@ -149,7 +147,6 @@ async def _run_query_generator(state: SessionState) -> dict[str, Any]:
 
 
 async def _run_executor_post(state: SessionState) -> dict[str, Any]:
-    """Hybrid experiment: session_agent with save_draft deterministic gate + ReAct."""
     out = await N.session_agent(state)
     draft = out.get("draft")
     if isinstance(draft, dict) and draft.get("caption"):
@@ -188,7 +185,6 @@ async def _run_grounding_check(case: dict[str, Any], state: SessionState) -> dic
 
 
 _TOOL_EQUIV = {
-    "web_search": "research",
     "submit_angles": "propose_angles",
     "save_draft_new": "draft_post",
     "save_draft_revise": "revise_draft",
@@ -199,7 +195,6 @@ _TOOL_EQUIV = {
 
 
 async def _run_session_agent(state: SessionState) -> dict[str, Any]:
-    """Bitter Lesson experiment: real primitive tools, zero sub-agent mocks."""
     out = await N.session_agent(state)
     raw_tools = list(out.get("_eval_tools_called") or [])
     out["_eval_tools_called"] = [_TOOL_EQUIV.get(t, t) for t in raw_tools]

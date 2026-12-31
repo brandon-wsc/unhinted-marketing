@@ -1,17 +1,3 @@
-"""Session main agent — hybrid primitive tools + deterministic save_draft gate.
-
-Keeps ``research`` as a sub-agent (context isolation + query-gen precision)
-and collapses the remaining workflow sub-agents into direct primitive tools:
-- submit_angles(angles, summary, ...) — direct brief + auto-park at angle_gate
-- save_draft(caption, hashtags, cta, ...) — direct write/revise with an
-  in-tool deterministic anti-cringe + voice gate that triggers ReAct retry
-- submit_image_plan(format, prompt, ...) — direct plan + auto-park
-- handoff(confirm_intent | to_preview) — non-artifact outer transitions only
-
-Outer graph guarantees (angle_gate, grounding_check, reviewer, executor_image_gen,
-persist_preview, HTTP Confirm) stay untouched.
-"""
-
 from __future__ import annotations
 
 import json
@@ -69,7 +55,6 @@ class SessionAgentDeps(H.ChatDeps):
 
 
 def set_agent_model_override(model: BaseChatModel | None) -> None:
-    """Test hook: inject a scripted chat model. Pass None to restore live."""
     global _model_override
     _model_override = model
 
@@ -101,7 +86,6 @@ def _reviewer_pending(ctx: dict[str, Any]) -> bool:
 def _draft_gate_violations(
     candidate: dict[str, Any], ctx: dict[str, Any]
 ) -> list[str]:
-    """Deterministic voice + anti-cringe gate checked before committing a draft."""
     pack = ctx.get("voice_pack") or {}
     raw_roast = pack.get("roast_level")
     roast_level = int(raw_roast) if raw_roast is not None else 1
@@ -117,8 +101,6 @@ def _draft_gate_violations(
 
 
 def research_tool(deps: SessionAgentDeps):
-    """Build the ``research`` tool — sub-agent + deterministic ingest (ADR 0062)."""
-
     @tool
     async def research(focus: str = "") -> str:
         """Research Hong Kong market signals for this turn (web search + stored signals).
@@ -144,8 +126,6 @@ def research_tool(deps: SessionAgentDeps):
 
 
 def submit_angles_tool(deps: SessionAgentDeps):
-    """Primitive brief/angles commit — auto-parks at angle_gate (no sub-agent, no handoff)."""
-
     @tool
     async def submit_angles(
         angles: list[str],
@@ -195,8 +175,6 @@ def submit_angles_tool(deps: SessionAgentDeps):
 
 
 def save_draft_tool(deps: SessionAgentDeps):
-    """Primitive draft write/revise with deterministic anti-cringe + voice gate."""
-
     @tool
     async def save_draft(
         caption: str,
@@ -255,8 +233,6 @@ def save_draft_tool(deps: SessionAgentDeps):
 
 
 def submit_image_plan_tool(deps: SessionAgentDeps):
-    """Primitive image plan commit — replaces plan_image sub-agent."""
-
     @tool
     async def submit_image_plan(
         format: Literal["single", "comic_4panel"] = "single",
@@ -291,8 +267,6 @@ def submit_image_plan_tool(deps: SessionAgentDeps):
 
 
 def handoff_tool(deps: SessionAgentDeps):
-    """Non-artifact outer transitions only (confirm_intent, to_preview)."""
-
     @tool
     async def handoff(
         intent: Literal["confirm_intent", "to_preview"],
@@ -314,18 +288,23 @@ def handoff_tool(deps: SessionAgentDeps):
     return handoff
 
 
+def _agent_extra_tools(deps: SessionAgentDeps) -> list[Any]:
+    return [
+        research_tool(deps),
+        submit_angles_tool(deps),
+        save_draft_tool(deps),
+        submit_image_plan_tool(deps),
+        handoff_tool(deps),
+    ]
+
+
 def session_agent_tools(deps: SessionAgentDeps, extra_tools: Sequence[Any] = ()) -> list[Any]:
-    """Hybrid tools on the main agent — publish-class names never registered."""
     return H.with_extra_tools(
         [
             H.query_market_trends,
             H.read_attachment_tool(deps),
             H.query_knowledge_source_tool(deps),
-            research_tool(deps),
-            submit_angles_tool(deps),
-            save_draft_tool(deps),
-            submit_image_plan_tool(deps),
-            handoff_tool(deps),
+            *_agent_extra_tools(deps),
         ],
         extra_tools,
     )
@@ -339,7 +318,6 @@ async def stream_session_agent(
     history: Sequence[dict[str, Any]] = (),
     extra_tools: Sequence[Any] = (),
 ) -> str | None:
-    """Run the main agent, fan out message.delta, return the final text."""
     if _model_override is not None:
         chat, label = _model_override, H.model_label(_model_override)
     else:
@@ -351,13 +329,6 @@ async def stream_session_agent(
         session_id=session_id,
         deps=deps,
         history=H.to_lc_history(history),
-        extra_tools=[
-            research_tool(deps),
-            submit_angles_tool(deps),
-            save_draft_tool(deps),
-            submit_image_plan_tool(deps),
-            handoff_tool(deps),
-            *extra_tools,
-        ],
+        extra_tools=[*_agent_extra_tools(deps), *extra_tools],
         system=prompts.SESSION_AGENT,
     )

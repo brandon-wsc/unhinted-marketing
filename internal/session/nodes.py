@@ -487,7 +487,6 @@ def _session_agent_payload(state: SessionState, user: str) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 def _draft_in_payload(state: SessionState, user: str) -> dict[str, Any]:
-    """Context payload for the agent's draft tools (propose/draft/revise)."""
     return {
         "user_request": user,
         "company_id": state.get("company_id"),
@@ -503,7 +502,6 @@ def _draft_in_payload(state: SessionState, user: str) -> dict[str, Any]:
         "image_format": recommended_image_format(state),
         "chosen_image_format": state.get("chosen_image_format"),
         "current_image_format": state.get("image_format"),
-        # draft_post / revise_draft context (post-park or revise turns).
         "draft": state.get("draft") or {},
         "ranked_signals": _ranked_signals(state)[:20],
         "active_persona": state.get("active_persona"),
@@ -539,7 +537,6 @@ def _research_in_payload(state: SessionState, user: str) -> dict[str, Any]:
 
 @agent_progress("session_agent")
 async def session_agent(state: SessionState) -> dict[str, Any]:
-    """ADR 0062 main agent — replies directly, researches inline, or hands off."""
     user = _last_user_text(state)
     chinese = any("\u4e00" <= c <= "\u9fff" for c in user)
     company_id, user_id = _session_agent_ids(state)
