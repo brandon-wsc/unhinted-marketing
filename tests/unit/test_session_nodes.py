@@ -583,5 +583,4 @@ def test_reviewer_payload_strips_angle_ideas_blueprint() -> None:
     payload = N._reviewer_payload(state, {"roast_level": 2}, [], [])
     assert "angle_ideas" not in payload["brief"]
     assert payload["brief"]["summary"] == "冷面誤導互動 post"
-    # Original state brief stays untouched.
     assert "angle_ideas" in state["brief"]

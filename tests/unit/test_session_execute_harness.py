@@ -219,7 +219,6 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
     assert parsed is not None
     assert "準備 OT" in parsed.caption
     assert parsed.cta == ""
-    # 5 independent parallel diverge calls (roast_level=2) + 1 blind compress call
     assert len(sent) == 6
     diverge_prompts = [rec.system_prompt for rec in sent[:5]]
     assert any("`blunt_translation`" in p for p in diverge_prompts)
@@ -358,7 +357,6 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
     assert parsed.caption == "裝返個智能燈掣，瞓落床都熄到燈。"
-    # roast_level=1 runs 3 independent lanes (direct_pain_fix, humble_editor, straight)
     assert len(sent) == 3
 
 

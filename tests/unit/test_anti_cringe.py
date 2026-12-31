@@ -58,7 +58,6 @@ def test_30_word_and_2_line_limits_for_comedy_vs_straight() -> None:
     res_words = scan_anti_cringe({"caption": over_30_words}, device="sharp_insight")
     assert any(h.kind == "bloat" for h in res_words.hits)
 
-    # Straight formal notice is allowed up to 4 lines / 60 words.
     notice = (
         "【維護通知】\n今晚 02:00–04:00 轉賬服務暫停維護。\n"
         "急住轉錢請於兩點前完成，四點後恢復正常。"

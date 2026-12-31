@@ -116,7 +116,6 @@ async def test_run_ab_case_records_trace_and_unflips_pairwise_winner() -> None:
             )
         )
     )
-    # index=1 flips A/B so Draft A is harness; winner "A" must map back to "harness".
     AB.set_pairwise_judge_model_override(
         _ScriptedChat(
             messages=iter(

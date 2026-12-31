@@ -34,7 +34,6 @@ _COMEDY_DEVICES = frozenset(
     {"blunt_translation", "sharp_insight", "direct_pain_fix", "humble_editor"}
 )
 
-# 套路句式 / AI 幽默拐杖 / 硬銷電視購物腔
 _CRINGE_PHRASES: tuple[str, ...] = (
     "當你以為",
     "想像一下",
@@ -53,21 +52,16 @@ _CRINGE_PHRASES: tuple[str, ...] = (
     "各位打工仔 BB 們",
 )
 
-# 括號內解釋笑點 / 補白
 _PAREN_EXPLAIN_RE = re.compile(
     r"[（(][^）)]{2,40}(?:因為|即係|意思係|笑點係|其實係|換句話說)[^）)]*[）)]"
 )
 
-# 尾段「經驗話我知：…因為…」式解畫
 _INLINE_EXPLAIN_RE = re.compile(r"經驗話我知[：:].{0,30}因為")
 
-# 自嗨笑聲 / 表情
 _SELF_LAUGH_RE = re.compile(r"哈哈|haha|lol|😂|🤣|😏|😆|😜", re.IGNORECASE)
 
-# 戲劇化刪節號（「係一種……」「其實...」）
 _THEATRICAL_ELLIPSIS_RE = re.compile(r"……|\.{3,}")
 
-# Broad emoji range (pictographs, emoticons, symbols)
 _EMOJI_RE = re.compile(
     "["
     "\U0001f300-\U0001faff"
@@ -75,7 +69,6 @@ _EMOJI_RE = re.compile(
     "]"
 )
 
-# Each CJK ideograph counts as 1 word; each ASCII alphanumeric token counts as 1 word.
 _WORD_UNIT_RE = re.compile(
     r"[\u4e00-\u9fff\u3400-\u4dbf]|[A-Za-z0-9]+(?:[.%:/-][A-Za-z0-9]+)*"
 )
