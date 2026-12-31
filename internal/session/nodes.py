@@ -462,9 +462,13 @@ def _session_agent_payload(state: SessionState, user: str) -> str:
         "need_facts": bool(research.get("need_facts")),
         "voice_pack": {
             "roast_level": pack.get("roast_level"),
+            "roast_level_label": pack.get("roast_level_label"),
             "locale": pack.get("locale"),
+            "tone_notes": pack.get("tone_notes"),
+            "forbidden_phrases": pack.get("forbidden_phrases") or [],
             "exemplar_captions": pack.get("exemplar_captions") or [],
         },
+        "active_persona": state.get("active_persona"),
         "product_clarify": bool(state.get("product_clarify")),
         "product_candidates": (state.get("product_candidates") or [])[:3],
         "primary_product": state.get("primary_product"),
@@ -570,8 +574,6 @@ async def session_agent(state: SessionState) -> dict[str, Any]:
             # turn coherent while logger.exception records the failure.
             logger.exception("session_agent LLM stream failed")
     out = _session_agent_out(state, deps, reply, chinese=chinese)
-    if deps.tools_called:
-        out["_eval_tools_called"] = list(deps.tools_called)
     if llm_error:
         out["error"] = llm_error
     return out

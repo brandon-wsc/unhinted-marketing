@@ -79,6 +79,8 @@ IDs are permanent and never reused. A gap can mean the decision was never writte
 | [0076](./0076-turn-in-flight-visibility-and-sse-stall-recovery.md) | In-flight turn visibility and SSE stall recovery |
 | [0077](./0077-session-context-continuity.md) | Session context continuity: persist park replies, native history, wider recap |
 | [0078](./0078-official-signal-pipeline-and-safety-incidents.md) | Official signal pipeline, safety incidents, and live questions |
+| [0079](./0079-parallel-humor-draft-harness.md) | Parallel humor draft harness and 30-word anti-cringe gate |
+| [0080](./0080-hybrid-primitive-tools-and-save-draft-gate.md) | Hybrid primitive tools and deterministic `save_draft` ReAct gate |
 
 ## Format
 

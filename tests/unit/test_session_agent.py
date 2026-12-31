@@ -162,16 +162,21 @@ async def test_save_draft_gate_rejects_bloat_then_accepts_react_retry(monkeypatc
             "幫你收緊咗個稿。",
         )
     )
-    out = await N.session_agent(
-        _base_state(
-            mode=MODE_AGENT,
-            brief={"summary": "OT 能量飲"},
-            company_context={"voice": {"roast_level": 2}},
+    tools: list[str] = []
+    tok = SA.bind_tool_trace(tools)
+    try:
+        out = await N.session_agent(
+            _base_state(
+                mode=MODE_AGENT,
+                brief={"summary": "OT 能量飲"},
+                company_context={"voice": {"roast_level": 2}},
+            )
         )
-    )
+    finally:
+        SA.reset_tool_trace(tok)
     assert out["agent_next"] == "grounding_check"
     assert out["draft"]["caption"] == short_caption
-    assert "save_draft_rejected" in out["_eval_tools_called"]
+    assert "save_draft_rejected" in tools
 
 
 @pytest.mark.asyncio
@@ -189,6 +194,63 @@ async def test_save_draft_gate_caps_retries() -> None:
     final_res = json.loads(await tool.ainvoke({"caption": long_caption, "hashtags": ["#香港"]}))
     assert final_res["saved"] is True
     assert deps.write_out is not None
+
+
+@pytest.mark.asyncio
+async def test_save_draft_clears_persona_and_preserves_pending_image() -> None:
+    deps = SA.SessionAgentDeps(
+        draft_in={
+            "draft": {"caption": "old"},
+            "user_request": "改短少少",
+            "need_image": True,
+            "hold_image_park": False,
+            "ranked_signals": [{"signal_id": "s_ranked"}],
+            "source_signal_ids": [],
+        }
+    )
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
+    res = json.loads(
+        await tool.ainvoke(
+            {
+                "caption": "改短咗嘅新文案",
+                "hashtags": ["#香港"],
+                "source_signal_ids": ["s_ranked"],
+                "need_image": False,
+            }
+        )
+    )
+    assert res["saved"] is True
+    assert deps.write_out is not None
+    assert deps.write_out["source_signal_ids"] == ["s_ranked"]
+    assert deps.write_out["need_image"] is True
+    assert deps.write_out["chosen_persona"] is None
+    assert deps.write_out["chosen_image_format"] is None
+
+
+@pytest.mark.asyncio
+async def test_save_draft_caption_only_edit_keeps_locked_image_park() -> None:
+    deps = SA.SessionAgentDeps(
+        draft_in={
+            "draft": {"caption": "old"},
+            "user_request": "改短少少",
+            "need_image": False,
+            "hold_image_park": True,
+            "image_plan": {"format": "single", "prompt": "locked"},
+        }
+    )
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
+    res = json.loads(
+        await tool.ainvoke(
+            {
+                "caption": "改短咗嘅新文案",
+                "hashtags": ["#香港"],
+                "need_image": False,
+            }
+        )
+    )
+    assert res["saved"] is True
+    assert deps.write_out is not None
+    assert deps.write_out["need_image"] is False
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,7 @@ import json
 import logging
 import uuid
 from collections.abc import Sequence
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -17,14 +18,37 @@ from internal.session import prompts
 from internal.session import research_harness as RH
 from internal.session.anti_cringe import scan_anti_cringe
 from internal.session.events import session_event_bus
+from internal.session.image_format import (
+    image_format_from_text,
+    image_still_pending,
+    wants_image_change,
+)
 from internal.session.io import offered_angles
 from internal.session.state import MODE_AGENT
 from internal.session.tiers import NODE_MODEL_TIERS
-from internal.session.voice import scan_draft_voice
+from internal.session.voice import normalize_roast_level, scan_draft_voice
 
 logger = logging.getLogger(__name__)
 
 MAX_DRAFT_GATE_RETRIES = 2
+
+_tool_trace_sink: ContextVar[list[str] | None] = ContextVar("_tool_trace_sink", default=None)
+
+
+def bind_tool_trace(sink: list[str] | None) -> Token[list[str] | None]:
+    return _tool_trace_sink.set(sink)
+
+
+def reset_tool_trace(token: Token[list[str] | None]) -> None:
+    _tool_trace_sink.reset(token)
+
+
+def _record_tool(deps: SessionAgentDeps, name: str) -> None:
+    deps.tools_called.append(name)
+    sink = _tool_trace_sink.get()
+    if sink is not None:
+        sink.append(name)
+
 
 INTENT_VERTICES = {
     "start": "angle_gate",
@@ -47,7 +71,6 @@ class SessionAgentDeps(H.ChatDeps):
     research_out: dict[str, Any] | None = None
     draft_in: dict[str, Any] = field(default_factory=dict)
     draft_out: dict[str, Any] | None = None
-    draft_ready: bool = False
     write_out: dict[str, Any] | None = None
     image_out: dict[str, Any] | None = None
     draft_gate_retries: int = 0
@@ -57,6 +80,10 @@ class SessionAgentDeps(H.ChatDeps):
 def set_agent_model_override(model: BaseChatModel | None) -> None:
     global _model_override
     _model_override = model
+
+
+def _agent_ctx(deps: SessionAgentDeps) -> dict[str, Any]:
+    return {**deps.draft_in, **(deps.draft_out or {})}
 
 
 async def _emit_tool_progress(deps: SessionAgentDeps, name: str, tier_key: str) -> None:
@@ -87,8 +114,7 @@ def _draft_gate_violations(
     candidate: dict[str, Any], ctx: dict[str, Any]
 ) -> list[str]:
     pack = ctx.get("voice_pack") or {}
-    raw_roast = pack.get("roast_level")
-    roast_level = int(raw_roast) if raw_roast is not None else 1
+    roast_level = normalize_roast_level(pack.get("roast_level"))
     forbidden = pack.get("forbidden_phrases") or ()
     voice_res = scan_draft_voice(candidate, company_forbidden=forbidden)
     cringe_res = scan_anti_cringe(
@@ -113,7 +139,7 @@ def research_tool(deps: SessionAgentDeps):
         """
         if not deps.research_allowed:
             return json.dumps({"error": "research_not_allowed"})
-        deps.tools_called.append("research")
+        _record_tool(deps, "research")
         await _emit_tool_progress(deps, "research", "query_generator")
         with recorder.call_context(caller="tool:research"):
             result = await RH.run_research_tool(
@@ -139,7 +165,7 @@ def submit_angles_tool(deps: SessionAgentDeps):
         Use for new post requests or when angle_feedback asks for fresh angles.
         The pipeline automatically parks at the angle-pick UI card.
         """
-        ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
+        ctx = _agent_ctx(deps)
         existing_brief = ctx.get("brief") or {}
         if (
             existing_brief.get("summary")
@@ -147,7 +173,7 @@ def submit_angles_tool(deps: SessionAgentDeps):
             and not ctx.get("angle_feedback")
             and not (ctx.get("draft") or {}).get("caption")
         ):
-            return "error: brief_already_ready — call save_draft directly"
+            return json.dumps({"error": "brief_already_ready", "hint": "call save_draft directly"})
         clean_angles = [str(a).strip() for a in (angles or []) if str(a).strip()][:4]
         if not clean_angles:
             return json.dumps({"error": "angles_required"})
@@ -159,14 +185,13 @@ def submit_angles_tool(deps: SessionAgentDeps):
             "can_do": list(can_do or []),
             "cannot_do": list(cannot_do or []),
         }
-        deps.tools_called.append("submit_angles")
+        _record_tool(deps, "submit_angles")
         await _emit_tool_progress(deps, "submit_angles", "brainstormer")
         deps.draft_out = {
             "mode": MODE_AGENT,
             "brief": brief,
             "angle_feedback": None,
         }
-        deps.draft_ready = True
         deps.intent = "start"
         deps.next = INTENT_VERTICES["start"]
         return json.dumps({"parked": "angle_gate", "angles": clean_angles}, ensure_ascii=False)
@@ -190,19 +215,19 @@ def save_draft_tool(deps: SessionAgentDeps):
         If saved=false is returned with violations, tighten the caption and call
         save_draft again.
         """
-        ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
+        ctx = _agent_ctx(deps)
         has_existing = bool((ctx.get("draft") or {}).get("caption"))
         if not has_existing and not ctx.get("chosen_angle") and offered_angles(ctx.get("brief")):
-            return "error: angles unpicked — wait for user angle pick"
+            return json.dumps({"error": "angles_unpicked"})
         cap = str(caption or "").strip()
         if not cap:
-            return "error: caption_empty"
+            return json.dumps({"error": "caption_empty"})
         tags = [str(t).strip() for t in (hashtags or []) if str(t).strip()][:5]
         candidate = {"caption": cap, "hashtags": tags, "cta": str(cta or "").strip()}
         violations = _draft_gate_violations(candidate, ctx)
         if violations and deps.draft_gate_retries < MAX_DRAFT_GATE_RETRIES:
             deps.draft_gate_retries += 1
-            deps.tools_called.append("save_draft_rejected")
+            _record_tool(deps, "save_draft_rejected")
             return json.dumps(
                 {
                     "saved": False,
@@ -213,20 +238,38 @@ def save_draft_tool(deps: SessionAgentDeps):
                 },
                 ensure_ascii=False,
             )
-        allowed = {str(s) for s in (ctx.get("source_signal_ids") or [])}
+        base_ids = [str(s) for s in (ctx.get("source_signal_ids") or [])]
+        ranked_ids = [
+            str(s["signal_id"])
+            for s in (ctx.get("ranked_signals") or [])[:8]
+            if isinstance(s, dict) and s.get("signal_id")
+        ]
+        allowed = set(dict.fromkeys([*base_ids, *ranked_ids]))
         cited = [str(s) for s in (source_signal_ids or []) if str(s) in allowed] if allowed else []
-        deps.tools_called.append("save_draft_revise" if has_existing else "save_draft_new")
+        user = str(ctx.get("user_request") or "")
+        fmt = image_format_from_text(user)
+        effective_need_image = (
+            bool(need_image or wants_image_change(user) or image_still_pending(ctx))
+            if has_existing
+            else bool(need_image)
+        )
+        _record_tool(deps, "save_draft_revise" if has_existing else "save_draft_new")
         await _emit_tool_progress(
             deps, "save_draft", "edit_copy" if has_existing else "executor_post"
         )
-        deps.write_out = {
+        write_out: dict[str, Any] = {
             "draft": candidate,
             "source_signal_ids": cited,
-            "need_image": bool(need_image),
+            "need_image": True if fmt else effective_need_image,
             "grounding_ok": True,
             "chosen_angle": None,
+            "chosen_persona": None,
+            "chosen_image_format": None,
             "reviewer_feedback": None,
         }
+        if fmt:
+            write_out["image_format"] = fmt
+        deps.write_out = write_out
         return json.dumps({"saved": True, "next": "grounding_check"})
 
     return save_draft
@@ -237,27 +280,29 @@ def submit_image_plan_tool(deps: SessionAgentDeps):
     async def submit_image_plan(
         format: Literal["single", "comic_4panel"] = "single",
         prompt: str = "",
-        negative_prompt: str = "",
-        aspect_ratio: str = "1:1",
+        composition: str = "",
+        style: str = "",
+        avoid: list[str] | None = None,
     ) -> str:
         """Submit an image generation plan for an approved draft (parks at Execute)."""
         if (deps.write_out or {}).get("draft"):
-            return "error: draft_changed — the new draft must pass review first"
-        ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
+            return json.dumps({"error": "draft_changed"})
+        ctx = _agent_ctx(deps)
         if _reviewer_pending(ctx):
-            return "error: reviewer_pending — save_draft against the feedback first"
+            return json.dumps({"error": "reviewer_pending"})
         if not ctx.get("need_image"):
-            return "error: no_image_needed — the pipeline did not flag this draft"
+            return json.dumps({"error": "no_image_needed"})
         if not ctx.get("draft"):
-            return "error: no_draft — nothing to plan an image for"
-        deps.tools_called.append("submit_image_plan")
+            return json.dumps({"error": "no_draft"})
+        _record_tool(deps, "submit_image_plan")
         await _emit_tool_progress(deps, "submit_image_plan", "executor_image_plan")
         deps.image_out = {
             "image_plan": {
                 "format": format,
                 "prompt": str(prompt or "").strip(),
-                "negative_prompt": str(negative_prompt or "").strip(),
-                "aspect_ratio": aspect_ratio,
+                "composition": str(composition or "").strip(),
+                "style": str(style or "").strip(),
+                "avoid": [str(a).strip() for a in (avoid or []) if str(a).strip()],
             },
             "image_format": format,
         }
@@ -274,13 +319,13 @@ def handoff_tool(deps: SessionAgentDeps):
         """Hand control to the pipeline for confirm_intent or skipping image to_preview."""
         if intent == "to_preview":
             if deps.draft_in.get("hold_image_park"):
-                return "error: image park is awaiting — call submit_image_plan"
+                return json.dumps({"error": "image_park_awaiting"})
             if _reviewer_pending(deps.draft_in):
-                return "error: reviewer_pending — save_draft against feedback first"
+                return json.dumps({"error": "reviewer_pending"})
             if not deps.draft_in.get("need_image"):
-                return "error: nothing awaiting a preview"
+                return json.dumps({"error": "nothing_awaiting_preview"})
             deps.image_out = {"need_image": False}
-        deps.tools_called.append(f"handoff:{intent}")
+        _record_tool(deps, f"handoff:{intent}")
         deps.intent = intent
         deps.next = INTENT_VERTICES[intent]
         return f"handoff:{deps.next}"

@@ -36,6 +36,7 @@ from internal.config import settings
 from internal.llm import recorder
 from internal.llm.pricing import normalize_model_id, summarize_usage
 from internal.llm.router import LlmProviderError, has_llm_credentials
+from internal.session import agent as SA
 from internal.session import ingest as ingest_mod
 from internal.session import nodes as N
 from internal.session import research_harness as RH
@@ -147,7 +148,12 @@ async def _run_query_generator(state: SessionState) -> dict[str, Any]:
 
 
 async def _run_executor_post(state: SessionState) -> dict[str, Any]:
-    out = await N.session_agent(state)
+    tools: list[str] = []
+    tok = SA.bind_tool_trace(tools)
+    try:
+        out = await N.session_agent(state)
+    finally:
+        SA.reset_tool_trace(tok)
     draft = out.get("draft")
     if isinstance(draft, dict) and draft.get("caption"):
         parsed = {
@@ -155,9 +161,7 @@ async def _run_executor_post(state: SessionState) -> dict[str, Any]:
             "hashtags": list(draft.get("hashtags") or []),
             "cta": draft.get("cta") or "",
             "source_signal_ids": list(out.get("source_signal_ids") or []),
-            "_gate_retries": sum(
-                1 for t in (out.get("_eval_tools_called") or []) if t == "save_draft_rejected"
-            ),
+            "_gate_retries": sum(1 for t in tools if t == "save_draft_rejected"),
         }
         return {"parsed": parsed}
     return {"parsed": None}
@@ -195,9 +199,13 @@ _TOOL_EQUIV = {
 
 
 async def _run_session_agent(state: SessionState) -> dict[str, Any]:
-    out = await N.session_agent(state)
-    raw_tools = list(out.get("_eval_tools_called") or [])
-    out["_eval_tools_called"] = [_TOOL_EQUIV.get(t, t) for t in raw_tools]
+    tools: list[str] = []
+    tok = SA.bind_tool_trace(tools)
+    try:
+        out = await N.session_agent(state)
+    finally:
+        SA.reset_tool_trace(tok)
+    out["_eval_tools_called"] = [_TOOL_EQUIV.get(t, t) for t in tools]
     return dict(out)
 
 
