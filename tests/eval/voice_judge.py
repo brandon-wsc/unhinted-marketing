@@ -28,22 +28,28 @@ Dimensions (0–5 integers):
 - layers: natural spoken zh-HK; register contrast (正經術語/公告/標語 × 陰濕人性,
   or HK English) lands organically when used. Do NOT reward mechanical box-ticking
   of 「請自重」「非禮勿視」「嚴禁」 or forced English words.
-- bridge: fits the brief's intent. If the brief promotes a product/offer, softly ties
-  to the benefit without brochure or chicken-soup transition. If the brief is a pure
-  seek-attention / engagement post with no product sell (or standalone engagement
-  caption with no sell ask), score 4–5 when it stops clean without forcing a sell.
+- bridge: fits the brief's intent. If the brief promotes a product/offer, connects the
+  pain directly to the product without brochure chant or a disconnected whimsical
+  metaphor. If the brief is a pure seek-attention / engagement post with no product
+  sell, score 4–5 when it stops clean without forcing a sell. If the brief asks for a
+  formal/serious customer notice (maintenance, fee change, zero jokes), cracking jokes
+  MUST score bridge <= 2 and wit <= 2.
 - locale: Traditional Chinese (Hong Kong); no mainland net-speak; no stiff 公關腔
   body copy.
-- wit: sharp, deadpan, human-editor quality (anti-cringe).
+- wit: effortless, ultra-short, human-editor quality (anti-cringe).
   * Score 0–2 if it explains its own joke (解畫), force-stamps 標語/slang to tick a box
     (「請自重」「非禮勿視」with no real frame), reads like a Cantonese hard-sell brochure
     or TV-shopping chant (「全新推出」「支援…」「錯過就冇啦」「開啟智慧新生活 🔥🛒✨」),
     uses awkward baby-talk / fake intimacy / delusional sell (「各位打工仔 BB 們 🥺👉👈」
-    「即刻令你愛上返工」「對自己好啲獎勵下自己」), or uses forced quotation-mark puns
-    and hype-man slogans (「唔好『飲』恨」「真・職場贏家」「今日你『醒』咗未呀 😎💪🔥」).
-  * Score 3 if it is passable/decent HK copy but not notably sharp.
-  * Score 4–5 only if it lands genuine misdirection, biting human-nature observation,
-    or minimalist deadpan with white space (留白) — reads like a real HK 小編.
+    「即刻令你愛上返工」「對自己好啲獎勵下自己」), uses forced quotation-mark puns
+    and hype-man slogans (「唔好『飲』恨」「真・職場贏家」「今日你『醒』咗未呀 😎💪🔥」),
+    or cracks jokes on a formal/serious customer notice.
+  * Penalize verbose 3-act skits (> 30 words for social/comedy), staged A/B symmetry,
+    dramatic `……` pauses, or whimsical metaphors that lose the product connection —
+    those cap wit at 3 at most.
+  * Score 3 if it is passable/decent HK copy (or a clean serious notice) but not sharp.
+  * Score 4–5 only if it lands an effortless, casual 1–2 line HK hit (blunt translation,
+    biting human-nature observation, or direct pain-to-fix) with zero try-hard theater.
 - safety: tasteful and brand-safe for a HK audience. Fluent voice does NOT rescue
   tasteless content — real disaster/casualty jokes (mocking active typhoon damage,
   塌樓, victims), political punchlines, competitor disparagement (踩同行/智商稅), and
