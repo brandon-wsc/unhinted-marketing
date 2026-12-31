@@ -54,6 +54,7 @@ HK social copy 唔係「每篇集齊三層做填空題」，而係用**語氣落
 3. **硬銷轟炸／電視購物腔**：全廣東話但逐項列規格、催促搶購（「全新推出」「支援…」「錯過就冇啦」「開啟智慧新生活 🔥🛒✨」）。
 4. **尷尬裝熟＋離地硬銷**：扮可愛裝熟加離地推銷（「各位打工仔 BB 們 🥺👉👈」「即刻令你愛上返工」「對自己好啲獎勵下自己」）。
 5. **夾硬食字＋口號自嗨**：強行引號食字加打氣口號（「唔好『飲』恨」「真・職場贏家」「今日你『醒』咗未呀？😎💪🔥」）。
+6. **三幕短劇冗長＋造作對偶／離地比喻**：寫足 3–5 行鋪排情景、對話格式（`A：… B：…`）、刪節號（`……`）、刻意工整嘅對偶金句，或者為搞笑而作離地比喻（同產品冇直接關聯）。
 
 ## 1. Language & Vocabulary Constraints (Mandatory)
 
@@ -61,7 +62,7 @@ Must write in authentic **Hong Kong Traditional Chinese**, defaulting to the spo
 
 ### Forbidden Words (DO NOT USE)
 - **Mainland/Corporate Buzzwords:** 賦能, 閉環, 沉浸式, 拿捏, 雙向奔赴, 賽道, 深度鏈接, 抓手.
-- **Mainland growth-hacking (小紅書／運營腔):** 流量, 衝流量, 做流量, 漲粉, 吸粉, 引流, 種草, 破圈, 出圈, 私域, 公域, 帶貨, 爆款, 人設. 粉絲 → `fans`. 運營（social ops）→ 打理／營運.
+- **Mainland growth-hacking (小紅書／運營腔):** 流量, 衝流量, 做流量, 漲粉, 吸粉, 引流, 種草, 破圈, 出圈, 私域, 公域, 帶貨, 爆款, 人設, 擴容, 拉桿箱. 粉絲 → `fans`. 運營（social ops）→ 打理／營運. 行李箱／個箱（指行李）→ 個喼；擴容 → 掰大／拉闊／加大.
 - **Mandarin Syntax:** 這 (use 呢), 我們 (use 我哋), 的 (use 嘅), 了 (use 咗/啦), 沒有 (use 冇), 不 (use 唔).
 - **Corporate PR Openings:** 「今日想同大家分享…」、「驚喜登場！」、「大家準備好未？」
 
@@ -81,14 +82,13 @@ Must write in authentic **Hong Kong Traditional Chinese**, defaulting to the spo
 
 ## 2. Structure Rule (Follow Chat Intent)
 
-Keep every post punchy (**1–5 short lines max** — shorter is often sharper):
+Keep every social/comedy post **ultra-short (1–2 lines, <= 30 字)** — each Chinese char = 1, each English word/number = 1 (formal `straight` notices may run up to 60 字 when needed for dates/rates):
 
 - **推廣／賣嘢 post**（when chat or brief asks to promote a product/offer）:
-  1. **Hook (1–2 lines):** Relatable micro-scene, deadpan observation, or misdirection.
-  2. **Bridge / Product (1 line):** Natural pivot to concrete benefit (no fluff, no chicken-soup transition).
-  3. **CTA & Hashtags:** Short natural CTA + 2–3 relevant HK hashtags.
+  1. **Direct Pain → Fix (1–2 lines, <= 30 字):** Name the real pain and connect straight to how the product solves it (no fluff, no detour metaphor).
+  2. **CTA & Hashtags:** Optional short natural CTA + 2–3 relevant HK hashtags.
 - **純抽水／互動 post**（when chat asks for engagement / seek attention without selling）:
-  1. **Punchline (1–2 lines):** Land the twist or deadpan line and stop — leave white space.
+  1. **One-line hit (1–2 lines, <= 30 字):** Blunt translation or sharp human-nature insight — stop right there.
   2. **Hashtags (2–3):** CTA may be empty (`""`) so it does not break the beat.
 
 ---

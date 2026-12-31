@@ -120,6 +120,17 @@ def test_noncanonical_and_malformed_fields_are_ignored() -> None:
     assert scan_draft_voice(None).hard_hits == ()
 
 
+def test_mainland_luggage_and_capacity_terms_caught() -> None:
+    hard = scan_draft_voice({"caption": "個拉桿箱冇得擴容"})
+    hard_phrases = {hit.phrase for hit in hard.hard_hits}
+    assert "擴容" in hard_phrases
+    assert "拉桿箱" in hard_phrases
+
+    warned = scan_draft_voice({"caption": "係個箱裝唔落"})
+    assert warned.hard_hits == ()
+    assert any(hit.phrase == "個箱" for hit in warned.warnings)
+
+
 def test_malformed_company_entries_are_safe() -> None:
     result = scan_draft_voice(
         {"caption": "abc!"},
