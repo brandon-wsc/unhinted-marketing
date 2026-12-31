@@ -69,6 +69,13 @@ async def test_run_ab_case_records_trace_and_unflips_pairwise_winner() -> None:
                     "skip_reason": "skip",
                 }
             ),
+            "humble_editor": _cand(
+                {
+                    "device": "humble_editor",
+                    "skip_humor": True,
+                    "skip_reason": "skip",
+                }
+            ),
             "straight": _cand(
                 {
                     "device": "straight",
@@ -127,7 +134,7 @@ async def test_run_ab_case_records_trace_and_unflips_pairwise_winner() -> None:
     assert trace is not None
     assert trace["outcome"] == "compressed"
     assert trace["selected_device"] == "sharp_insight"
-    assert trace["skipped_devices"] == ("direct_pain_fix",)
+    assert trace["skipped_devices"] == ("direct_pain_fix", "humble_editor")
     assert len(trace["culled"]) == 1
     assert trace["culled"][0]["device"] == "blunt_translation"
     assert "self_laugh" in trace["culled"][0]["cringe_hits"]
@@ -138,5 +145,5 @@ async def test_run_ab_case_records_trace_and_unflips_pairwise_winner() -> None:
     assert summary["harness_mean_wit"] == 5.0
     assert summary["pairwise"] == {"harness": 1, "single": 0, "tie": 0}
     assert summary["telemetry"]["outcomes"] == {"compressed": 1}
-    assert summary["telemetry"]["skipped_devices_total"] == 1
+    assert summary["telemetry"]["skipped_devices_total"] == 2
     assert summary["telemetry"]["culled_kinds"]["self_laugh"] == 1

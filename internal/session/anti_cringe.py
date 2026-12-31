@@ -31,7 +31,7 @@ MAX_COMEDY_EMOJIS = 1
 MAX_STRAIGHT_EMOJIS = 2
 
 _COMEDY_DEVICES = frozenset(
-    {"blunt_translation", "sharp_insight", "direct_pain_fix"}
+    {"blunt_translation", "sharp_insight", "direct_pain_fix", "humble_editor"}
 )
 
 # 套路句式 / AI 幽默拐杖 / 硬銷電視購物腔

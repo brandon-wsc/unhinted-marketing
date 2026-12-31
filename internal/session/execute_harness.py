@@ -165,8 +165,14 @@ def _is_explicit_no_joke_request(payload: dict[str, Any]) -> bool:
 def devices_for_roast_level(roast_level: int) -> tuple[ComedyDevice, ...]:
     """Select independent parallel writer lanes for a company's roast level."""
     if roast_level >= 2:
-        return ("blunt_translation", "sharp_insight", "direct_pain_fix", "straight")
-    return ("direct_pain_fix", "blunt_translation", "straight")
+        return (
+            "blunt_translation",
+            "sharp_insight",
+            "direct_pain_fix",
+            "humble_editor",
+            "straight",
+        )
+    return ("direct_pain_fix", "humble_editor", "straight")
 
 
 def _parse_payload(user_prompt: str) -> dict[str, Any]:

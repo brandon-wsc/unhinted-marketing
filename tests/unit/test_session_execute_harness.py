@@ -169,6 +169,15 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
                 "caption": "",
             }
         ),
+        "humble_editor": _cand_chat(
+            {
+                "device": "humble_editor",
+                "angle_note": "小編自己都想放工",
+                "caption": "老細叫我寫好啲 但我都想放工",
+                "hashtags": ["#職場生存"],
+                "cta": "",
+            }
+        ),
         "straight": _cand_chat(
             {
                 "device": "straight",
@@ -210,12 +219,13 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
     assert parsed is not None
     assert "準備 OT" in parsed.caption
     assert parsed.cta == ""
-    # 4 independent parallel diverge calls (roast_level=2) + 1 blind compress call
-    assert len(sent) == 5
-    diverge_prompts = [rec.system_prompt for rec in sent[:4]]
+    # 5 independent parallel diverge calls (roast_level=2) + 1 blind compress call
+    assert len(sent) == 6
+    diverge_prompts = [rec.system_prompt for rec in sent[:5]]
     assert any("`blunt_translation`" in p for p in diverge_prompts)
     assert any("`sharp_insight`" in p for p in diverge_prompts)
     assert any("`direct_pain_fix`" in p for p in diverge_prompts)
+    assert any("`humble_editor`" in p for p in diverge_prompts)
     assert any("`straight`" in p for p in diverge_prompts)
     compress_input = json.loads(sent[-1].user_prompt)
     assert compress_input["company"] == {"name": "Unhinted"}
@@ -249,6 +259,9 @@ async def test_humor_pipeline_skip_humor_exits_to_straight(
         "direct_pain_fix": _cand_chat(
             {"device": "direct_pain_fix", "skip_humor": True, "skip_reason": "serious"}
         ),
+        "humble_editor": _cand_chat(
+            {"device": "humble_editor", "skip_humor": True, "skip_reason": "serious"}
+        ),
         "straight": _cand_chat(
             {
                 "device": "straight",
@@ -264,7 +277,7 @@ async def test_humor_pipeline_skip_humor_exits_to_straight(
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
     assert "系統維護" in parsed.caption
-    assert len(sent) == 4
+    assert len(sent) == 5
 
 
 @pytest.mark.asyncio
@@ -323,9 +336,9 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
                 "hashtags": ["#智能家居"],
             }
         ),
-        "blunt_translation": _cand_chat(
+        "humble_editor": _cand_chat(
             {
-                "device": "blunt_translation",
+                "device": "humble_editor",
                 "caption": "當你以為起身熄燈好簡單",
                 "hashtags": ["#智能家居"],
             }
@@ -345,7 +358,7 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
     assert parsed.caption == "裝返個智能燈掣，瞓落床都熄到燈。"
-    # roast_level=1 runs 3 independent lanes (direct_pain_fix, blunt_translation, straight)
+    # roast_level=1 runs 3 independent lanes (direct_pain_fix, humble_editor, straight)
     assert len(sent) == 3
 
 
@@ -465,6 +478,9 @@ async def test_humor_pipeline_post_compress_gate_rejects_cringe_and_falls_back()
         "direct_pain_fix": _cand_chat(
             {"device": "direct_pain_fix", "skip_humor": True, "skip_reason": "skip"}
         ),
+        "humble_editor": _cand_chat(
+            {"device": "humble_editor", "skip_humor": True, "skip_reason": "skip"}
+        ),
         "straight": _cand_chat(
             {
                 "device": "straight",
@@ -515,6 +531,9 @@ async def test_humor_pipeline_post_compress_gate_enforces_30_word_and_tone_lock(
         "direct_pain_fix": _cand_chat(
             {"device": "direct_pain_fix", "skip_humor": True, "skip_reason": "skip"}
         ),
+        "humble_editor": _cand_chat(
+            {"device": "humble_editor", "skip_humor": True, "skip_reason": "skip"}
+        ),
         "straight": _cand_chat(
             {"device": "straight", "caption": "聽日十號，記得留意天氣。", "hashtags": ["#天氣"]}
         ),
@@ -544,7 +563,13 @@ async def test_humor_pipeline_post_compress_gate_enforces_30_word_and_tone_lock(
 def test_humor_prompts_share_executor_constraints_and_few_shots() -> None:
     from internal.session import prompts
 
-    for device in ("blunt_translation", "sharp_insight", "direct_pain_fix", "straight"):
+    for device in (
+        "blunt_translation",
+        "sharp_insight",
+        "direct_pain_fix",
+        "humble_editor",
+        "straight",
+    ):
         prompt = prompts.humor_diverge_prompt(device)
         assert f"`{device}`" in prompt
         for token in (

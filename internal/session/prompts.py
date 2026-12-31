@@ -164,7 +164,7 @@ Return JSON only:
   "angles": ["short user-facing angle summary", ...],
   "angle_ideas": [
     {{
-      "device": "blunt_translation" | "sharp_insight" | "direct_pain_fix" | "straight",
+      "device": "blunt_translation" | "sharp_insight" | "direct_pain_fix" | "humble_editor" | "straight",
       "observation": "Concrete HK detail or pain",
       "expected_frame": "Normal assumption",
       "twist": "Sharp reframe or direct fix (empty string if device is straight)",
@@ -180,7 +180,7 @@ Facts must be grounded in the provided signals.
 If signals_trusted is false, do not treat signals as current market facts; avoid stats/rankings and do not invent citations.
 Prefer zh-HK for user-facing strings in can_do/angles/angle_ideas/summary when the company is HK-focused.
 Every angle MUST be built inside `angle_ideas` via Frame-shifting (observation → expected_frame → twist → angle), and `angles` must mirror the `angle` strings in the same order:
-- Assign a DIFFERENT `device` to each offered angle (e.g. one `blunt_translation`, one `sharp_insight`, one `direct_pain_fix`) so the user gets genuinely different angles, not 3 copies of the same line.
+- Assign a DIFFERENT `device` to each offered angle (e.g. one `blunt_translation`, one `sharp_insight`, one `direct_pain_fix` or `humble_editor`) so the user gets genuinely different angles, not 3 copies of the same line.
 - If `roast_level == 0` or the topic has no natural comedic hook (e.g. sensitive announcement), use `device: "straight"` with `twist: ""` — never force a joke.
 - Include the product bridge when promoting a product (if the user only asked for a pure seek-attention / engagement post with no product sell, keep it punchy without forcing a pitch) — never generic「提升品牌曝光」or roasting a named institution.
 cannot_do must include: inventing stats, publishing without UI Confirm, humour that hurts the brand, punching down on named orgs/events as the joke.
@@ -273,6 +273,13 @@ _HUMOR_DEVICE_RULES: dict[str, str] = {
         "and connect it directly to how the product solves it (15–30 字). Zero whimsical "
         "metaphors, zero detour stories, no `!`/`！`, no `……`, no brochure chant."
     ),
+    "humble_editor": (
+        "`humble_editor` (貼地小編 — 擺自己喺低位搏共鳴): speak from a lower, ordinary-person "
+        "status — admit the editor/brand has the same petty laziness, tight budget, or "
+        "wanting-to-leave-work weakness as the reader, never lecturing from above (12–30 字). "
+        "Keep it dry and casual — ZERO fake-cute baby talk (`BB 們`, `🥺👉👈`), ZERO `!`/`！`, "
+        "ZERO `……`, ZERO self-laughing."
+    ),
     "straight": (
         "`straight` (零玩笑乾淨版 — SKIP / 正式通知專用): write a crisp, natural, human HK "
         "post with ZERO jokes, ZERO twists, and ZERO PR stiffness (up to 60 字 for formal "
@@ -341,7 +348,7 @@ Return JSON only matching DraftOut:
   "hashtags": ["#...", ...],
   "cta": "short natural CTA if selling, or \"\" for pure minimalist seek-attention",
   "source_signal_ids": ["ids relied on from the chosen candidate"],
-  "selected_device": "blunt_translation" | "sharp_insight" | "direct_pain_fix" | "straight"
+  "selected_device": "blunt_translation" | "sharp_insight" | "direct_pain_fix" | "humble_editor" | "straight"
 }}
 {_CRAFT_BLOCK}
 

@@ -105,8 +105,8 @@ Default Level: `1` (if unspecified in `entities.profile.roast_level`).
   > 留言「Soup」即睇限時八折優惠！  
   > #快煮湯包 #夜宵必備 #香港打工仔
 
-### Level 1: 輕鬆小編 (Default - Dry Everyday Wit)
-- **Tone:** Observant, deadpan, relatable micro-moment, short and clean, zero preaching.
+### Level 1: 輕鬆小編 (Default - Dry Everyday Wit & Humble Editor)
+- **Tone:** Observant, deadpan, or **貼地小編低位共鳴** (putting the editor/brand in the same ordinary, slightly lazy/tired boat as the reader — never lecturing from above, zero baby-talk or fake intimacy), short and clean, zero preaching.
 - **Example A (Soft Sell):**
   > 瞓咗落床先發現廳盞燈未熄。  
   > 望住張被三秒，決定今晚當屋企有鬼算。  

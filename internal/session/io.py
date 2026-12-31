@@ -53,6 +53,7 @@ ComedyDevice = Literal[
     "blunt_translation",
     "sharp_insight",
     "direct_pain_fix",
+    "humble_editor",
     "straight",
 ]
 

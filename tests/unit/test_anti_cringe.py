@@ -69,7 +69,7 @@ def test_30_word_and_2_line_limits_for_comedy_vs_straight() -> None:
 
 @pytest.mark.parametrize(
     "device",
-    ["blunt_translation", "sharp_insight", "direct_pain_fix"],
+    ["blunt_translation", "sharp_insight", "direct_pain_fix", "humble_editor"],
 )
 def test_comedy_devices_ban_bangs_ellipsis_self_laugh_and_emoji_stack(
     device: str,
