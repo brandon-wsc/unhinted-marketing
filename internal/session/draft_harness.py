@@ -341,6 +341,20 @@ def _attach_knowledge_slices(target: dict[str, Any], payload: dict[str, Any]) ->
         target["knowledge_slices"] = ks_slices
 
 
+def _normalize_parsed_brief(parsed: BriefOut) -> dict[str, Any]:
+    brief = parsed.model_dump()
+    if not brief.get("angles") and brief.get("angle_ideas"):
+        brief["angles"] = offered_angles(brief)
+    idx = brief.get("recommended_angle_index")
+    if (
+        not isinstance(idx, int)
+        or isinstance(idx, bool)
+        or not (0 <= idx < len(offered_angles(brief)))
+    ):
+        brief["recommended_angle_index"] = None
+    return brief
+
+
 async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
     """Context → trend rank → product match → BriefOut, as one tool call."""
     update: dict[str, Any] = {"mode": MODE_AGENT}
@@ -384,16 +398,7 @@ async def run_propose_angles(payload: dict[str, Any]) -> ProposeAnglesResult:
         _brainstorm_override,
     )
     if parsed:
-        brief = parsed.model_dump()
-        if not brief.get("angles") and brief.get("angle_ideas"):
-            brief["angles"] = offered_angles(brief)
-        idx = brief.get("recommended_angle_index")
-        if (
-            not isinstance(idx, int)
-            or isinstance(idx, bool)
-            or not (0 <= idx < len(offered_angles(brief)))
-        ):
-            brief["recommended_angle_index"] = None
+        brief = _normalize_parsed_brief(parsed)
     else:
         brief = _fallback_brief(update["audience_catalog"], signals)
 

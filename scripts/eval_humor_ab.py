@@ -16,14 +16,12 @@ import logging
 import os
 import sys
 from collections import Counter
-from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import patch
 
-from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
 from internal.config import settings
@@ -32,10 +30,16 @@ from internal.llm.router import LlmProviderError, ModelTier, has_llm_credentials
 from internal.session import execute_harness as EH
 from internal.session import harness as H
 from internal.session.anti_cringe import scan_anti_cringe
-from internal.session.io import DraftOut
 from internal.session.voice import scan_draft_voice
 from schemas.tools import QueryMarketTrendsResponse
 from tests.eval.voice_judge import judge_draft
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Sequence
+
+    from langchain_core.language_models import BaseChatModel
+
+    from internal.session.io import DraftOut
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +154,18 @@ def set_pairwise_judge_model_override(model: BaseChatModel | None) -> None:
     _pairwise_model_override = model
 
 
+def _resolve_pairwise_winner(
+    winner: Literal["A", "B", "tie"],
+    *,
+    flip: bool,
+) -> Literal["single", "harness", "tie"]:
+    if winner == "tie":
+        return "tie"
+    if flip:
+        return "harness" if winner == "A" else "single"
+    return "single" if winner == "A" else "harness"
+
+
 async def judge_pairwise(
     *,
     brief: str,
@@ -194,11 +210,7 @@ async def judge_pairwise(
         logger.exception("pairwise judge failed")
         return "tie", "pairwise error"
 
-    if parsed.winner == "tie":
-        return "tie", parsed.reason
-    if flip:
-        return ("harness" if parsed.winner == "A" else "single"), parsed.reason
-    return ("single" if parsed.winner == "A" else "harness"), parsed.reason
+    return _resolve_pairwise_winner(parsed.winner, flip=flip), parsed.reason
 
 
 async def _score_arm(
@@ -301,45 +313,40 @@ def _mean(values: Sequence[float]) -> float | None:
     return round(sum(values) / len(values), 3)
 
 
-def summarize_ab_results(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    single_wits: list[float] = []
-    harness_wits: list[float] = []
-    single_overalls: list[float] = []
-    harness_overalls: list[float] = []
+def _collect_telemetry(
+    rows: Sequence[dict[str, Any]],
+) -> tuple[dict[str, int], dict[str, int], int]:
     outcomes: Counter[str] = Counter()
     culled_kinds: Counter[str] = Counter()
-    pairwise: Counter[str] = Counter()
     skipped_total = 0
-
     for row in rows:
-        sj = (row.get("single") or {}).get("judge")
-        hj = (row.get("harness") or {}).get("judge")
-        if isinstance(sj, dict):
-            single_wits.append(float(sj["wit"]))
-            single_overalls.append(float(sj["overall"]))
-        if isinstance(hj, dict):
-            harness_wits.append(float(hj["wit"]))
-            harness_overalls.append(float(hj["overall"]))
-        winner = row.get("pairwise_winner")
-        if winner:
-            pairwise[str(winner)] += 1
         trace = row.get("trace")
-        if isinstance(trace, dict):
-            outcomes[str(trace.get("outcome") or "unknown")] += 1
-            skipped_total += len(trace.get("skipped_devices") or [])
-            for rec in trace.get("culled") or []:
-                for kind in rec.get("cringe_hits") or []:
-                    culled_kinds[str(kind)] += 1
-                for rule in rec.get("voice_hits") or []:
-                    culled_kinds[f"voice:{rule}"] += 1
+        if not isinstance(trace, dict):
+            continue
+        outcomes[str(trace.get("outcome") or "unknown")] += 1
+        skipped_total += len(trace.get("skipped_devices") or [])
+        for rec in trace.get("culled") or []:
+            culled_kinds.update(str(kind) for kind in (rec.get("cringe_hits") or []))
+            culled_kinds.update(f"voice:{rule}" for rule in (rec.get("voice_hits") or []))
+    return dict(outcomes), dict(culled_kinds), skipped_total
 
+
+def summarize_ab_results(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    single_judges = [
+        j for r in rows if isinstance((j := (r.get("single") or {}).get("judge")), dict)
+    ]
+    harness_judges = [
+        j for r in rows if isinstance((j := (r.get("harness") or {}).get("judge")), dict)
+    ]
+    pairwise = Counter(str(w) for r in rows if (w := r.get("pairwise_winner")))
+    outcomes, culled_kinds, skipped_total = _collect_telemetry(rows)
     total = len(rows) or 1
     return {
         "cases": len(rows),
-        "single_mean_wit": _mean(single_wits),
-        "harness_mean_wit": _mean(harness_wits),
-        "single_mean_overall": _mean(single_overalls),
-        "harness_mean_overall": _mean(harness_overalls),
+        "single_mean_wit": _mean([float(j["wit"]) for j in single_judges]),
+        "harness_mean_wit": _mean([float(j["wit"]) for j in harness_judges]),
+        "single_mean_overall": _mean([float(j["overall"]) for j in single_judges]),
+        "harness_mean_overall": _mean([float(j["overall"]) for j in harness_judges]),
         "single_cringe_pass_rate": round(
             sum(1 for r in rows if (r.get("single") or {}).get("cringe_ok")) / total, 3
         ),
@@ -352,8 +359,8 @@ def summarize_ab_results(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "tie": pairwise["tie"],
         },
         "telemetry": {
-            "outcomes": dict(outcomes),
-            "culled_kinds": dict(culled_kinds),
+            "outcomes": outcomes,
+            "culled_kinds": culled_kinds,
             "skipped_devices_total": skipped_total,
         },
     }
@@ -396,6 +403,18 @@ def _stub_market_trends() -> Generator[None]:
         yield
 
 
+def _write_report(out_file: str, summary: dict[str, Any], rows: Sequence[dict[str, Any]]) -> None:
+    out_path = Path(out_file)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "summary": summary,
+        "rows": rows,
+    }
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Wrote report to {out_path}")
+
+
 async def _run_cli(args: argparse.Namespace) -> int:
     _silence_recording()
     if not has_llm_credentials():
@@ -421,15 +440,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
     _print_summary(rows, summary)
 
     if args.out:
-        out_path = Path(args.out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "generated_at": datetime.now(UTC).isoformat(),
-            "summary": summary,
-            "rows": rows,
-        }
-        out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"Wrote report to {out_path}")
+        await asyncio.to_thread(_write_report, args.out, summary, rows)
     return 0
 
 

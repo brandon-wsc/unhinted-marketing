@@ -98,6 +98,56 @@ def caption_word_count(text: str) -> int:
     return len(_WORD_UNIT_RE.findall(text))
 
 
+def _phrase_and_explain_hits(caption: str, cta: str) -> list[AntiCringeHit]:
+    folded = _fold(f"{caption}\n{cta}".strip())
+    hits = [
+        AntiCringeHit("cringe_phrase", f"banned crutch phrase: {phrase}")
+        for phrase in _CRINGE_PHRASES
+        if _fold(phrase) in folded
+    ]
+    if _PAREN_EXPLAIN_RE.search(caption):
+        hits.append(AntiCringeHit("explain_joke", "parenthetical joke explanation"))
+    if _INLINE_EXPLAIN_RE.search(caption):
+        hits.append(AntiCringeHit("explain_joke", "inline joke explanation"))
+    return hits
+
+
+def _size_and_tone_hits(
+    caption: str,
+    *,
+    device: str | None,
+    line_limit: int,
+    word_limit: int,
+    emoji_limit: int,
+) -> list[AntiCringeHit]:
+    hits: list[AntiCringeHit] = []
+    lines = [ln.strip() for ln in caption.splitlines() if ln.strip()]
+    if len(lines) > line_limit:
+        hits.append(AntiCringeHit("bloat", f"{len(lines)} lines > max {line_limit}"))
+    words = caption_word_count(caption)
+    if words > word_limit:
+        hits.append(AntiCringeHit("bloat", f"{words} words > max {word_limit}"))
+    emoji_count = len(_EMOJI_RE.findall(caption))
+    if emoji_count > emoji_limit:
+        hits.append(
+            AntiCringeHit("emoji_spam", f"{emoji_count} emojis > max {emoji_limit}")
+        )
+    if device in _COMEDY_DEVICES:
+        hits.extend(_comedy_tone_hits(caption, device))
+    return hits
+
+
+def _comedy_tone_hits(caption: str, device: str) -> list[AntiCringeHit]:
+    hits: list[AntiCringeHit] = []
+    if _SELF_LAUGH_RE.search(caption):
+        hits.append(AntiCringeHit("self_laugh", f"self-laughing token/emoji in {device}"))
+    if "!" in caption or "！" in caption:
+        hits.append(AntiCringeHit("tone_lock", f"exclamation mark in {device}"))
+    if _THEATRICAL_ELLIPSIS_RE.search(caption):
+        hits.append(AntiCringeHit("tone_lock", f"theatrical ellipsis in {device}"))
+    return hits
+
+
 def scan_anti_cringe(
     draft: Mapping[str, Any] | None,
     *,
@@ -126,42 +176,16 @@ def scan_anti_cringe(
     )
     emoji_limit = MAX_STRAIGHT_EMOJIS if is_straight else MAX_COMEDY_EMOJIS
 
-    hits: list[AntiCringeHit] = []
-    combined = f"{caption}\n{cta}".strip()
-    folded = _fold(combined)
-
-    for phrase in _CRINGE_PHRASES:
-        if _fold(phrase) in folded:
-            hits.append(AntiCringeHit("cringe_phrase", f"banned crutch phrase: {phrase}"))
-
-    if _PAREN_EXPLAIN_RE.search(caption):
-        hits.append(AntiCringeHit("explain_joke", "parenthetical joke explanation"))
-    if _INLINE_EXPLAIN_RE.search(caption):
-        hits.append(AntiCringeHit("explain_joke", "inline joke explanation"))
-
-    lines = [ln.strip() for ln in caption.splitlines() if ln.strip()]
-    if len(lines) > line_limit:
-        hits.append(AntiCringeHit("bloat", f"{len(lines)} lines > max {line_limit}"))
-    words = caption_word_count(caption)
-    if words > word_limit:
-        hits.append(AntiCringeHit("bloat", f"{words} words > max {word_limit}"))
-
-    emoji_count = len(_EMOJI_RE.findall(caption))
-    if emoji_count > emoji_limit:
-        hits.append(
-            AntiCringeHit("emoji_spam", f"{emoji_count} emojis > max {emoji_limit}")
+    hits = _phrase_and_explain_hits(caption, cta)
+    hits.extend(
+        _size_and_tone_hits(
+            caption,
+            device=device,
+            line_limit=line_limit,
+            word_limit=word_limit,
+            emoji_limit=emoji_limit,
         )
-
-    if device in _COMEDY_DEVICES:
-        if _SELF_LAUGH_RE.search(caption):
-            hits.append(
-                AntiCringeHit("self_laugh", f"self-laughing token/emoji in {device}")
-            )
-        if "!" in caption or "！" in caption:
-            hits.append(AntiCringeHit("tone_lock", f"exclamation mark in {device}"))
-        if _THEATRICAL_ELLIPSIS_RE.search(caption):
-            hits.append(AntiCringeHit("tone_lock", f"theatrical ellipsis in {device}"))
-
+    )
     return AntiCringeResult(tuple(hits))
 
 

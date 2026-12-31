@@ -137,6 +137,7 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import json
+
     from internal.llm import recorder
 
     sent: list = []
@@ -243,6 +244,7 @@ async def test_humor_pipeline_skip_humor_exits_to_straight(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import json
+
     from internal.llm import recorder
 
     sent: list = []
@@ -284,6 +286,7 @@ async def test_humor_pipeline_explicit_serious_notice_bypasses_comedy_lanes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import json
+
     from internal.llm import recorder
 
     sent: list = []
@@ -322,6 +325,7 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import json
+
     from internal.llm import recorder
 
     sent: list = []
