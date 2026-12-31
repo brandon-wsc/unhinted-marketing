@@ -143,42 +143,36 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
     monkeypatch.setattr(recorder, "submit", sent.append)
 
     diverge = {
-        "deadpan": _cand_chat(
+        "blunt_translation": _cand_chat(
             {
-                "device": "deadpan",
-                "observation": "老細話改少少",
-                "expected_frame": "五分鐘搞掂",
-                "twist": "其實要 OT",
+                "device": "blunt_translation",
+                "angle_note": "老細話改少少",
                 "caption": "當你以為五分鐘搞掂！其實要 OT 😂",
                 "hashtags": ["#OT"],
                 "cta": "",
             }
         ),
-        "understatement": _cand_chat(
+        "sharp_insight": _cand_chat(
             {
-                "device": "understatement",
-                "observation": "老細話改少少",
-                "expected_frame": "細改動",
-                "twist": "聽完就知準備 OT",
-                "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
+                "device": "sharp_insight",
+                "angle_note": "改少少潛台詞",
+                "caption": "好簡單改少少 即係準備 OT",
                 "hashtags": ["#職場生存", "#OT"],
                 "cta": "",
             }
         ),
-        "absurd_escalation": _cand_chat(
+        "direct_pain_fix": _cand_chat(
             {
-                "device": "absurd_escalation",
+                "device": "direct_pain_fix",
                 "skip_humor": True,
-                "skip_reason": "no clean escalation",
+                "skip_reason": "pure seek-attention post without product",
                 "caption": "",
             }
         ),
         "straight": _cand_chat(
             {
                 "device": "straight",
-                "observation": "重複改稿",
-                "expected_frame": "人手改",
-                "twist": "",
+                "angle_note": "重複改稿",
                 "caption": "重複改稿最花時間，用自動化工具慳返啲功夫。",
                 "hashtags": ["#自動化"],
                 "cta": "了解更多",
@@ -191,10 +185,11 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
                 out_call(
                     "DraftOut",
                     {
-                        "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
+                        "caption": "好簡單改少少 即係準備 OT",
                         "hashtags": ["#職場生存", "#OT"],
                         "cta": "",
                         "source_signal_ids": [],
+                        "selected_device": "sharp_insight",
                     },
                 )
             ]
@@ -218,9 +213,9 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
     # 4 independent parallel diverge calls (roast_level=2) + 1 blind compress call
     assert len(sent) == 5
     diverge_prompts = [rec.system_prompt for rec in sent[:4]]
-    assert any("`deadpan`" in p for p in diverge_prompts)
-    assert any("`understatement`" in p for p in diverge_prompts)
-    assert any("`absurd_escalation`" in p for p in diverge_prompts)
+    assert any("`blunt_translation`" in p for p in diverge_prompts)
+    assert any("`sharp_insight`" in p for p in diverge_prompts)
+    assert any("`direct_pain_fix`" in p for p in diverge_prompts)
     assert any("`straight`" in p for p in diverge_prompts)
     compress_input = json.loads(sent[-1].user_prompt)
     assert compress_input["company"] == {"name": "Unhinted"}
@@ -228,12 +223,10 @@ async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survi
     assert compress_input["signals_trusted"] is False
     cand_dump = json.dumps(compress_input["candidates"], ensure_ascii=False)
     assert "當你以為" not in cand_dump
-    assert "understatement" in cand_dump
-    assert "absurd_escalation" not in cand_dump
+    assert "sharp_insight" in cand_dump
+    assert "direct_pain_fix" not in cand_dump
     for item in compress_input["candidates"]:
-        assert "observation" not in item
-        assert "expected_frame" not in item
-        assert "twist" not in item
+        assert "angle_note" not in item
 
 
 @pytest.mark.asyncio
@@ -247,14 +240,14 @@ async def test_humor_pipeline_skip_humor_exits_to_straight(
     monkeypatch.setattr(recorder, "submit", sent.append)
 
     diverge = {
-        "deadpan": _cand_chat(
-            {"device": "deadpan", "skip_humor": True, "skip_reason": "maintenance"}
+        "blunt_translation": _cand_chat(
+            {"device": "blunt_translation", "skip_humor": True, "skip_reason": "serious"}
         ),
-        "understatement": _cand_chat(
-            {"device": "understatement", "skip_humor": True, "skip_reason": "maintenance"}
+        "sharp_insight": _cand_chat(
+            {"device": "sharp_insight", "skip_humor": True, "skip_reason": "serious"}
         ),
-        "absurd_escalation": _cand_chat(
-            {"device": "absurd_escalation", "skip_humor": True, "skip_reason": "maintenance"}
+        "direct_pain_fix": _cand_chat(
+            {"device": "direct_pain_fix", "skip_humor": True, "skip_reason": "serious"}
         ),
         "straight": _cand_chat(
             {
@@ -275,6 +268,44 @@ async def test_humor_pipeline_skip_humor_exits_to_straight(
 
 
 @pytest.mark.asyncio
+async def test_humor_pipeline_explicit_serious_notice_bypasses_comedy_lanes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from internal.llm import recorder
+
+    sent: list = []
+    monkeypatch.setattr(recorder, "submit", sent.append)
+
+    diverge = {
+        "straight": _cand_chat(
+            {
+                "device": "straight",
+                "caption": "下月一號起海外簽賬手續費調整至 2.1%，詳情見網站。",
+                "hashtags": ["#ClearPayHK"],
+                "cta": "",
+            }
+        ),
+    }
+    compress = _ScriptedChat(messages=iter([]))
+    EH.set_humor_pipeline_overrides(diverge=diverge, compress=compress)
+    payload = json.dumps(
+        {
+            "voice_pack": {"roast_level": 3},
+            "user_request": "出個清楚穩陣、零玩笑嘅正式客戶通知 post。",
+        },
+        ensure_ascii=False,
+    )
+    with EH.capture_humor_traces() as traces:
+        parsed = await EH.run_executor_post_agent(payload)
+    assert parsed is not None
+    assert "2.1%" in parsed.caption
+    assert len(sent) == 1
+    assert traces[-1].outcome == "straight_skip"
+    assert traces[-1].selected_device == "straight"
+
+
+@pytest.mark.asyncio
 async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -285,16 +316,16 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     monkeypatch.setattr(recorder, "submit", sent.append)
 
     diverge = {
-        "deadpan": _cand_chat(
+        "direct_pain_fix": _cand_chat(
             {
-                "device": "deadpan",
+                "device": "direct_pain_fix",
                 "caption": "想像一下唔使落床熄燈！😂",
                 "hashtags": ["#智能家居"],
             }
         ),
-        "understatement": _cand_chat(
+        "blunt_translation": _cand_chat(
             {
-                "device": "understatement",
+                "device": "blunt_translation",
                 "caption": "當你以為起身熄燈好簡單",
                 "hashtags": ["#智能家居"],
             }
@@ -314,7 +345,7 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
     assert parsed.caption == "裝返個智能燈掣，瞓落床都熄到燈。"
-    # roast_level=1 runs 3 independent lanes (deadpan, understatement, straight); no compress call
+    # roast_level=1 runs 3 independent lanes (direct_pain_fix, blunt_translation, straight)
     assert len(sent) == 3
 
 
@@ -324,7 +355,7 @@ def test_brief_out_angle_ideas_populates_offered_angles() -> None:
     brief = BriefOut(
         angle_ideas=[
             AngleIdea(
-                device="deadpan",
+                device="sharp_insight",
                 observation="聽日 10 號",
                 expected_frame="以為掛十號風球",
                 twist="只係日曆 10 號",
@@ -420,19 +451,19 @@ async def test_humor_pipeline_post_compress_gate_rejects_cringe_and_falls_back()
     import json
 
     diverge = {
-        "deadpan": _cand_chat(
-            {"device": "deadpan", "skip_humor": True, "skip_reason": "skip"}
+        "blunt_translation": _cand_chat(
+            {"device": "blunt_translation", "skip_humor": True, "skip_reason": "skip"}
         ),
-        "understatement": _cand_chat(
+        "sharp_insight": _cand_chat(
             {
-                "device": "understatement",
-                "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
+                "device": "sharp_insight",
+                "caption": "好簡單改少少 即係準備 OT",
                 "hashtags": ["#OT"],
                 "cta": "",
             }
         ),
-        "absurd_escalation": _cand_chat(
-            {"device": "absurd_escalation", "skip_humor": True, "skip_reason": "skip"}
+        "direct_pain_fix": _cand_chat(
+            {"device": "direct_pain_fix", "skip_humor": True, "skip_reason": "skip"}
         ),
         "straight": _cand_chat(
             {
@@ -452,6 +483,7 @@ async def test_humor_pipeline_post_compress_gate_rejects_cringe_and_falls_back()
                         "caption": "當你以為改少少好快搞掂（因為其實即係由頭做過）",
                         "hashtags": ["#OT"],
                         "cta": "",
+                        "selected_device": "sharp_insight",
                     },
                 )
             ]
@@ -461,27 +493,27 @@ async def test_humor_pipeline_post_compress_gate_rejects_cringe_and_falls_back()
     payload = json.dumps({"voice_pack": {"roast_level": 2}}, ensure_ascii=False)
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
-    assert parsed.caption == "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。"
+    assert parsed.caption == "好簡單改少少 即係準備 OT"
 
 
 @pytest.mark.asyncio
-async def test_humor_pipeline_post_compress_gate_enforces_deadpan_lock() -> None:
+async def test_humor_pipeline_post_compress_gate_enforces_30_word_and_tone_lock() -> None:
     import json
 
     diverge = {
-        "deadpan": _cand_chat(
+        "blunt_translation": _cand_chat(
             {
-                "device": "deadpan",
+                "device": "blunt_translation",
                 "caption": "重大宣布聽日 10 號。",
                 "hashtags": ["#十號"],
                 "cta": "",
             }
         ),
-        "understatement": _cand_chat(
-            {"device": "understatement", "skip_humor": True, "skip_reason": "skip"}
+        "sharp_insight": _cand_chat(
+            {"device": "sharp_insight", "skip_humor": True, "skip_reason": "skip"}
         ),
-        "absurd_escalation": _cand_chat(
-            {"device": "absurd_escalation", "skip_humor": True, "skip_reason": "skip"}
+        "direct_pain_fix": _cand_chat(
+            {"device": "direct_pain_fix", "skip_humor": True, "skip_reason": "skip"}
         ),
         "straight": _cand_chat(
             {"device": "straight", "caption": "聽日十號，記得留意天氣。", "hashtags": ["#天氣"]}
@@ -496,6 +528,7 @@ async def test_humor_pipeline_post_compress_gate_enforces_deadpan_lock() -> None
                         "caption": "重大宣布聽日 10 號！😂",
                         "hashtags": ["#十號"],
                         "cta": "",
+                        "selected_device": "blunt_translation",
                     },
                 )
             ]
@@ -511,7 +544,7 @@ async def test_humor_pipeline_post_compress_gate_enforces_deadpan_lock() -> None
 def test_humor_prompts_share_executor_constraints_and_few_shots() -> None:
     from internal.session import prompts
 
-    for device in ("deadpan", "understatement", "absurd_escalation", "straight"):
+    for device in ("blunt_translation", "sharp_insight", "direct_pain_fix", "straight"):
         prompt = prompts.humor_diverge_prompt(device)
         assert f"`{device}`" in prompt
         for token in (
@@ -525,4 +558,4 @@ def test_humor_prompts_share_executor_constraints_and_few_shots() -> None:
         assert "Few-shot Examples" in prompt
     for token in ("chosen_angle", "image_format", "comic_4panel", "company.name", "signals_trusted"):
         assert token in prompts.EXECUTOR_POST_COMPRESS
-    assert "Blind-Reader Selection" in prompts.EXECUTOR_POST_COMPRESS
+    assert "30 字" in prompts.EXECUTOR_POST_COMPRESS

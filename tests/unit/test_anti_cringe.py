@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import pytest
 
-from internal.session.anti_cringe import scan_anti_cringe
+from internal.session.anti_cringe import caption_word_count, scan_anti_cringe
 
 
 @pytest.mark.parametrize(
     "caption",
     [
         "重大宣布聽日 10 號。",
-        "好多人都無師自通咁理解咗「鋸齒式智能」：\n就係 AI 嘅能力已經夠取代黑人憎嘅同事，但取代唔到自己。",
+        "好簡單改少少 即係準備 OT",
+        "對好多人嚟講 AI 違反緊自然法則 因為喺佢哋過咗 35 歲先出現",
+        "跌咗鎖匙俾女朋友鬧 用 KeylessHK 智能門鎖 指紋一撳就入得",
         "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
-        "瞓咗落床先發現廳盞燈未熄。\n望住張被三秒，決定今晚當屋企有鬼算。\n裝返個智能燈掣啦，唔使次次同自己鬥氣。",
-        "世界上最遙遠嘅距離，係張床同房門開關嘅距離。\n裝返個智能燈掣啦，唔使次次同自己鬥氣。",
     ],
 )
-def test_golden_positives_pass_deadpan_gate(caption: str) -> None:
-    res = scan_anti_cringe({"caption": caption}, device="deadpan")
+def test_golden_positives_pass_30_word_comedy_gate(caption: str) -> None:
+    assert caption_word_count(caption) <= 30
+    res = scan_anti_cringe({"caption": caption}, device="sharp_insight")
     assert res.passed, res.hits
 
 
@@ -45,26 +46,51 @@ def test_parenthetical_joke_explanation_caught() -> None:
     assert any(h.kind == "explain_joke" for h in res.hits)
 
 
-def test_bloat_line_and_char_limits() -> None:
-    too_many_lines = "\n".join(f"第 {i} 行" for i in range(6))
-    res_lines = scan_anti_cringe({"caption": too_many_lines})
+def test_30_word_and_2_line_limits_for_comedy_vs_straight() -> None:
+    too_many_lines = "第一行\n第二行\n第三行"
+    res_lines = scan_anti_cringe({"caption": too_many_lines}, device="sharp_insight")
     assert any(h.kind == "bloat" for h in res_lines.hits)
 
-    too_long = "返工" * 100
-    res_chars = scan_anti_cringe({"caption": too_long})
-    assert any(h.kind == "bloat" for h in res_chars.hits)
+    over_30_words = (
+        "星期一下午三點會議室老細話五分鐘點知我靈魂好有禮貌咁出去唞咗陣飲一啖冷萃佢先坐返低"
+    )
+    assert caption_word_count(over_30_words) > 30
+    res_words = scan_anti_cringe({"caption": over_30_words}, device="sharp_insight")
+    assert any(h.kind == "bloat" for h in res_words.hits)
+
+    # Straight formal notice is allowed up to 4 lines / 60 words.
+    notice = (
+        "【維護通知】\n今晚 02:00–04:00 轉賬服務暫停維護。\n"
+        "急住轉錢請於兩點前完成，四點後恢復正常。"
+    )
+    res_straight = scan_anti_cringe({"caption": notice}, device="straight")
+    assert res_straight.passed, res_straight.hits
 
 
-def test_deadpan_lock_bans_bangs_self_laugh_and_emoji_stack() -> None:
-    bang = scan_anti_cringe({"caption": "聽完就知準備 OT！"}, device="deadpan")
-    assert any(h.kind == "deadpan_lock" for h in bang.hits)
+@pytest.mark.parametrize(
+    "device",
+    ["blunt_translation", "sharp_insight", "direct_pain_fix"],
+)
+def test_comedy_devices_ban_bangs_ellipsis_self_laugh_and_emoji_stack(
+    device: str,
+) -> None:
+    bang = scan_anti_cringe({"caption": "聽完就知準備 OT！"}, device=device)
+    assert any(h.kind == "tone_lock" for h in bang.hits)
 
-    laugh = scan_anti_cringe({"caption": "聽完就知準備 OT 😂"}, device="deadpan")
-    assert any(h.kind == "deadpan_lock" for h in laugh.hits)
+    ellipsis = scan_anti_cringe({"caption": "冇帶鎖匙係一種……戶外活動"}, device=device)
+    assert any(h.kind == "tone_lock" for h in ellipsis.hits)
 
-    emojis = scan_anti_cringe({"caption": "聽完就知準備 OT 🔥⚡"}, device="deadpan")
-    assert any(h.kind == "deadpan_lock" for h in emojis.hits)
+    laugh = scan_anti_cringe({"caption": "老細話改少少 哈哈"}, device=device)
+    assert any(h.kind == "self_laugh" for h in laugh.hits)
 
-    # Non-deadpan device is allowed to use an exclamation mark.
-    non_deadpan = scan_anti_cringe({"caption": "聽完就知準備 OT！"}, device="absurd_escalation")
-    assert non_deadpan.passed
+    emojis = scan_anti_cringe({"caption": "聽完就知準備 OT 🔥⚡"}, device=device)
+    assert any(h.kind == "emoji_spam" for h in emojis.hits)
+
+
+def test_emoji_spam_caught_on_straight_over_2() -> None:
+    res = scan_anti_cringe({"caption": "呢款產品真係好正 🔥🛒✨"}, device="straight")
+    assert not res.passed
+    assert any(h.kind == "emoji_spam" for h in res.hits)
+
+    ok = scan_anti_cringe({"caption": "今晚早啲收工 ☕️✨"}, device="straight")
+    assert ok.passed

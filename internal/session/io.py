@@ -50,18 +50,17 @@ class TrendRank(BaseModel):
 
 
 ComedyDevice = Literal[
-    "deadpan",
-    "understatement",
-    "absurd_escalation",
-    "self_deprecation",
+    "blunt_translation",
+    "sharp_insight",
+    "direct_pain_fix",
     "straight",
 ]
 
 
 class AngleIdea(BaseModel):
-    """Structured comedy idea — forces concrete observation + frame-shift before copy."""
+    """Structured angle idea for brief proposals."""
 
-    device: ComedyDevice = "deadpan"
+    device: ComedyDevice = "sharp_insight"
     observation: str = ""
     expected_frame: str = ""
     twist: str = ""
@@ -93,12 +92,10 @@ def offered_angles(brief: dict[str, Any] | None) -> list[str]:
 
 
 class HumorCandidate(BaseModel):
-    """One device-assigned candidate with explicit Frame-shifting structure."""
+    """One device-assigned candidate capped to sharp HK social copy."""
 
-    device: ComedyDevice = "deadpan"
-    observation: str = ""
-    expected_frame: str = ""
-    twist: str = ""
+    device: ComedyDevice = "sharp_insight"
+    angle_note: str = ""
     caption: str = ""
     hashtags: list[str] = Field(default_factory=list)
     cta: str = ""
@@ -125,6 +122,7 @@ class DraftOut(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
     cta: str = ""
     source_signal_ids: list[str] = Field(default_factory=list)
+    selected_device: ComedyDevice | None = None
 
 
 class ReviewOut(BaseModel):

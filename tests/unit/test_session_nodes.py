@@ -571,7 +571,7 @@ def test_reviewer_payload_strips_angle_ideas_blueprint() -> None:
             "angles": ["重大宣布聽日 10 號"],
             "angle_ideas": [
                 {
-                    "device": "deadpan",
+                    "device": "sharp_insight",
                     "observation": "聽日係 10 號",
                     "expected_frame": "以為打十號風球",
                     "twist": "其實只係日曆 10 號",

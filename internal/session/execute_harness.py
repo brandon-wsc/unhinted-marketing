@@ -11,8 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass
+from typing import Any, Literal
 
 from langchain_core.language_models import BaseChatModel
 
@@ -34,6 +37,70 @@ from internal.session.voice import normalize_roast_level, scan_draft_voice
 logger = logging.getLogger(__name__)
 
 EXECUTE_TOOL_NAMES = frozenset({"query_market_trends"})
+
+HumorOutcome = Literal[
+    "compressed",
+    "post_compress_fallback",
+    "compress_miss_fallback",
+    "straight_skip",
+    "straight_all_culled",
+    "single_pass_fallback",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class HumorCullRecord:
+    device: ComedyDevice
+    voice_hits: tuple[str, ...] = ()
+    cringe_hits: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HumorPipelineTrace:
+    roast_level: int
+    devices: tuple[ComedyDevice, ...]
+    generated_devices: tuple[ComedyDevice, ...]
+    skipped_devices: tuple[ComedyDevice, ...]
+    culled: tuple[HumorCullRecord, ...]
+    surviving_comedy: tuple[ComedyDevice, ...]
+    outcome: HumorOutcome
+    selected_device: ComedyDevice | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+_humor_trace_sink: ContextVar[list[HumorPipelineTrace] | None] = ContextVar(
+    "_humor_trace_sink", default=None
+)
+
+
+@contextmanager
+def capture_humor_traces() -> Generator[list[HumorPipelineTrace]]:
+    """Opt-in context manager capturing HumorPipelineTrace records in this task."""
+    buf: list[HumorPipelineTrace] = []
+    token = _humor_trace_sink.set(buf)
+    try:
+        yield buf
+    finally:
+        _humor_trace_sink.reset(token)
+
+
+def _record_humor_trace(trace: HumorPipelineTrace) -> None:
+    logger.info(
+        "humor_pipeline: roast=%d outcome=%s selected=%s devices=%s generated=%d skipped=%d culled=%d surviving=%d",
+        trace.roast_level,
+        trace.outcome,
+        trace.selected_device or "none",
+        ",".join(trace.devices),
+        len(trace.generated_devices),
+        len(trace.skipped_devices),
+        len(trace.culled),
+        len(trace.surviving_comedy),
+    )
+    sink = _humor_trace_sink.get()
+    if sink is not None:
+        sink.append(trace)
 
 _model_override: BaseChatModel | None = None
 _diverge_model_override: BaseChatModel | Mapping[str, BaseChatModel] | None = None
@@ -77,11 +144,29 @@ def _candidate_out_ok(parsed: Any) -> bool:
     return bool((parsed.caption or "").strip()) or bool(parsed.skip_humor)
 
 
+_SERIOUS_NOTICE_MARKERS: tuple[str, ...] = (
+    "零玩笑",
+    "唔好講笑",
+    "唔好搞笑",
+    "嚴肅通知",
+    "正式通知",
+    "正式公告",
+    "客戶通知",
+    "維護通知",
+    "例行維護",
+)
+
+
+def _is_explicit_no_joke_request(payload: dict[str, Any]) -> bool:
+    req = str(payload.get("user_request") or "")
+    return any(marker in req for marker in _SERIOUS_NOTICE_MARKERS)
+
+
 def devices_for_roast_level(roast_level: int) -> tuple[ComedyDevice, ...]:
     """Select independent parallel writer lanes for a company's roast level."""
     if roast_level >= 2:
-        return ("deadpan", "understatement", "absurd_escalation", "straight")
-    return ("deadpan", "understatement", "straight")
+        return ("blunt_translation", "sharp_insight", "direct_pain_fix", "straight")
+    return ("direct_pain_fix", "blunt_translation", "straight")
 
 
 def _parse_payload(user_prompt: str) -> dict[str, Any]:
@@ -148,19 +233,15 @@ def _draft_passes_gates(
     return cringe_res.passed
 
 
-def cull_humor_candidates(
+def _cull_humor_candidates_with_audit(
     batch: HumorCandidatesOut,
     *,
     company_forbidden: Sequence[str] = (),
-) -> tuple[list[HumorCandidate], HumorCandidate | None]:
-    """Run deterministic anti-cringe + voice-lint gates over divergent candidates.
-
-    Returns ``(surviving_comedy, best_straight)``. Comedy candidates that hit
-    any anti-cringe or hard voice-lint rule are culled before selection.
-    """
+) -> tuple[list[HumorCandidate], HumorCandidate | None, tuple[HumorCullRecord, ...]]:
     surviving_comedy: list[HumorCandidate] = []
     clean_straight: HumorCandidate | None = None
     fallback_straight: HumorCandidate | None = None
+    culled: list[HumorCullRecord] = []
 
     for cand in batch.candidates:
         if not (cand.caption or "").strip():
@@ -183,8 +264,32 @@ def cull_humor_candidates(
 
         if clean:
             surviving_comedy.append(cand)
+        else:
+            culled.append(
+                HumorCullRecord(
+                    device=cand.device,
+                    voice_hits=tuple(h.rule_id for h in voice_res.hard_hits),
+                    cringe_hits=tuple(h.kind for h in cringe_res.hits),
+                )
+            )
 
-    return surviving_comedy, clean_straight or fallback_straight
+    return surviving_comedy, clean_straight or fallback_straight, tuple(culled)
+
+
+def cull_humor_candidates(
+    batch: HumorCandidatesOut,
+    *,
+    company_forbidden: Sequence[str] = (),
+) -> tuple[list[HumorCandidate], HumorCandidate | None]:
+    """Run deterministic anti-cringe + voice-lint gates over divergent candidates.
+
+    Returns ``(surviving_comedy, best_straight)``. Comedy candidates that hit
+    any anti-cringe or hard voice-lint rule are culled before selection.
+    """
+    surviving_comedy, straight, _culled = _cull_humor_candidates_with_audit(
+        batch, company_forbidden=company_forbidden
+    )
+    return surviving_comedy, straight
 
 
 async def _run_single_pass_executor(user_prompt: str) -> DraftOut | None:
@@ -235,10 +340,37 @@ async def _run_diverge_device(
 
 
 async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
-    """3-stage humor harness: Parallel Diverge -> Anti-Cringe Gate -> Blind Compress."""
+    """3-stage humor harness: Parallel Diverge -> 30-Word Anti-Cringe Gate -> Blind Compress."""
     payload = _parse_payload(user_prompt)
     roast_level = _payload_roast_level(payload)
     forbidden = _payload_forbidden_phrases(payload)
+
+    if _is_explicit_no_joke_request(payload):
+        straight_out = await _run_diverge_device("straight", user_prompt)
+        if straight_out is not None and (straight_out.caption or "").strip():
+            straight_cand = HumorCandidate(
+                device="straight",
+                angle_note=straight_out.angle_note,
+                caption=straight_out.caption,
+                hashtags=list(straight_out.hashtags),
+                cta=straight_out.cta,
+                source_signal_ids=list(straight_out.source_signal_ids),
+            )
+            _record_humor_trace(
+                HumorPipelineTrace(
+                    roast_level=roast_level,
+                    devices=("straight",),
+                    generated_devices=("straight",),
+                    skipped_devices=(),
+                    culled=(),
+                    surviving_comedy=(),
+                    outcome="straight_skip",
+                    selected_device="straight",
+                )
+            )
+            return _candidate_to_draft(straight_cand)
+        return await _run_single_pass_executor(user_prompt)
+
     devices = devices_for_roast_level(roast_level)
 
     results = await asyncio.gather(
@@ -246,7 +378,7 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
     )
 
     candidates: list[HumorCandidate] = []
-    skipped_devices = 0
+    skipped_devices: list[ComedyDevice] = []
     comedy_devices = 0
     for device, out in zip(devices, results):
         if device != "straight":
@@ -254,16 +386,14 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
         if out is None:
             continue
         if device != "straight" and out.skip_humor:
-            skipped_devices += 1
+            skipped_devices.append(device)
             continue
         if not (out.caption or "").strip():
             continue
         candidates.append(
             HumorCandidate(
                 device=device,
-                observation=out.observation,
-                expected_frame=out.expected_frame,
-                twist=out.twist,
+                angle_note=out.angle_note,
                 caption=out.caption,
                 hashtags=list(out.hashtags),
                 cta=out.cta,
@@ -271,37 +401,52 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
             )
         )
 
+    generated_devices = tuple(c.device for c in candidates)
+    skipped_tuple = tuple(skipped_devices)
+
     if not candidates:
-        logger.warning(
-            "humor parallel diverge returned no candidates; falling back to single-pass executor"
+        _record_humor_trace(
+            HumorPipelineTrace(
+                roast_level=roast_level,
+                devices=devices,
+                generated_devices=(),
+                skipped_devices=skipped_tuple,
+                culled=(),
+                surviving_comedy=(),
+                outcome="single_pass_fallback",
+                selected_device=None,
+            )
         )
         return await _run_single_pass_executor(user_prompt)
 
     batch = HumorCandidatesOut(
         candidates=candidates,
-        skip_humor=(comedy_devices > 0 and skipped_devices == comedy_devices),
+        skip_humor=(comedy_devices > 0 and len(skipped_devices) == comedy_devices),
     )
 
-    surviving_comedy, straight = cull_humor_candidates(
+    surviving_comedy, straight, culled = _cull_humor_candidates_with_audit(
         batch, company_forbidden=forbidden
     )
-    logger.info(
-        "humor_pipeline: roast=%d devices=%s generated=%d surviving_comedy=%d skipped=%d has_straight=%s",
-        roast_level,
-        ",".join(devices),
-        len(candidates),
-        len(surviving_comedy),
-        skipped_devices,
-        straight is not None,
-    )
+    surviving_devices = tuple(c.device for c in surviving_comedy)
 
     if batch.skip_humor or not surviving_comedy:
-        if straight is not None:
-            return _candidate_to_draft(straight)
-        first_nonempty = next(
+        outcome: HumorOutcome = "straight_skip" if batch.skip_humor else "straight_all_culled"
+        chosen = straight or next(
             (c for c in batch.candidates if (c.caption or "").strip()), None
         )
-        return _candidate_to_draft(first_nonempty) if first_nonempty else None
+        _record_humor_trace(
+            HumorPipelineTrace(
+                roast_level=roast_level,
+                devices=devices,
+                generated_devices=generated_devices,
+                skipped_devices=skipped_tuple,
+                culled=culled,
+                surviving_comedy=surviving_devices,
+                outcome=outcome,
+                selected_device=chosen.device if chosen else None,
+            )
+        )
+        return _candidate_to_draft(chosen) if chosen else None
 
     pool = list(surviving_comedy)
     if straight is not None:
@@ -341,22 +486,62 @@ async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
         log_tag="executor_post_compress",
     )
     if selected is not None:
-        straight_caption = (straight.caption or "").strip() if straight else ""
-        check_device = (
-            "deadpan"
-            if all(c.device == "deadpan" for c in surviving_comedy)
-            and selected.caption.strip() != straight_caption
-            else None
+        matched_device = selected.selected_device or next(
+            (c.device for c in pool if c.caption.strip() == selected.caption.strip()),
+            None,
+        )
+        check_device: str | None = (
+            matched_device
+            if matched_device is not None
+            else (surviving_comedy[0].device if surviving_comedy else None)
         )
         if _draft_passes_gates(
             selected,
             company_forbidden=forbidden,
             device=check_device,
         ):
+            _record_humor_trace(
+                HumorPipelineTrace(
+                    roast_level=roast_level,
+                    devices=devices,
+                    generated_devices=generated_devices,
+                    skipped_devices=skipped_tuple,
+                    culled=culled,
+                    surviving_comedy=surviving_devices,
+                    outcome="compressed",
+                    selected_device=matched_device,
+                )
+            )
             return selected
         logger.warning(
             "humor compress output tripped post-compress gate; falling back to clean survivor"
         )
+        _record_humor_trace(
+            HumorPipelineTrace(
+                roast_level=roast_level,
+                devices=devices,
+                generated_devices=generated_devices,
+                skipped_devices=skipped_tuple,
+                culled=culled,
+                surviving_comedy=surviving_devices,
+                outcome="post_compress_fallback",
+                selected_device=surviving_comedy[0].device,
+            )
+        )
+        return _candidate_to_draft(surviving_comedy[0])
+
+    _record_humor_trace(
+        HumorPipelineTrace(
+            roast_level=roast_level,
+            devices=devices,
+            generated_devices=generated_devices,
+            skipped_devices=skipped_tuple,
+            culled=culled,
+            surviving_comedy=surviving_devices,
+            outcome="compress_miss_fallback",
+            selected_device=surviving_comedy[0].device,
+        )
+    )
     return _candidate_to_draft(surviving_comedy[0])
 
 
