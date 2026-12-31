@@ -36,9 +36,6 @@ from internal.config import settings
 from internal.llm import recorder
 from internal.llm.pricing import normalize_model_id, summarize_usage
 from internal.llm.router import LlmProviderError, has_llm_credentials
-from internal.session import draft_harness as DH
-from internal.session import execute_harness as EH
-from internal.session import image_harness as IH
 from internal.session import ingest as ingest_mod
 from internal.session import nodes as N
 from internal.session import research_harness as RH
@@ -140,13 +137,7 @@ def _tool_stubs(signals: list[dict[str, Any]]) -> Generator[None]:
 
 
 async def _run_query_generator(state: SessionState) -> dict[str, Any]:
-    """ADR 0064: the query_generator vertex is gone — drive the research tool.
-
-    ``run_research_tool`` owns query-gen + ingest now; its ``state_update``
-    carries the same ``research``/``search_query`` keys the grader reads.
-    PG merge is stubbed empty so the cassette's Tavily stub is the only signal
-    source, matching the old node's eval shape.
-    """
+    """Hybrid experiment: restored research sub-agent."""
 
     async def _no_pg_signals(*_args: Any, **_kwargs: Any) -> list[Any]:
         return []
@@ -158,22 +149,21 @@ async def _run_query_generator(state: SessionState) -> dict[str, Any]:
 
 
 async def _run_executor_post(state: SessionState) -> dict[str, Any]:
-    payload = {
-        "company": N._slim_company(state),
-        "voice_pack": N._voice_pack(state),
-        "active_persona": state.get("active_persona"),
-        "brief": state.get("brief") or {},
-        "signals": N._ranked_signals(state)[:8],
-        "signals_trusted": True,
-        "allowed_signal_ids": list(state.get("source_signal_ids") or []),
-        "user_request": N._last_user_text(state),
-        "primary_product": state.get("primary_product"),
-        "related_products": (state.get("related_products") or [])[:2],
-    }
-    parsed = await EH.run_executor_post_agent(
-        json.dumps(payload, ensure_ascii=False),
-    )
-    return {"parsed": parsed.model_dump() if parsed else None}
+    """Hybrid experiment: session_agent with save_draft deterministic gate + ReAct."""
+    out = await N.session_agent(state)
+    draft = out.get("draft")
+    if isinstance(draft, dict) and draft.get("caption"):
+        parsed = {
+            "caption": draft.get("caption") or "",
+            "hashtags": list(draft.get("hashtags") or []),
+            "cta": draft.get("cta") or "",
+            "source_signal_ids": list(out.get("source_signal_ids") or []),
+            "_gate_retries": sum(
+                1 for t in (out.get("_eval_tools_called") or []) if t == "save_draft_rejected"
+            ),
+        }
+        return {"parsed": parsed}
+    return {"parsed": None}
 
 
 async def _run_grounding_check(case: dict[str, Any], state: SessionState) -> dict[str, Any]:
@@ -197,90 +187,22 @@ async def _run_grounding_check(case: dict[str, Any], state: SessionState) -> dic
     return dict(out)
 
 
+_TOOL_EQUIV = {
+    "web_search": "research",
+    "submit_angles": "propose_angles",
+    "save_draft_new": "draft_post",
+    "save_draft_revise": "revise_draft",
+    "submit_image_plan": "plan_image",
+    "handoff:confirm_intent": "handoff",
+    "handoff:to_preview": "handoff",
+}
+
+
 async def _run_session_agent(state: SessionState) -> dict[str, Any]:
-    """Main-agent routing eval — canned tool bodies, real routing cognition.
-
-    The point is the model's tool/route decisions, not tool internals (each
-    tool has its own node eval). Canned results keep the loop deterministic
-    after the first call so later decisions still read real state.
-    """
-    tools: list[str] = []
-
-    async def _research(payload: dict[str, Any]) -> RH.ResearchToolResult:
-        tools.append("research")
-        return RH.ResearchToolResult(
-            reply=json.dumps(
-                {
-                    "queries": ["hk trends"],
-                    "signals": [{"signal_id": "s1", "title": "t1"}],
-                },
-                ensure_ascii=False,
-            ),
-            state_update={
-                "research_signals": [{"signal_id": "s1", "title": "t1"}],
-                "search_query": "hk trends",
-                "source_signal_ids": ["s1"],
-                "research": {
-                    "search_queries": ["hk trends"],
-                    "query_source": "llm",
-                    "signals_trusted": True,
-                },
-            },
-        )
-
-    async def _propose(payload: dict[str, Any]) -> DH.ProposeAnglesResult:
-        tools.append("propose_angles")
-        return DH.ProposeAnglesResult(
-            reply=json.dumps({"angles": ["角度甲", "角度乙"]}, ensure_ascii=False),
-            state_update={
-                "mode": "AGENT",
-                "brief": {"angles": ["角度甲", "角度乙"], "summary": "s"},
-                "active_persona": "hk_gen_z",
-            },
-            ready=True,
-        )
-
-    async def _draft(payload: dict[str, Any]) -> DH.DraftWriteResult:
-        tools.append("draft_post")
-        return DH.DraftWriteResult(
-            reply=json.dumps({"drafted": True}),
-            state_update={
-                "draft": {"caption": "c", "hashtags": [], "cta": "x"},
-                "source_signal_ids": ["s1"],
-                "need_image": True,
-                "grounding_ok": True,
-            },
-        )
-
-    async def _revise(payload: dict[str, Any]) -> DH.DraftWriteResult:
-        tools.append("revise_draft")
-        return DH.DraftWriteResult(
-            reply=json.dumps({"drafted": True}),
-            state_update={
-                "draft": {"caption": "c2", "hashtags": [], "cta": "x"},
-                "grounding_ok": True,
-            },
-        )
-
-    async def _plan(payload: dict[str, Any]) -> IH.PlanImageResult:
-        tools.append("plan_image")
-        return IH.PlanImageResult(
-            reply=json.dumps({"planned": True, "format": "single"}),
-            state_update={
-                "image_plan": {"format": "single", "prompt": "p"},
-                "image_format": "single",
-            },
-        )
-
-    with (
-        patch.object(RH, "run_research_tool", _research),
-        patch.object(DH, "run_propose_angles", _propose),
-        patch.object(DH, "run_draft_post", _draft),
-        patch.object(DH, "run_revise_draft", _revise),
-        patch.object(IH, "run_plan_image", _plan),
-    ):
-        out = await N.session_agent(state)
-    out["_eval_tools_called"] = tools
+    """Bitter Lesson experiment: real primitive tools, zero sub-agent mocks."""
+    out = await N.session_agent(state)
+    raw_tools = list(out.get("_eval_tools_called") or [])
+    out["_eval_tools_called"] = [_TOOL_EQUIV.get(t, t) for t in raw_tools]
     return dict(out)
 
 

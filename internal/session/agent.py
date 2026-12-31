@@ -1,12 +1,15 @@
-"""Session main agent — ADR 0062, ``create_agent`` vertex owning cognition.
+"""Session main agent — hybrid primitive tools + deterministic save_draft gate.
 
-The agent answers chat directly, researches inline via the ``research`` tool,
-prepares drafts via ``propose_angles``, writes them via ``draft_post``, and
-edits them via ``revise_draft``, and scripts images via ``plan_image``
-(DraftOut/EditOut/ImagePlanOut sub-calls). ``handoff`` only records
-``deps.intent`` / ``deps.next`` — outer conditional edges do the routing, so
-the angle park, image Execute park, grounding, reviewer cap, persist, and
-confirm keep their current owners. Publish-class names are never registered.
+Keeps ``research`` as a sub-agent (context isolation + query-gen precision)
+and collapses the remaining workflow sub-agents into direct primitive tools:
+- submit_angles(angles, summary, ...) — direct brief + auto-park at angle_gate
+- save_draft(caption, hashtags, cta, ...) — direct write/revise with an
+  in-tool deterministic anti-cringe + voice gate that triggers ReAct retry
+- submit_image_plan(format, prompt, ...) — direct plan + auto-park
+- handoff(confirm_intent | to_preview) — non-artifact outer transitions only
+
+Outer graph guarantees (angle_gate, grounding_check, reviewer, executor_image_gen,
+persist_preview, HTTP Confirm) stay untouched.
 """
 
 from __future__ import annotations
@@ -23,21 +26,20 @@ from langchain_core.tools import tool
 
 from internal.llm import recorder
 from internal.llm.router import ModelTier, resolve_model
-from internal.session import draft_harness as DH
 from internal.session import harness as H
-from internal.session import image_harness as IH
 from internal.session import prompts
 from internal.session import research_harness as RH
+from internal.session.anti_cringe import scan_anti_cringe
 from internal.session.events import session_event_bus
 from internal.session.io import offered_angles
+from internal.session.state import MODE_AGENT
 from internal.session.tiers import NODE_MODEL_TIERS
+from internal.session.voice import scan_draft_voice
 
 logger = logging.getLogger(__name__)
 
-# Outer vertex names the agent may hand off to — routing targets only, never
-# cognition the agent performs itself. "start" lands on the angle park;
-# "grounding_check" is written by draft tools, never by handoff — a draft
-# cannot skip it.
+MAX_DRAFT_GATE_RETRIES = 2
+
 INTENT_VERTICES = {
     "start": "angle_gate",
     "confirm_intent": "ack_confirm",
@@ -52,29 +54,18 @@ _model_override: BaseChatModel | None = None
 
 @dataclass
 class SessionAgentDeps(H.ChatDeps):
-    # Written by the handoff tool; the node maps them onto SessionState so
-    # existing downstream routing (route_after_reviewer etc.) is untouched.
     intent: str = "chat"
     next: str | None = None
-    # Research tool plumbing: ``research_allowed`` mirrors the fast-rule gate
-    # (research_rule_pass) so the budget stays deterministic; ``research_in``
-    # is the pre-built query-generator payload; ``research_out`` receives the
-    # research_ingest-shaped state slice the node merges onto SessionState.
     research_allowed: bool = False
     research_in: dict[str, Any] = field(default_factory=dict)
     research_out: dict[str, Any] | None = None
-    # propose_angles plumbing: ``draft_in`` is the pre-built context payload;
-    # ``draft_out`` receives the state slice; ``draft_ready`` gates
-    # handoff("start") so a draft never proceeds without a brief.
     draft_in: dict[str, Any] = field(default_factory=dict)
     draft_out: dict[str, Any] | None = None
     draft_ready: bool = False
-    # draft_post / revise_draft write here; the node merges it and routes the
-    # turn into grounding_check — an outer edge, not an agent decision.
     write_out: dict[str, Any] | None = None
-    # plan_image writes image_plan here → node routes to the executor_image_gen
-    # park; handoff("to_preview") writes {"need_image": False} for a skip.
     image_out: dict[str, Any] | None = None
+    draft_gate_retries: int = 0
+    tools_called: list[str] = field(default_factory=list)
 
 
 def set_agent_model_override(model: BaseChatModel | None) -> None:
@@ -84,11 +75,6 @@ def set_agent_model_override(model: BaseChatModel | None) -> None:
 
 
 async def _emit_tool_progress(deps: SessionAgentDeps, name: str, tier_key: str) -> None:
-    """Per-tool ``agent.progress`` — keeps the SSE beat count the outer nodes had.
-
-    ``node`` carries the legacy vertex name so the trail label and persisted
-    ``agent_actions`` read identically to pre-cutover turns.
-    """
     if not deps.session_id:
         return
     tier = NODE_MODEL_TIERS.get(tier_key)
@@ -107,69 +93,27 @@ async def _emit_tool_progress(deps: SessionAgentDeps, name: str, tier_key: str) 
 
 
 def _reviewer_pending(ctx: dict[str, Any]) -> bool:
-    """A bounced draft must be revised before preview/image work.
-
-    Reviewer failure leaves ``reviewer_passed=False`` with non-empty feedback
-    (ADR 0062: the retry budget is not cognition — the model cannot route
-    around it by planning an image or persisting the preview).
-    """
     return bool(
         ctx.get("draft") and ctx.get("reviewer_feedback") and not ctx.get("reviewer_passed")
     )
 
 
-def _reject_start_handoff(deps: SessionAgentDeps) -> str | None:
-    if not deps.draft_ready:
-        return "error: call propose_angles before handoff — the pipeline needs its brief"
-    if not offered_angles((deps.draft_out or {}).get("brief")):
-        return "error: brief has no angles to pick — call draft_post directly"
-    return None
-
-
-def _reject_preview_handoff(deps: SessionAgentDeps) -> str | None:
-    if deps.draft_in.get("hold_image_park"):
-        return "error: image park is awaiting — call plan_image to write the new plan"
-    if _reviewer_pending(deps.draft_in):
-        return "error: reviewer_pending — revise_draft against the feedback first"
-    if not deps.draft_in.get("need_image"):
-        return "error: nothing awaiting a preview — reply or use a draft tool"
-    deps.image_out = {"need_image": False}
-    return None
-
-
-def _reject_handoff(deps: SessionAgentDeps, intent: str) -> str | None:
-    if intent == "start":
-        return _reject_start_handoff(deps)
-    if intent == "to_preview":
-        return _reject_preview_handoff(deps)
-    return None
-
-
-def handoff_tool(deps: SessionAgentDeps):
-    """Build the ``handoff`` marker tool bound to this call's ``deps``."""
-
-    @tool
-    async def handoff(
-        intent: Literal["start", "confirm_intent", "to_preview"],
-    ) -> str:
-        """Hand control back to the session pipeline for an action the agent must not do inline.
-
-        ``intent``: "start" = angles are ready and the user must pick one at
-        the angle park (requires a propose_angles call first);
-        "confirm_intent" = user is trying to confirm or publish (never
-        confirm yourself — Confirm is a UI button); "to_preview" = finish by
-        persisting the preview, only valid when the pipeline flagged
-        need_image and you decide the draft genuinely needs no image. Edits
-        never hand off — call revise_draft instead.
-        """
-        blocked = _reject_handoff(deps, intent)
-        if blocked is not None:
-            return blocked
-        deps.intent = intent
-        deps.next = INTENT_VERTICES[intent]
-        return f"handoff:{deps.next}"
-
-    return handoff
+def _draft_gate_violations(
+    candidate: dict[str, Any], ctx: dict[str, Any]
+) -> list[str]:
+    """Deterministic voice + anti-cringe gate checked before committing a draft."""
+    pack = ctx.get("voice_pack") or {}
+    raw_roast = pack.get("roast_level")
+    roast_level = int(raw_roast) if raw_roast is not None else 1
+    forbidden = pack.get("forbidden_phrases") or ()
+    voice_res = scan_draft_voice(candidate, company_forbidden=forbidden)
+    cringe_res = scan_anti_cringe(
+        candidate,
+        device="straight" if roast_level <= 0 else "direct_pain_fix",
+    )
+    violations = [f"voice:{h.field}:{h.phrase}" for h in voice_res.hard_hits]
+    violations.extend(f"{h.kind}:{h.detail}" for h in cringe_res.hits)
+    return violations
 
 
 def research_tool(deps: SessionAgentDeps):
@@ -181,14 +125,13 @@ def research_tool(deps: SessionAgentDeps):
 
         Generates atomic queries, searches the web via Tavily, merges with
         recent stored signals, and returns signal slices (id, title, excerpt,
-        query). The session keeps the merged signals for downstream grounding,
-        so call this BEFORE propose_angles when fresh trends or facts would
+        query). Call this BEFORE submit_angles when fresh trends or facts would
         help the draft, or when the user asks about current market topics.
-        ``focus`` optionally steers query generation. Fails closed when fast
-        rules disallowed research this turn.
+        Fails closed when research_rule_pass is false.
         """
         if not deps.research_allowed:
             return json.dumps({"error": "research_not_allowed"})
+        deps.tools_called.append("research")
         await _emit_tool_progress(deps, "research", "query_generator")
         with recorder.call_context(caller="tool:research"):
             result = await RH.run_research_tool(
@@ -200,145 +143,188 @@ def research_tool(deps: SessionAgentDeps):
     return research
 
 
-def propose_angles_tool(deps: SessionAgentDeps):
-    """Build the ``propose_angles`` tool — draft context + BriefOut (ADR 0062)."""
+def submit_angles_tool(deps: SessionAgentDeps):
+    """Primitive brief/angles commit — auto-parks at angle_gate (no sub-agent, no handoff)."""
 
     @tool
-    async def propose_angles(notes: str = "") -> str:
-        """Prepare post angles: assemble context, rank signals, match products, brainstorm.
+    async def submit_angles(
+        angles: list[str],
+        summary: str,
+        recommended_angle_index: int = 0,
+        can_do: list[str] | None = None,
+        cannot_do: list[str] | None = None,
+    ) -> str:
+        """Propose 2-3 distinct post angles and park for the user to pick one.
 
-        Loads the company/voice/audience context, ranks the best signals
-        (from a prior research call or stored ones), matches the product
-        catalog, and returns angle options plus a recommended pick. The
-        session keeps the brief for the angle-pick step — call this BEFORE
-        handoff(intent="start"). It may return ``{"clarify": true,
-        "candidates": [...]}`` when the product is ambiguous: ask the user
-        which product, then call again. ``notes`` optionally steers the
-        brainstorm (e.g. feedback on prior angles).
+        Use for new post requests or when angle_feedback asks for fresh angles.
+        The pipeline automatically parks at the angle-pick UI card.
         """
-        await _emit_tool_progress(deps, "propose_angles", "brainstormer")
-        with recorder.call_context(caller="tool:propose_angles"):
-            result = await DH.run_propose_angles(
+        ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
+        existing_brief = ctx.get("brief") or {}
+        if (
+            existing_brief.get("summary")
+            and not offered_angles(existing_brief)
+            and not ctx.get("angle_feedback")
+            and not (ctx.get("draft") or {}).get("caption")
+        ):
+            return "error: brief_already_ready — call save_draft directly"
+        clean_angles = [str(a).strip() for a in (angles or []) if str(a).strip()][:4]
+        if not clean_angles:
+            return json.dumps({"error": "angles_required"})
+        idx = max(0, min(int(recommended_angle_index or 0), len(clean_angles) - 1))
+        brief = {
+            "angles": clean_angles,
+            "summary": str(summary or "").strip(),
+            "recommended_angle_index": idx,
+            "can_do": list(can_do or []),
+            "cannot_do": list(cannot_do or []),
+        }
+        deps.tools_called.append("submit_angles")
+        await _emit_tool_progress(deps, "submit_angles", "brainstormer")
+        deps.draft_out = {
+            "mode": MODE_AGENT,
+            "brief": brief,
+            "angle_feedback": None,
+        }
+        deps.draft_ready = True
+        deps.intent = "start"
+        deps.next = INTENT_VERTICES["start"]
+        return json.dumps({"parked": "angle_gate", "angles": clean_angles}, ensure_ascii=False)
+
+    return submit_angles
+
+
+def save_draft_tool(deps: SessionAgentDeps):
+    """Primitive draft write/revise with deterministic anti-cringe + voice gate."""
+
+    @tool
+    async def save_draft(
+        caption: str,
+        hashtags: list[str],
+        cta: str = "",
+        source_signal_ids: list[str] | None = None,
+        *,
+        need_image: bool = True,
+    ) -> str:
+        """Save a new or revised social post draft; outer grounding & review run automatically.
+
+        Runs a deterministic voice and 30-word anti-cringe gate before committing.
+        If saved=false is returned with violations, tighten the caption and call
+        save_draft again.
+        """
+        ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
+        has_existing = bool((ctx.get("draft") or {}).get("caption"))
+        if not has_existing and not ctx.get("chosen_angle") and offered_angles(ctx.get("brief")):
+            return "error: angles unpicked — wait for user angle pick"
+        cap = str(caption or "").strip()
+        if not cap:
+            return "error: caption_empty"
+        tags = [str(t).strip() for t in (hashtags or []) if str(t).strip()][:5]
+        candidate = {"caption": cap, "hashtags": tags, "cta": str(cta or "").strip()}
+        violations = _draft_gate_violations(candidate, ctx)
+        if violations and deps.draft_gate_retries < MAX_DRAFT_GATE_RETRIES:
+            deps.draft_gate_retries += 1
+            deps.tools_called.append("save_draft_rejected")
+            return json.dumps(
                 {
-                    **deps.draft_in,
-                    "knowledge_slices": list(deps.knowledge_slices),
-                    "agent_notes": (notes or "").strip()[:400],
-                }
+                    "saved": False,
+                    "violations": violations,
+                    "retry": deps.draft_gate_retries,
+                    "max_retries": MAX_DRAFT_GATE_RETRIES,
+                    "hint": "Fix every violation (e.g. cut to <=30 words and <=2 lines, remove banned tone/phrases) and call save_draft again.",
+                },
+                ensure_ascii=False,
             )
-        deps.draft_out = result.state_update
-        deps.draft_ready = result.ready
-        return result.reply
-
-    return propose_angles
-
-
-def draft_post_tool(deps: SessionAgentDeps):
-    """Build the ``draft_post`` tool — DraftOut sub-agent (ADR 0062)."""
-
-    @tool
-    async def draft_post() -> str:
-        """Write the post draft once the angle pick is resolved.
-
-        Runs the DraftOut sub-agent over the session's brief, signals and
-        product context, then stores the draft — the outer pipeline takes it
-        through grounding → review → preview automatically. The tool refuses
-        while offered angles are unpicked (the angle park must run first) or
-        when no brief exists (call propose_angles first). A brief with no
-        angles may draft directly.
-        """
-        ctx: dict[str, Any] = {
-            **deps.draft_in,
-            **(deps.draft_out or {}),
-            "knowledge_slices": list(deps.knowledge_slices),
+        allowed = {str(s) for s in (ctx.get("source_signal_ids") or [])}
+        cited = [str(s) for s in (source_signal_ids or []) if str(s) in allowed] if allowed else []
+        deps.tools_called.append("save_draft_revise" if has_existing else "save_draft_new")
+        await _emit_tool_progress(
+            deps, "save_draft", "edit_copy" if has_existing else "executor_post"
+        )
+        deps.write_out = {
+            "draft": candidate,
+            "source_signal_ids": cited,
+            "need_image": bool(need_image),
+            "grounding_ok": True,
+            "chosen_angle": None,
+            "reviewer_feedback": None,
         }
-        if not ctx.get("chosen_angle"):
-            if offered_angles(ctx.get("brief")):
-                return "error: angles unpicked — handoff(intent=\"start\") for the angle pick"
-            if not ctx.get("brief"):
-                return "error: no brief — call propose_angles first"
-        await _emit_tool_progress(deps, "draft_post", "executor_post")
-        with recorder.call_context(caller="tool:draft_post"):
-            result = await DH.run_draft_post(ctx)
-        deps.write_out = result.state_update
-        return result.reply
+        return json.dumps({"saved": True, "next": "grounding_check"})
 
-    return draft_post
+    return save_draft
 
 
-def revise_draft_tool(deps: SessionAgentDeps):
-    """Build the ``revise_draft`` tool — EditOut sub-agent (ADR 0062)."""
+def submit_image_plan_tool(deps: SessionAgentDeps):
+    """Primitive image plan commit — replaces plan_image sub-agent."""
 
     @tool
-    async def revise_draft() -> str:
-        """Revise the existing draft per the user's latest instruction.
-
-        Runs the EditOut sub-agent; reviewer feedback rides along when the
-        outer reviewer sent the turn back. The rewritten draft flows through
-        grounding → review → preview automatically. Requires an existing
-        draft — for a new post call propose_angles then draft_post instead.
-        """
-        ctx: dict[str, Any] = {
-            **deps.draft_in,
-            **(deps.draft_out or {}),
-            **(deps.write_out or {}),
-            "knowledge_slices": list(deps.knowledge_slices),
-        }
-        if not ctx.get("draft"):
-            return "error: no_draft — nothing to revise; propose_angles then draft_post"
-        await _emit_tool_progress(deps, "revise_draft", "edit_copy")
-        with recorder.call_context(caller="tool:revise_draft"):
-            result = await DH.run_revise_draft(ctx)
-        deps.write_out = result.state_update
-        return result.reply
-
-    return revise_draft
-
-
-def plan_image_tool(deps: SessionAgentDeps):
-    """Build the ``plan_image`` tool — ImagePlanOut inner call (ADR 0062)."""
-
-    @tool
-    async def plan_image() -> str:
-        """Write the image script+plan for a draft the reviewer approved.
-
-        Callable only when the pipeline flagged need_image — the outer
-        reviewer gates image work. The written plan parks at Execute (a human
-        picks Discard | Execute) before any generation; you never render or
-        publish. If the draft genuinely needs no image, handoff to_preview
-        instead. Refuses when a draft was written this call — it must pass
-        review first — and while reviewer feedback is pending on the current
-        draft (revise_draft first).
-        """
+    async def submit_image_plan(
+        format: Literal["single", "comic_4panel"] = "single",
+        prompt: str = "",
+        negative_prompt: str = "",
+        aspect_ratio: str = "1:1",
+    ) -> str:
+        """Submit an image generation plan for an approved draft (parks at Execute)."""
         if (deps.write_out or {}).get("draft"):
             return "error: draft_changed — the new draft must pass review first"
         ctx: dict[str, Any] = {**deps.draft_in, **(deps.draft_out or {})}
         if _reviewer_pending(ctx):
-            return "error: reviewer_pending — revise_draft against the feedback first"
+            return "error: reviewer_pending — save_draft against the feedback first"
         if not ctx.get("need_image"):
             return "error: no_image_needed — the pipeline did not flag this draft"
         if not ctx.get("draft"):
             return "error: no_draft — nothing to plan an image for"
-        await _emit_tool_progress(deps, "plan_image", "executor_image_plan")
-        with recorder.call_context(caller="tool:plan_image"):
-            result = await IH.run_plan_image(ctx)
-        deps.image_out = result.state_update
-        return result.reply
+        deps.tools_called.append("submit_image_plan")
+        await _emit_tool_progress(deps, "submit_image_plan", "executor_image_plan")
+        deps.image_out = {
+            "image_plan": {
+                "format": format,
+                "prompt": str(prompt or "").strip(),
+                "negative_prompt": str(negative_prompt or "").strip(),
+                "aspect_ratio": aspect_ratio,
+            },
+            "image_format": format,
+        }
+        return json.dumps({"planned": True, "format": format})
 
-    return plan_image
+    return submit_image_plan
+
+
+def handoff_tool(deps: SessionAgentDeps):
+    """Non-artifact outer transitions only (confirm_intent, to_preview)."""
+
+    @tool
+    async def handoff(
+        intent: Literal["confirm_intent", "to_preview"],
+    ) -> str:
+        """Hand control to the pipeline for confirm_intent or skipping image to_preview."""
+        if intent == "to_preview":
+            if deps.draft_in.get("hold_image_park"):
+                return "error: image park is awaiting — call submit_image_plan"
+            if _reviewer_pending(deps.draft_in):
+                return "error: reviewer_pending — save_draft against feedback first"
+            if not deps.draft_in.get("need_image"):
+                return "error: nothing awaiting a preview"
+            deps.image_out = {"need_image": False}
+        deps.tools_called.append(f"handoff:{intent}")
+        deps.intent = intent
+        deps.next = INTENT_VERTICES[intent]
+        return f"handoff:{deps.next}"
+
+    return handoff
 
 
 def session_agent_tools(deps: SessionAgentDeps, extra_tools: Sequence[Any] = ()) -> list[Any]:
-    """LangChain tools on the main agent — publish-class names never registered."""
+    """Hybrid tools on the main agent — publish-class names never registered."""
     return H.with_extra_tools(
         [
             H.query_market_trends,
             H.read_attachment_tool(deps),
             H.query_knowledge_source_tool(deps),
             research_tool(deps),
-            propose_angles_tool(deps),
-            draft_post_tool(deps),
-            revise_draft_tool(deps),
-            plan_image_tool(deps),
+            submit_angles_tool(deps),
+            save_draft_tool(deps),
+            submit_image_plan_tool(deps),
             handoff_tool(deps),
         ],
         extra_tools,
@@ -367,10 +353,9 @@ async def stream_session_agent(
         history=H.to_lc_history(history),
         extra_tools=[
             research_tool(deps),
-            propose_angles_tool(deps),
-            draft_post_tool(deps),
-            revise_draft_tool(deps),
-            plan_image_tool(deps),
+            submit_angles_tool(deps),
+            save_draft_tool(deps),
+            submit_image_plan_tool(deps),
             handoff_tool(deps),
             *extra_tools,
         ],

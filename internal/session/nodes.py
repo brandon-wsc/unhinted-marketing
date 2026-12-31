@@ -446,21 +446,30 @@ def _session_agent_ids(state: SessionState) -> tuple[uuid.UUID | None, uuid.UUID
 
 def _session_agent_payload(state: SessionState, user: str) -> str:
     pack = _voice_pack(state)
+    research = state.get("research") or {}
     payload: dict[str, Any] = {
         "latest": user,
         "thread_summary": _thread_summary(state),
         "mode": state.get("mode", MODE_CHAT),
+        "company": _slim_company(state),
         "has_draft": bool((state.get("draft") or {}).get("caption")),
         "research_rule_pass": bool(state.get("research_rule_pass")),
         "research_signals": (state.get("research_signals") or [])[:8],
+        "ranked_signals": _ranked_signals(state)[:8],
+        "allowed_signal_ids": list(state.get("source_signal_ids") or []),
         "signals_trusted": _signals_trusted(state),
+        "entity_surface": str(research.get("entity_surface") or "").strip(),
+        "need_facts": bool(research.get("need_facts")),
         "voice_pack": {
             "roast_level": pack.get("roast_level"),
             "locale": pack.get("locale"),
+            "exemplar_captions": pack.get("exemplar_captions") or [],
         },
         "product_clarify": bool(state.get("product_clarify")),
         "product_candidates": (state.get("product_candidates") or [])[:3],
         "primary_product": state.get("primary_product"),
+        "related_products": (state.get("related_products") or [])[:2],
+        "brief": state.get("brief") or {},
         "offered_angles": offered_angles(state.get("brief")),
         "chosen_angle": state.get("chosen_angle"),
         "angle_feedback": state.get("angle_feedback"),
@@ -468,6 +477,7 @@ def _session_agent_payload(state: SessionState, user: str) -> str:
         "reviewer_feedback": state.get("reviewer_feedback"),
         "review_attempts": int(state.get("review_attempts") or 0),
         "need_image": bool(state.get("need_image")),
+        "image_format": recommended_image_format(state),
         "image_plan": state.get("image_plan"),
         "attachments": _chat_attachment_digests(state),
     }
@@ -563,6 +573,8 @@ async def session_agent(state: SessionState) -> dict[str, Any]:
             # turn coherent while logger.exception records the failure.
             logger.exception("session_agent LLM stream failed")
     out = _session_agent_out(state, deps, reply, chinese=chinese)
+    if deps.tools_called:
+        out["_eval_tools_called"] = list(deps.tools_called)
     if llm_error:
         out["error"] = llm_error
     return out

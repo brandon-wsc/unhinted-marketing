@@ -1,5 +1,5 @@
 # pyright: reportArgumentType=false, reportInvalidTypeForm=false, reportOptionalSubscript=false, reportReturnType=false
-"""ADR 0062 session_agent vertex + route — mocked LLM, no Postgres."""
+"""ADR 0062 / 0080 session_agent vertex + hybrid primitive tools — mocked LLM, no Postgres."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from internal.session import agent as SA
-from internal.session import draft_harness as DH
 from internal.session import nodes as N
 from internal.session import research_harness as RH
 from internal.session.graph import build_session_graph
@@ -57,29 +56,42 @@ def _research_call(focus: str = "") -> AIMessage:
     return _tool_call("research", {"focus": focus}, "r1")
 
 
-def _propose_call(notes: str = "") -> AIMessage:
-    return _tool_call("propose_angles", {"notes": notes}, "p1")
-
-
-def _draft_post_call() -> AIMessage:
-    return _tool_call("draft_post", {}, "d1")
-
-
-def _revise_call() -> AIMessage:
-    return _tool_call("revise_draft", {}, "e1")
-
-
-def _fake_propose(brief_angles: list[str] | None = None) -> DH.ProposeAnglesResult:
-    angles = brief_angles if brief_angles is not None else ["角度甲", "角度乙"]
-    return DH.ProposeAnglesResult(
-        reply=json.dumps({"angles": angles}),
-        state_update={
-            "mode": MODE_AGENT,
-            "brief": {"angles": angles, "summary": "s"},
-            "active_persona": "hk_gen_z",
-        },
-        ready=True,
+def _submit_angles_call(
+    angles: list[str] | None = None,
+    summary: str = "s",
+) -> AIMessage:
+    return _tool_call(
+        "submit_angles",
+        {"angles": angles if angles is not None else ["角度甲", "角度乙"], "summary": summary},
+        "p1",
     )
+
+
+def _save_draft_call(
+    caption: str = "新 caption",
+    hashtags: list[str] | None = None,
+    cta: str = "x",
+    source_signal_ids: list[str] | None = None,
+    call_id: str = "d1",
+) -> AIMessage:
+    return _tool_call(
+        "save_draft",
+        {
+            "caption": caption,
+            "hashtags": hashtags if hashtags is not None else ["#香港"],
+            "cta": cta,
+            "source_signal_ids": source_signal_ids or [],
+        },
+        call_id,
+    )
+
+
+def _plan_call(prompt: str = "p") -> AIMessage:
+    return _tool_call("submit_image_plan", {"format": "single", "prompt": prompt}, "i1")
+
+
+def _to_preview_call() -> AIMessage:
+    return _tool_call("handoff", {"intent": "to_preview"}, "tp1")
 
 
 @pytest.mark.asyncio
@@ -94,20 +106,10 @@ async def test_agent_replies_inline_when_no_handoff(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_propose_then_handoff_routes_to_angle_gate(monkeypatch) -> None:
+async def test_agent_submit_angles_routes_to_angle_gate(monkeypatch) -> None:
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    seen: list[dict] = []
-
-    async def fake_propose(payload: dict) -> DH.ProposeAnglesResult:
-        seen.append(payload)
-        return _fake_propose()
-
-    monkeypatch.setattr(DH, "run_propose_angles", fake_propose)
-    SA.set_agent_model_override(
-        _scripted(_propose_call(), _handoff_call("start"), "俾你揀角度先。")
-    )
+    SA.set_agent_model_override(_scripted(_submit_angles_call(), "俾你揀角度先。"))
     out = await N.session_agent(_base_state())
-    assert seen and seen[0]["user_request"] == "幫我做帖"
     assert out["agent_next"] == "angle_gate"
     assert out["intent"] == "start"
     assert out["brief"]["angles"] == ["角度甲", "角度乙"]
@@ -116,92 +118,88 @@ async def test_agent_propose_then_handoff_routes_to_angle_gate(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
-async def test_agent_handoff_start_guarded_without_brief(monkeypatch) -> None:
-    """handoff(start) before propose_angles fails closed — agent answers instead."""
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    SA.set_agent_model_override(
-        _scripted(_handoff_call("start"), "等我先諗幾個角度。")
+async def test_submit_angles_refuses_when_brief_summary_already_ready() -> None:
+    deps = SA.SessionAgentDeps(
+        draft_in={"brief": {"summary": "已有 brief"}, "draft": {}, "angle_feedback": None}
     )
-    out = await N.session_agent(_base_state())
-    assert out["agent_next"] is None
-    assert out["mode"] == MODE_CHAT
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "submit_angles")
+    out = await tool.ainvoke({"angles": ["a", "b"], "summary": "new"})
+    assert "brief_already_ready" in out
+    assert deps.next is None
 
 
 @pytest.mark.asyncio
-async def test_agent_propose_clarify_leaves_next_unset(monkeypatch) -> None:
-    """Product ambiguity → clarify reply inline, no handoff, candidates on state."""
+async def test_agent_save_draft_routes_to_grounding(monkeypatch) -> None:
+    """Angle picked -> save_draft writes the draft; node routes to grounding."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-
-    async def fake_propose(payload: dict) -> DH.ProposeAnglesResult:
-        return DH.ProposeAnglesResult(
-            reply=json.dumps({"clarify": True, "candidates": [{"name": "A"}]}),
-            state_update={
-                "mode": MODE_AGENT,
-                "product_clarify": True,
-                "product_candidates": [{"name": "A"}],
-            },
-        )
-
-    monkeypatch.setattr(DH, "run_propose_angles", fake_propose)
     SA.set_agent_model_override(
-        _scripted(_propose_call(), "你想推邊款產品？")
-    )
-    out = await N.session_agent(_base_state())
-    assert out["agent_next"] is None
-    assert out["mode"] == MODE_CHAT
-    assert out["product_clarify"] is True
-    assert "brief" not in out
-
-
-@pytest.mark.asyncio
-async def test_agent_draft_post_routes_to_grounding(monkeypatch) -> None:
-    """Angle picked → draft_post writes the draft; node routes to grounding."""
-    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    seen: list[dict] = []
-
-    async def fake_draft(payload: dict) -> DH.DraftWriteResult:
-        seen.append(payload)
-        return DH.DraftWriteResult(
-            reply=json.dumps({"drafted": True, "caption": "新 caption"}),
-            state_update={
-                "draft": {"caption": "新 caption", "hashtags": [], "cta": "x"},
-                "source_signal_ids": ["s1"],
-                "need_image": True,
-                "grounding_ok": True,
-                "chosen_angle": None,
-            },
+        _scripted(
+            _save_draft_call(caption="OT 到收工，開一罐頂住先", source_signal_ids=["s1"]),
+            "寫緊個稿…",
         )
-
-    monkeypatch.setattr(DH, "run_draft_post", fake_draft)
-    SA.set_agent_model_override(_scripted(_draft_post_call(), "寫緊個稿…"))
+    )
     out = await N.session_agent(
         _base_state(
             mode=MODE_AGENT,
             chosen_angle="角度甲",
             brief={"angles": ["角度甲", "角度乙"]},
+            source_signal_ids=["s1"],
         )
     )
-    assert seen and seen[0]["chosen_angle"] == "角度甲"
     assert out["agent_next"] == "grounding_check"
-    assert out["draft"]["caption"] == "新 caption"
+    assert out["draft"]["caption"] == "OT 到收工，開一罐頂住先"
+    assert out["source_signal_ids"] == ["s1"]
     assert out["chosen_angle"] is None
     assert out["messages"][-1]["content"] == "寫緊個稿…"
 
 
 @pytest.mark.asyncio
+async def test_save_draft_gate_rejects_bloat_then_accepts_react_retry(monkeypatch) -> None:
+    """Caption >30 words is rejected so the agent tightens via ReAct."""
+    monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
+    long_caption = "呢句超過三十字嘅測試文案應該要被擋低再叫個模型收緊佢先至可以過關架嘛仲有好多多餘字眼"
+    short_caption = "OT 到收工，開一罐頂住先"
+    SA.set_agent_model_override(
+        _scripted(
+            _save_draft_call(caption=long_caption, call_id="d1"),
+            _save_draft_call(caption=short_caption, call_id="d2"),
+            "幫你收緊咗個稿。",
+        )
+    )
+    out = await N.session_agent(
+        _base_state(
+            mode=MODE_AGENT,
+            brief={"summary": "OT 能量飲"},
+            company_context={"voice": {"roast_level": 2}},
+        )
+    )
+    assert out["agent_next"] == "grounding_check"
+    assert out["draft"]["caption"] == short_caption
+    assert "save_draft_rejected" in out["_eval_tools_called"]
+
+
+@pytest.mark.asyncio
+async def test_save_draft_gate_caps_retries() -> None:
+    """After MAX_DRAFT_GATE_RETRIES rejections, the next attempt commits."""
+    deps = SA.SessionAgentDeps(
+        draft_in={"brief": {"summary": "s"}, "voice_pack": {"roast_level": 2}}
+    )
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
+    long_caption = "呢句超過三十字嘅測試文案應該要被擋低再叫個模型收緊佢先至可以過關架嘛仲有好多多餘字眼"
+    for expected_retry in range(1, SA.MAX_DRAFT_GATE_RETRIES + 1):
+        res = json.loads(await tool.ainvoke({"caption": long_caption, "hashtags": ["#香港"]}))
+        assert res["saved"] is False
+        assert res["retry"] == expected_retry
+        assert deps.write_out is None
+    final_res = json.loads(await tool.ainvoke({"caption": long_caption, "hashtags": ["#香港"]}))
+    assert final_res["saved"] is True
+    assert deps.write_out is not None
+
+
+@pytest.mark.asyncio
 async def test_agent_continuation_reply_persists_when_parked(monkeypatch) -> None:
     """ADR 0077: agent_next set still persists a non-empty reply."""
-    from internal.session import image_harness as IH
-
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-
-    async def fake_plan(payload: dict) -> IH.PlanImageResult:
-        return IH.PlanImageResult(
-            reply=json.dumps({"planned": True}),
-            state_update={"image_plan": {"format": "single"}},
-        )
-
-    monkeypatch.setattr(IH, "run_plan_image", fake_plan)
     SA.set_agent_model_override(_scripted(_plan_call(), "整緊個圖 plan…"))
     out = await N.session_agent(
         _base_state(mode=MODE_PREVIEW, draft={"caption": "cap"}, need_image=True)
@@ -211,27 +209,13 @@ async def test_agent_continuation_reply_persists_when_parked(monkeypatch) -> Non
 
 
 @pytest.mark.asyncio
-async def test_agent_revise_draft_routes_to_grounding(monkeypatch) -> None:
-    """User edit → revise_draft; the draft flows to grounding, never a handoff."""
+async def test_agent_revise_via_save_draft_routes_to_grounding(monkeypatch) -> None:
+    """User edit -> save_draft rewrites existing draft and routes to grounding."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    seen: list[dict] = []
-
-    async def fake_revise(payload: dict) -> DH.DraftWriteResult:
-        seen.append(payload)
-        return DH.DraftWriteResult(
-            reply=json.dumps({"drafted": True, "caption": "改咗 caption"}),
-            state_update={
-                "draft": {"caption": "改咗 caption", "hashtags": [], "cta": "x"},
-                "grounding_ok": True,
-            },
-        )
-
-    monkeypatch.setattr(DH, "run_revise_draft", fake_revise)
-    SA.set_agent_model_override(_scripted(_revise_call(), ""))
+    SA.set_agent_model_override(_scripted(_save_draft_call(caption="改咗 caption"), ""))
     out = await N.session_agent(
         _base_state(mode=MODE_PREVIEW, draft={"caption": "old"})
     )
-    assert seen and seen[0]["draft"]["caption"] == "old"
     assert out["agent_next"] == "grounding_check"
     assert out["draft"]["caption"] == "改咗 caption"
     assert "intent" not in out
@@ -248,8 +232,8 @@ async def test_agent_handoff_confirm_routes_to_ack_confirm(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_research_tool_writes_state_then_handoff(monkeypatch) -> None:
-    """research runs inline; the node merges the research_ingest-shaped slice."""
+async def test_agent_research_tool_writes_state_then_submit_angles(monkeypatch) -> None:
+    """research runs inline; submit_angles parks at angle_gate."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     seen: list[dict] = []
 
@@ -265,16 +249,11 @@ async def test_agent_research_tool_writes_state_then_handoff(monkeypatch) -> Non
             },
         )
 
-    async def fake_propose(payload: dict) -> DH.ProposeAnglesResult:
-        return _fake_propose()
-
     monkeypatch.setattr(RH, "run_research_tool", fake_research)
-    monkeypatch.setattr(DH, "run_propose_angles", fake_propose)
     SA.set_agent_model_override(
         _scripted(
             _research_call("skincare"),
-            _propose_call(),
-            _handoff_call("start"),
+            _submit_angles_call(),
             "搵到料，草擬中。",
         )
     )
@@ -292,7 +271,7 @@ async def test_agent_research_tool_writes_state_then_handoff(monkeypatch) -> Non
 
 @pytest.mark.asyncio
 async def test_research_tool_fails_closed_when_rule_blocks(monkeypatch) -> None:
-    """research_rule_pass False → deterministic refusal, sub-agent never runs."""
+    """research_rule_pass False -> deterministic refusal, sub-agent never runs."""
     called = False
 
     async def fake_research(payload: dict) -> RH.ResearchToolResult:
@@ -327,68 +306,24 @@ def test_route_after_session_agent_follows_marker() -> None:
 
 
 @pytest.mark.asyncio
-async def test_draft_post_refuses_unpicked_angles(monkeypatch) -> None:
+async def test_save_draft_refuses_unpicked_angles() -> None:
     """ADR 0029: offered angles must pass the park — the tool fails closed."""
-    called = False
-
-    async def fake_draft(payload: dict) -> DH.DraftWriteResult:
-        nonlocal called
-        called = True
-        return DH.DraftWriteResult(reply="{}")
-
-    monkeypatch.setattr(DH, "run_draft_post", fake_draft)
     deps = SA.SessionAgentDeps(
         draft_in={"brief": {"angles": ["a", "b"]}, "chosen_angle": None}
     )
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "draft_post")
-    out = await tool.ainvoke({})
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
+    out = await tool.ainvoke({"caption": "x", "hashtags": ["#香港"]})
     assert "unpicked" in out
-    assert called is False
     assert deps.write_out is None
 
 
 @pytest.mark.asyncio
-async def test_draft_post_requires_brief(monkeypatch) -> None:
-    deps = SA.SessionAgentDeps(draft_in={"brief": {}})
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "draft_post")
-    out = await tool.ainvoke({})
-    assert "no brief" in out
-
-
-@pytest.mark.asyncio
-async def test_draft_post_allows_zero_angle_brief(monkeypatch) -> None:
+async def test_save_draft_allows_zero_angle_brief() -> None:
     """0-angle brief drafts directly — no park when there is nothing to pick."""
-    async def fake_draft(payload: dict) -> DH.DraftWriteResult:
-        return DH.DraftWriteResult(
-            reply="{}",
-            state_update={"draft": {"caption": "x"}, "grounding_ok": True},
-        )
-
-    monkeypatch.setattr(DH, "run_draft_post", fake_draft)
     deps = SA.SessionAgentDeps(draft_in={"brief": {"angles": []}})
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "draft_post")
-    await tool.ainvoke({})
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
+    await tool.ainvoke({"caption": "x", "hashtags": ["#香港"]})
     assert deps.write_out["draft"]["caption"] == "x"
-
-
-@pytest.mark.asyncio
-async def test_handoff_start_refuses_zero_angle_brief() -> None:
-    """No angles → no park: the tool steers the agent to draft_post instead."""
-    deps = SA.SessionAgentDeps(
-        draft_ready=True, draft_out={"brief": {"angles": []}}
-    )
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "handoff")
-    out = await tool.ainvoke({"intent": "start"})
-    assert "draft_post" in out
-    assert deps.next is None
-
-
-@pytest.mark.asyncio
-async def test_revise_draft_requires_draft() -> None:
-    deps = SA.SessionAgentDeps(draft_in={"draft": {}})
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "revise_draft")
-    out = await tool.ainvoke({})
-    assert "no_draft" in out
 
 
 def test_route_after_fast_rules_confirm_intercept() -> None:
@@ -445,14 +380,7 @@ async def test_parked_turn_reply_persisted_as_assistant_message(monkeypatch) -> 
     from internal.session.service.persist import _persist_after_invoke
 
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-
-    async def fake_propose(payload: dict) -> DH.ProposeAnglesResult:
-        return _fake_propose()
-
-    monkeypatch.setattr(DH, "run_propose_angles", fake_propose)
-    SA.set_agent_model_override(
-        _scripted(_propose_call(), _handoff_call("start"), "俾你揀角度先。")
-    )
+    SA.set_agent_model_override(_scripted(_submit_angles_call(), "俾你揀角度先。"))
     out = await N.session_agent(_base_state())
     assert out["agent_next"] == "angle_gate"
     assert out["messages"][-1]["content"] == "俾你揀角度先。"
@@ -519,26 +447,21 @@ async def test_parked_turn_reply_persisted_as_assistant_message(monkeypatch) -> 
 def test_graph_topology() -> None:
     """ADR 0064 — single topology: agent cognition + outer guarantees only."""
     edges = {(e.source, e.target) for e in build_session_graph().get_graph().edges}
-    # Entry: fast_rule_checker gates confirm before any LLM spend.
     assert ("fast_rule_checker", "ack_confirm") in edges
     assert ("fast_rule_checker", "thread_recap") in edges
     assert ("thread_recap", "session_agent") in edges
-    # Agent hands off through the whitelisted markers only.
     assert ("session_agent", "angle_gate") in edges
     assert ("session_agent", "grounding_check") in edges
     assert ("session_agent", "executor_image_gen") in edges
     assert ("session_agent", "persist_preview") in edges
     assert ("session_agent", "ack_confirm") in edges
-    # Parks and review loop re-enter the agent.
     assert ("angle_gate", "session_agent") in edges
     assert ("reviewer", "session_agent") in edges
     assert ("_reviewer_fail_bump", "session_agent") in edges
-    # Guarantees stay outer.
     assert ("grounding_check", "reviewer") in edges
     assert ("hold_locked_plan", "executor_image_gen") in edges
     assert ("executor_image_gen", "persist_preview") in edges
     assert ("persist_preview", "__end__") in edges
-    # Legacy vertices are gone — nothing left of the old pipeline.
     for gone in (
         ("thread_recap", "route_intent"),
         ("query_generator", "research_ingest"),
@@ -555,34 +478,11 @@ def test_graph_topology() -> None:
         assert gone not in edges
 
 
-def _plan_call() -> AIMessage:
-    return _tool_call("plan_image", {}, "i1")
-
-
-def _to_preview_call() -> AIMessage:
-    return _tool_call("handoff", {"intent": "to_preview"}, "tp1")
-
-
 @pytest.mark.asyncio
-async def test_agent_plan_image_routes_to_gen_park(monkeypatch) -> None:
-    """need_image hop → plan_image writes the plan; node parks at gen."""
-    from internal.session import image_harness as IH
-
+async def test_agent_submit_image_plan_routes_to_gen_park(monkeypatch) -> None:
+    """need_image hop -> submit_image_plan writes the plan; node parks at gen."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
-    seen: list[dict] = []
-
-    async def fake_plan(payload: dict) -> IH.PlanImageResult:
-        seen.append(payload)
-        return IH.PlanImageResult(
-            reply=json.dumps({"planned": True, "format": "single"}),
-            state_update={
-                "image_plan": {"format": "single", "prompt": "p"},
-                "image_format": "single",
-            },
-        )
-
-    monkeypatch.setattr(IH, "run_plan_image", fake_plan)
-    SA.set_agent_model_override(_scripted(_plan_call(), ""))
+    SA.set_agent_model_override(_scripted(_plan_call("studio shot"), ""))
     out = await N.session_agent(
         _base_state(
             mode=MODE_PREVIEW,
@@ -590,14 +490,13 @@ async def test_agent_plan_image_routes_to_gen_park(monkeypatch) -> None:
             need_image=True,
         )
     )
-    assert seen and seen[0]["draft"]["caption"] == "cap"
     assert out["agent_next"] == "executor_image_gen"
-    assert out["image_plan"]["prompt"] == "p"
+    assert out["image_plan"]["prompt"] == "studio shot"
 
 
 @pytest.mark.asyncio
 async def test_agent_to_preview_skips_image(monkeypatch) -> None:
-    """Model decides no image → persist_preview + need_image cleared."""
+    """Model decides no image -> persist_preview + need_image cleared."""
     monkeypatch.setattr(N, "has_llm_credentials", lambda: True)
     SA.set_agent_model_override(_scripted(_to_preview_call(), ""))
     out = await N.session_agent(
@@ -608,32 +507,20 @@ async def test_agent_to_preview_skips_image(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_plan_image_refuses_unreviewed_draft(monkeypatch) -> None:
+async def test_submit_image_plan_refuses_unreviewed_draft() -> None:
     """A draft written this call must pass review before image planning."""
-    from internal.session import image_harness as IH
-
-    called = False
-
-    async def fake_plan(payload: dict) -> IH.PlanImageResult:
-        nonlocal called
-        called = True
-        return IH.PlanImageResult(reply="{}")
-
-    monkeypatch.setattr(IH, "run_plan_image", fake_plan)
     deps = SA.SessionAgentDeps(
         draft_in={"need_image": True, "draft": {"caption": "old"}},
         write_out={"draft": {"caption": "new"}},
     )
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "plan_image")
-    out = await tool.ainvoke({})
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "submit_image_plan")
+    out = await tool.ainvoke({"format": "single", "prompt": "p"})
     assert "draft_changed" in out
-    assert called is False
 
 
 @pytest.mark.asyncio
-async def test_plan_image_refuses_reviewer_pending() -> None:
-    """ADR 0062: the retry budget is not cognition — a bounced draft must be
-    revised, never parked at Execute."""
+async def test_submit_image_plan_refuses_reviewer_pending() -> None:
+    """ADR 0062: a bounced draft must be revised, never parked at Execute."""
     deps = SA.SessionAgentDeps(
         draft_in={
             "draft": {"caption": "x"},
@@ -642,18 +529,18 @@ async def test_plan_image_refuses_reviewer_pending() -> None:
             "reviewer_passed": False,
         }
     )
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "plan_image")
-    out = await tool.ainvoke({})
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "submit_image_plan")
+    out = await tool.ainvoke({"format": "single", "prompt": "p"})
     assert "reviewer_pending" in out
 
 
 @pytest.mark.asyncio
-async def test_plan_image_requires_need_image_flag() -> None:
+async def test_submit_image_plan_requires_need_image_flag() -> None:
     deps = SA.SessionAgentDeps(
         draft_in={"need_image": False, "draft": {"caption": "x"}}
     )
-    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "plan_image")
-    out = await tool.ainvoke({})
+    tool = next(t for t in SA.session_agent_tools(deps) if t.name == "submit_image_plan")
+    out = await tool.ainvoke({"format": "single", "prompt": "p"})
     assert "no_image_needed" in out
 
 
