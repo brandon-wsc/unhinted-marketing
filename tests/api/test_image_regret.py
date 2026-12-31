@@ -89,14 +89,33 @@ async def test_reviewer_retry_keeps_image_pipeline(
         _ScriptedChat(
             messages=iter(
                 [
-                    _tool_call("propose_angles", {"notes": ""}, "p1"),
-                    _tool_call("handoff", {"intent": "start"}, "h1"),
+                    _tool_call(
+                        "submit_angles",
+                        {"angles": ["凍美式日常", "返工提神"], "summary": "凍美式 IG post"},
+                        "p1",
+                    ),
                     AIMessage("揀個角度先"),
-                    _tool_call("draft_post", {}, "d1"),
+                    _tool_call(
+                        "save_draft",
+                        {"caption": "返工飲杯凍美式醒神", "hashtags": ["#凍美式"]},
+                        "d1",
+                    ),
                     AIMessage("寫緊個稿"),
-                    _tool_call("revise_draft", {}, "e1"),
+                    _tool_call(
+                        "save_draft",
+                        {
+                            "caption": "返工一杯凍美式即刻醒",
+                            "hashtags": ["#凍美式"],
+                            "need_image": False,
+                        },
+                        "e1",
+                    ),
                     AIMessage("改緊"),
-                    _tool_call("plan_image", {}, "i1"),
+                    _tool_call(
+                        "submit_image_plan",
+                        {"format": "single", "prompt": "iced americano on office desk"},
+                        "i1",
+                    ),
                     AIMessage("規劃緊圖"),
                 ]
             )
@@ -183,9 +202,17 @@ async def test_chat_direction_change_stages_script_then_execute(
         _ScriptedChat(
             messages=iter(
                 [
-                    _tool_call("revise_draft", {}, "e1"),
+                    _tool_call(
+                        "save_draft",
+                        {"caption": "藍色天空下出發，心情即刻開晒", "hashtags": ["#香港"]},
+                        "e1",
+                    ),
                     AIMessage("改緊"),
-                    _tool_call("plan_image", {}, "i1"),
+                    _tool_call(
+                        "submit_image_plan",
+                        {"format": "single", "prompt": "blue sky, no yellow umbrella"},
+                        "i1",
+                    ),
                     AIMessage("規劃緊圖"),
                 ]
             )
@@ -288,11 +315,27 @@ async def test_chat_caption_only_while_parked_keeps_plan(
         _ScriptedChat(
             messages=iter(
                 [
-                    _tool_call("revise_draft", {}, "e1"),
+                    _tool_call(
+                        "save_draft",
+                        {"caption": "藍色天空下出發，心情即刻開晒", "hashtags": ["#香港"]},
+                        "e1",
+                    ),
                     AIMessage("改緊"),
-                    _tool_call("plan_image", {}, "i1"),
+                    _tool_call(
+                        "submit_image_plan",
+                        {"format": "single", "prompt": "blue sky, no yellow umbrella"},
+                        "i1",
+                    ),
                     AIMessage("規劃緊圖"),
-                    _tool_call("revise_draft", {}, "e2"),
+                    _tool_call(
+                        "save_draft",
+                        {
+                            "caption": "改成短啲嘅藍色天空文案",
+                            "hashtags": ["#香港"],
+                            "need_image": False,
+                        },
+                        "e2",
+                    ),
                     AIMessage("改緊"),
                 ]
             )
@@ -376,9 +419,17 @@ async def test_chat_direction_discard_restores_accepted_preview(
         _ScriptedChat(
             messages=iter(
                 [
-                    _tool_call("revise_draft", {}, "e1"),
+                    _tool_call(
+                        "save_draft",
+                        {"caption": "藍色天空下出發，心情即刻開晒", "hashtags": ["#香港"]},
+                        "e1",
+                    ),
                     AIMessage("改緊"),
-                    _tool_call("plan_image", {}, "i1"),
+                    _tool_call(
+                        "submit_image_plan",
+                        {"format": "single", "prompt": "blue sky, no yellow umbrella"},
+                        "i1",
+                    ),
                     AIMessage("規劃緊圖"),
                 ]
             )
