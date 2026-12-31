@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from typing import Any, cast
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -10,7 +11,7 @@ from internal.session import agent as SA
 from internal.session import nodes as N
 from internal.session import research_harness as RH
 from internal.session.graph import build_session_graph
-from internal.session.state import MODE_AGENT, MODE_CHAT, MODE_PREVIEW
+from internal.session.state import MODE_AGENT, MODE_CHAT, MODE_PREVIEW, SessionState
 from tests.unit.lc_fakes import _ScriptedChat
 
 
@@ -21,8 +22,8 @@ def _clear_agent_model_override() -> Iterator[None]:
     SA.set_agent_model_override(None)
 
 
-def _base_state(**extra):
-    state = {
+def _base_state(**extra: Any) -> SessionState:
+    state: dict[str, Any] = {
         "mode": MODE_CHAT,
         "messages": [{"role": "user", "content": "幫我做帖"}],
         "company_id": "11111111-1111-1111-1111-111111111111",
@@ -30,7 +31,7 @@ def _base_state(**extra):
         "source_signal_ids": [],
     }
     state.update(extra)
-    return state
+    return cast("SessionState", state)
 
 
 def _scripted(*msgs: AIMessage | str) -> _ScriptedChat:
@@ -374,6 +375,7 @@ async def test_save_draft_allows_zero_angle_brief() -> None:
     deps = SA.SessionAgentDeps(draft_in={"brief": {"angles": []}})
     tool = next(t for t in SA.session_agent_tools(deps) if t.name == "save_draft")
     await tool.ainvoke({"caption": "x", "hashtags": ["#香港"]})
+    assert deps.write_out is not None
     assert deps.write_out["draft"]["caption"] == "x"
 
 
@@ -467,7 +469,7 @@ async def test_parked_turn_reply_persisted_as_assistant_message(monkeypatch) -> 
     ):
         result = await _persist_after_invoke(
             AsyncMock(),
-            session,
+            cast("Any", session),
             user_msg=None,
             message_dicts=[{"role": "user", "content": "幫我做帖"}],
             values=out,
@@ -477,7 +479,7 @@ async def test_parked_turn_reply_persisted_as_assistant_message(monkeypatch) -> 
             provider_error=None,
             user_content="幫我做帖",
             pre_state={},
-            entry=SimpleNamespace(message_ids=[]),
+            entry=cast("Any", SimpleNamespace(message_ids=[])),
         )
 
     assert saved == [("assistant", "俾你揀角度先。")]
