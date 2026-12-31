@@ -128,8 +128,12 @@ async def test_run_executor_post_records_chat_json(monkeypatch: pytest.MonkeyPat
     assert rec.completion_tokens is not None
 
 
+def _cand_chat(payload: dict) -> _ScriptedChat:
+    return _ScriptedChat(messages=iter([out_call("HumorCandidateOut", payload)]))
+
+
 @pytest.mark.asyncio
-async def test_humor_pipeline_culls_cringe_and_compresses_survivor(
+async def test_humor_pipeline_parallel_diverge_culls_cringe_and_compresses_survivor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import json
@@ -138,47 +142,49 @@ async def test_humor_pipeline_culls_cringe_and_compresses_survivor(
     sent: list = []
     monkeypatch.setattr(recorder, "submit", sent.append)
 
-    diverge = _ScriptedChat(
-        messages=iter(
-            [
-                out_call(
-                    "HumorCandidatesOut",
-                    {
-                        "candidates": [
-                            {
-                                "device": "deadpan",
-                                "observation": "老細話改少少",
-                                "expected_frame": "五分鐘搞掂",
-                                "twist": "其實要 OT",
-                                "caption": "當你以為五分鐘搞掂！其實要 OT 😂",
-                                "hashtags": ["#OT"],
-                                "cta": "",
-                            },
-                            {
-                                "device": "understatement",
-                                "observation": "老細話改少少",
-                                "expected_frame": "細改動",
-                                "twist": "聽完就知準備 OT",
-                                "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
-                                "hashtags": ["#職場生存", "#OT"],
-                                "cta": "",
-                            },
-                            {
-                                "device": "straight",
-                                "observation": "重複改稿",
-                                "expected_frame": "人手改",
-                                "twist": "",
-                                "caption": "重複改稿最花時間，用自動化工具慳返啲功夫。",
-                                "hashtags": ["#自動化"],
-                                "cta": "了解更多",
-                            },
-                        ],
-                        "skip_humor": False,
-                    },
-                )
-            ]
-        )
-    )
+    diverge = {
+        "deadpan": _cand_chat(
+            {
+                "device": "deadpan",
+                "observation": "老細話改少少",
+                "expected_frame": "五分鐘搞掂",
+                "twist": "其實要 OT",
+                "caption": "當你以為五分鐘搞掂！其實要 OT 😂",
+                "hashtags": ["#OT"],
+                "cta": "",
+            }
+        ),
+        "understatement": _cand_chat(
+            {
+                "device": "understatement",
+                "observation": "老細話改少少",
+                "expected_frame": "細改動",
+                "twist": "聽完就知準備 OT",
+                "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
+                "hashtags": ["#職場生存", "#OT"],
+                "cta": "",
+            }
+        ),
+        "absurd_escalation": _cand_chat(
+            {
+                "device": "absurd_escalation",
+                "skip_humor": True,
+                "skip_reason": "no clean escalation",
+                "caption": "",
+            }
+        ),
+        "straight": _cand_chat(
+            {
+                "device": "straight",
+                "observation": "重複改稿",
+                "expected_frame": "人手改",
+                "twist": "",
+                "caption": "重複改稿最花時間，用自動化工具慳返啲功夫。",
+                "hashtags": ["#自動化"],
+                "cta": "了解更多",
+            }
+        ),
+    }
     compress = _ScriptedChat(
         messages=iter(
             [
@@ -209,14 +215,21 @@ async def test_humor_pipeline_culls_cringe_and_compresses_survivor(
     assert parsed is not None
     assert "準備 OT" in parsed.caption
     assert parsed.cta == ""
-    assert len(sent) == 2
-    compress_input = json.loads(sent[1].user_prompt)
+    # 4 independent parallel diverge calls (roast_level=2) + 1 blind compress call
+    assert len(sent) == 5
+    diverge_prompts = [rec.system_prompt for rec in sent[:4]]
+    assert any("`deadpan`" in p for p in diverge_prompts)
+    assert any("`understatement`" in p for p in diverge_prompts)
+    assert any("`absurd_escalation`" in p for p in diverge_prompts)
+    assert any("`straight`" in p for p in diverge_prompts)
+    compress_input = json.loads(sent[-1].user_prompt)
     assert compress_input["company"] == {"name": "Unhinted"}
     assert compress_input["image_format"] == "comic_4panel"
     assert compress_input["signals_trusted"] is False
     cand_dump = json.dumps(compress_input["candidates"], ensure_ascii=False)
     assert "當你以為" not in cand_dump
     assert "understatement" in cand_dump
+    assert "absurd_escalation" not in cand_dump
     for item in compress_input["candidates"]:
         assert "observation" not in item
         assert "expected_frame" not in item
@@ -233,45 +246,32 @@ async def test_humor_pipeline_skip_humor_exits_to_straight(
     sent: list = []
     monkeypatch.setattr(recorder, "submit", sent.append)
 
-    diverge = _ScriptedChat(
-        messages=iter(
-            [
-                out_call(
-                    "HumorCandidatesOut",
-                    {
-                        "candidates": [
-                            {
-                                "device": "deadpan",
-                                "observation": "系統維護",
-                                "expected_frame": "照常運作",
-                                "twist": "硬抽",
-                                "caption": "系統維護大家放假。",
-                                "hashtags": ["#公告"],
-                            },
-                            {
-                                "device": "straight",
-                                "observation": "系統維護",
-                                "expected_frame": "通知用戶",
-                                "twist": "",
-                                "caption": "聽晚十一點至凌晨兩點系統維護，記得提早備份。",
-                                "hashtags": ["#系統維護"],
-                                "cta": "",
-                            },
-                        ],
-                        "skip_humor": True,
-                        "skip_reason": "maintenance notice needs no forced joke",
-                    },
-                )
-            ]
-        )
-    )
+    diverge = {
+        "deadpan": _cand_chat(
+            {"device": "deadpan", "skip_humor": True, "skip_reason": "maintenance"}
+        ),
+        "understatement": _cand_chat(
+            {"device": "understatement", "skip_humor": True, "skip_reason": "maintenance"}
+        ),
+        "absurd_escalation": _cand_chat(
+            {"device": "absurd_escalation", "skip_humor": True, "skip_reason": "maintenance"}
+        ),
+        "straight": _cand_chat(
+            {
+                "device": "straight",
+                "caption": "聽晚十一點至凌晨兩點系統維護，記得提早備份。",
+                "hashtags": ["#系統維護"],
+                "cta": "",
+            }
+        ),
+    }
     compress = _ScriptedChat(messages=iter([]))
     EH.set_humor_pipeline_overrides(diverge=diverge, compress=compress)
     payload = json.dumps({"voice_pack": {"roast_level": 2}}, ensure_ascii=False)
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
     assert "系統維護" in parsed.caption
-    assert len(sent) == 1
+    assert len(sent) == 4
 
 
 @pytest.mark.asyncio
@@ -284,44 +284,38 @@ async def test_humor_pipeline_all_comedy_culled_falls_back_to_straight(
     sent: list = []
     monkeypatch.setattr(recorder, "submit", sent.append)
 
-    diverge = _ScriptedChat(
-        messages=iter(
-            [
-                out_call(
-                    "HumorCandidatesOut",
-                    {
-                        "candidates": [
-                            {
-                                "device": "deadpan",
-                                "observation": "熄燈",
-                                "expected_frame": "起身",
-                                "twist": "太遠",
-                                "caption": "想像一下唔使落床熄燈！😂",
-                                "hashtags": ["#智能家居"],
-                            },
-                            {
-                                "device": "straight",
-                                "observation": "熄燈",
-                                "expected_frame": "起身",
-                                "twist": "",
-                                "caption": "裝返個智能燈掣，瞓落床都熄到燈。",
-                                "hashtags": ["#智能家居"],
-                                "cta": "",
-                            },
-                        ],
-                        "skip_humor": False,
-                    },
-                )
-            ]
-        )
-    )
+    diverge = {
+        "deadpan": _cand_chat(
+            {
+                "device": "deadpan",
+                "caption": "想像一下唔使落床熄燈！😂",
+                "hashtags": ["#智能家居"],
+            }
+        ),
+        "understatement": _cand_chat(
+            {
+                "device": "understatement",
+                "caption": "當你以為起身熄燈好簡單",
+                "hashtags": ["#智能家居"],
+            }
+        ),
+        "straight": _cand_chat(
+            {
+                "device": "straight",
+                "caption": "裝返個智能燈掣，瞓落床都熄到燈。",
+                "hashtags": ["#智能家居"],
+                "cta": "",
+            }
+        ),
+    }
     compress = _ScriptedChat(messages=iter([]))
     EH.set_humor_pipeline_overrides(diverge=diverge, compress=compress)
     payload = json.dumps({"voice_pack": {"roast_level": 1}}, ensure_ascii=False)
     parsed = await EH.run_executor_post_agent(payload)
     assert parsed is not None
     assert parsed.caption == "裝返個智能燈掣，瞓落床都熄到燈。"
-    assert len(sent) == 1
+    # roast_level=1 runs 3 independent lanes (deadpan, understatement, straight); no compress call
+    assert len(sent) == 3
 
 
 def test_brief_out_angle_ideas_populates_offered_angles() -> None:
@@ -425,38 +419,30 @@ async def test_run_edit_copy_records_chat_json(monkeypatch: pytest.MonkeyPatch) 
 async def test_humor_pipeline_post_compress_gate_rejects_cringe_and_falls_back() -> None:
     import json
 
-    diverge = _ScriptedChat(
-        messages=iter(
-            [
-                out_call(
-                    "HumorCandidatesOut",
-                    {
-                        "candidates": [
-                            {
-                                "device": "understatement",
-                                "observation": "老細話改少少",
-                                "expected_frame": "細改動",
-                                "twist": "其實要 OT",
-                                "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
-                                "hashtags": ["#OT"],
-                                "cta": "",
-                            },
-                            {
-                                "device": "straight",
-                                "observation": "改稿",
-                                "expected_frame": "花時間",
-                                "twist": "",
-                                "caption": "改稿太花時間，用工具慳返啲功夫。",
-                                "hashtags": ["#效率"],
-                                "cta": "",
-                            },
-                        ],
-                        "skip_humor": False,
-                    },
-                )
-            ]
-        )
-    )
+    diverge = {
+        "deadpan": _cand_chat(
+            {"device": "deadpan", "skip_humor": True, "skip_reason": "skip"}
+        ),
+        "understatement": _cand_chat(
+            {
+                "device": "understatement",
+                "caption": "老細：「好簡單啫，改少少。」\n聽完就知，準備 OT。",
+                "hashtags": ["#OT"],
+                "cta": "",
+            }
+        ),
+        "absurd_escalation": _cand_chat(
+            {"device": "absurd_escalation", "skip_humor": True, "skip_reason": "skip"}
+        ),
+        "straight": _cand_chat(
+            {
+                "device": "straight",
+                "caption": "改稿太花時間，用工具慳返啲功夫。",
+                "hashtags": ["#效率"],
+                "cta": "",
+            }
+        ),
+    }
     compress = _ScriptedChat(
         messages=iter(
             [
@@ -482,29 +468,25 @@ async def test_humor_pipeline_post_compress_gate_rejects_cringe_and_falls_back()
 async def test_humor_pipeline_post_compress_gate_enforces_deadpan_lock() -> None:
     import json
 
-    diverge = _ScriptedChat(
-        messages=iter(
-            [
-                out_call(
-                    "HumorCandidatesOut",
-                    {
-                        "candidates": [
-                            {
-                                "device": "deadpan",
-                                "observation": "聽日 10 號",
-                                "expected_frame": "以為十號風球",
-                                "twist": "係日曆 10 號",
-                                "caption": "重大宣布聽日 10 號。",
-                                "hashtags": ["#十號"],
-                                "cta": "",
-                            }
-                        ],
-                        "skip_humor": False,
-                    },
-                )
-            ]
-        )
-    )
+    diverge = {
+        "deadpan": _cand_chat(
+            {
+                "device": "deadpan",
+                "caption": "重大宣布聽日 10 號。",
+                "hashtags": ["#十號"],
+                "cta": "",
+            }
+        ),
+        "understatement": _cand_chat(
+            {"device": "understatement", "skip_humor": True, "skip_reason": "skip"}
+        ),
+        "absurd_escalation": _cand_chat(
+            {"device": "absurd_escalation", "skip_humor": True, "skip_reason": "skip"}
+        ),
+        "straight": _cand_chat(
+            {"device": "straight", "caption": "聽日十號，記得留意天氣。", "hashtags": ["#天氣"]}
+        ),
+    }
     compress = _ScriptedChat(
         messages=iter(
             [
@@ -529,8 +511,18 @@ async def test_humor_pipeline_post_compress_gate_enforces_deadpan_lock() -> None
 def test_humor_prompts_share_executor_constraints_and_few_shots() -> None:
     from internal.session import prompts
 
+    for device in ("deadpan", "understatement", "absurd_escalation", "straight"):
+        prompt = prompts.humor_diverge_prompt(device)
+        assert f"`{device}`" in prompt
+        for token in (
+            "chosen_angle",
+            "image_format",
+            "comic_4panel",
+            "company.name",
+            "signals_trusted",
+        ):
+            assert token in prompt
+        assert "Few-shot Examples" in prompt
     for token in ("chosen_angle", "image_format", "comic_4panel", "company.name", "signals_trusted"):
-        assert token in prompts.EXECUTOR_POST_DIVERGE
         assert token in prompts.EXECUTOR_POST_COMPRESS
-    assert "Few-shot Examples" in prompts.EXECUTOR_POST_DIVERGE
     assert "Blind-Reader Selection" in prompts.EXECUTOR_POST_COMPRESS

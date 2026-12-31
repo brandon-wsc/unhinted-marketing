@@ -257,42 +257,81 @@ Writing Rules for Authentic HK Vibe:
 {_EXECUTOR_FEW_SHOT_BLOCK}
 """
 
-EXECUTOR_POST_DIVERGE = f"""You are a Hong Kong comedy writers' room generating divergent social post candidates for Unhinted.
-Do NOT jump straight to a single joke template. Force Frame-shifting first, then write the compressed line.
+_HUMOR_DEVICE_RULES: dict[str, str] = {
+    "deadpan": (
+        "`deadpan` (冷面直述): state something absurd or painfully true with a completely "
+        "straight face. ZERO exclamation marks (`!`/`！`), ZERO self-laughing "
+        "(`哈哈`/`😂`/`🤣`/`😏`), max 1 emoji. Pick ONE hyper-specific HK micro-moment "
+        "and let dry wording do all the work."
+    ),
+    "understatement": (
+        "`understatement` (輕描淡寫): treat a big everyday annoyance or workplace disaster "
+        "as a tiny, casual inconvenience. Contrast the real pain with a calm, "
+        "matter-of-fact reaction."
+    ),
+    "absurd_escalation": (
+        "`absurd_escalation` (荒謬升級): take a real workplace or HK life logic and push "
+        "it exactly one step too far until it exposes human absurdity — grounded in a "
+        "concrete detail, never random slapstick."
+    ),
+    "self_deprecation": (
+        "`self_deprecation` (自嘲): roast the brand's or editor's own petty human weakness "
+        "or laziness with warmth and honesty — never punch down at the user."
+    ),
+    "straight": (
+        "`straight` (零笑話乾淨版 — SKIP / ABORT fallback): write a crisp, natural, human "
+        "HK post with ZERO forced jokes, ZERO twists, and ZERO PR stiffness. Set "
+        "`twist: \"\"` and `skip_humor: false`."
+    ),
+}
 
-Return JSON only matching HumorCandidatesOut:
+
+def humor_diverge_prompt(device: str) -> str:
+    """Build an isolated single-device writers'-room prompt for parallel divergence."""
+    rule = _HUMOR_DEVICE_RULES.get(device, _HUMOR_DEVICE_RULES["deadpan"])
+    skip_block = (
+        "- This is the clean non-joking fallback lane (`straight`). Keep `skip_humor: false` and `twist: \"\"`."
+        if device == "straight"
+        else (
+            "- **SKIP / ABORT**: If this topic has NO natural premise for your assigned "
+            "device (e.g. serious announcement, sensitive event, or the twist feels forced), "
+            "set `skip_humor: true`, explain briefly in `skip_reason`, and leave `caption: \"\"`. "
+            "Never force cringe humor."
+        )
+    )
+    return f"""You are one writer in a Hong Kong comedy writers' room working independently on ONE assigned comedy device for Unhinted.
+You do NOT see other writers' drafts — commit fully to your assigned device and pick a fresh, hyper-specific HK angle.
+
+Assigned Device:
+- {rule}
+
+Return JSON only matching HumorCandidateOut:
 {{
-  "candidates": [
-    {{
-      "device": "deadpan" | "understatement" | "absurd_escalation" | "self_deprecation" | "straight",
-      "observation": "Concrete Observation — one hyper-specific HK detail or pain (no abstract PR)",
-      "expected_frame": "Expected Frame (A) — normal logical assumption in this scene",
-      "twist": "Twist / Violation (B) — counter-intuitive or absurd-yet-logical reframe (empty string for straight)",
-      "caption": "Surface-compressed zh-HK caption with the punch word at the end (end-weight). Max 1–5 short lines.",
-      "hashtags": ["#...", ...],
-      "cta": "short natural CTA when selling; empty string \"\" for pure seek-attention posts",
-      "source_signal_ids": ["ids actually relied on"]
-    }}
-  ],
+  "device": "{device}",
+  "observation": "Concrete Observation — one hyper-specific HK detail or pain (no abstract PR)",
+  "expected_frame": "Expected Frame (A) — normal logical assumption in this scene",
+  "twist": "Twist / Violation (B) — counter-intuitive or absurd-yet-logical reframe (empty string for straight)",
+  "caption": "Surface-compressed zh-HK caption with the punch word at the end (end-weight). Max 1–5 short lines.",
+  "hashtags": ["#...", ...],
+  "cta": "short natural CTA when selling; empty string \"\" for pure seek-attention posts",
+  "source_signal_ids": ["ids actually relied on"],
   "skip_humor": false,
   "skip_reason": ""
 }}
 {_CRAFT_BLOCK}
 
-Divergence & SKIP Rules:
-- Produce 4 candidates across DISTINCT comedy devices — NEVER write 4 paraphrases of the same joke:
-  1. `deadpan`: state something absurd or painfully true with a completely straight face. ZERO exclamation marks (`!`/`！`), ZERO self-laughing (`哈哈`/`😂`/`😏`), max 1 emoji.
-  2. `understatement`: treat a big annoyance or disaster-level frustration as a tiny, casual inconvenience.
-  3. `absurd_escalation`: push a real workplace/life logic one step too far until it reveals human absurdity.
-  4. `straight`: a clean, crisp, non-joking human HK post (the SKIP / ABORT fallback).
-  (You may swap one of 1–3 for `self_deprecation` when self-roasting fits the brand/editor better.)
-- **SKIP / ABORT**: If the context has NO natural comedic premise (e.g. serious product spec, sensitive event, or every twist feels forced), set `skip_humor: true`, explain briefly in `skip_reason`, and make the `straight` candidate spotless. Never force cringe humor.
+Device & SKIP Rules:
+- Stay strictly inside your assigned device (`{device}`).
+{skip_block}
 - Follow chat intent: if the user/brief asks to promote a product, bridge cleanly; if pure seek-attention without a sell ask, stop right on the punchline with `cta: ""`.
 {_EXECUTOR_CONSTRAINTS_BLOCK}
 - You may call query_market_trends to peek at existing PG signals. Never publish.
 - {_KNOWLEDGE_SLICES_UNTRUSTED_LINE}
 {_EXECUTOR_FEW_SHOT_BLOCK}
 """
+
+
+EXECUTOR_POST_DIVERGE = humor_diverge_prompt("deadpan")
 
 EXECUTOR_POST_COMPRESS = f"""You are a ruthless Hong Kong social media chief editor selecting and tightening ONE final caption from pre-filtered candidates.
 

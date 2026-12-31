@@ -105,8 +105,15 @@ class HumorCandidate(BaseModel):
     source_signal_ids: list[str] = Field(default_factory=list)
 
 
+class HumorCandidateOut(HumorCandidate):
+    """Single-device output from one independent parallel diverge call."""
+
+    skip_humor: bool = False
+    skip_reason: str = ""
+
+
 class HumorCandidatesOut(BaseModel):
-    """Stage-1 divergent batch — multiple comedy devices plus an explicit SKIP exit."""
+    """Assembled divergent batch — multiple comedy devices plus an explicit SKIP exit."""
 
     candidates: list[HumorCandidate] = Field(default_factory=list)
     skip_humor: bool = False

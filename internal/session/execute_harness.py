@@ -8,9 +8,10 @@ same model call.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -19,7 +20,14 @@ from internal.llm.router import ModelTier
 from internal.session import harness as H
 from internal.session import prompts
 from internal.session.anti_cringe import scan_anti_cringe
-from internal.session.io import DraftOut, EditOut, HumorCandidate, HumorCandidatesOut
+from internal.session.io import (
+    ComedyDevice,
+    DraftOut,
+    EditOut,
+    HumorCandidate,
+    HumorCandidateOut,
+    HumorCandidatesOut,
+)
 from internal.session.tiers import NODE_MODEL_TIERS
 from internal.session.voice import normalize_roast_level, scan_draft_voice
 
@@ -28,7 +36,7 @@ logger = logging.getLogger(__name__)
 EXECUTE_TOOL_NAMES = frozenset({"query_market_trends"})
 
 _model_override: BaseChatModel | None = None
-_diverge_model_override: BaseChatModel | None = None
+_diverge_model_override: BaseChatModel | Mapping[str, BaseChatModel] | None = None
 _compress_model_override: BaseChatModel | None = None
 _edit_model_override: BaseChatModel | None = None
 
@@ -41,7 +49,7 @@ def set_execute_model_override(model: BaseChatModel | None) -> None:
 
 def set_humor_pipeline_overrides(
     *,
-    diverge: BaseChatModel | None = None,
+    diverge: BaseChatModel | Mapping[str, BaseChatModel] | None = None,
     compress: BaseChatModel | None = None,
 ) -> None:
     """Test hook: inject scripted chat models for the 3-stage humor harness."""
@@ -65,9 +73,15 @@ def _caption_ok(parsed: Any) -> bool:
     return bool((parsed.caption or "").strip())
 
 
-def _candidates_ok(parsed: Any) -> bool:
-    cands = getattr(parsed, "candidates", None) or []
-    return any(bool((c.caption or "").strip()) for c in cands)
+def _candidate_out_ok(parsed: Any) -> bool:
+    return bool((parsed.caption or "").strip()) or bool(parsed.skip_humor)
+
+
+def devices_for_roast_level(roast_level: int) -> tuple[ComedyDevice, ...]:
+    """Select independent parallel writer lanes for a company's roast level."""
+    if roast_level >= 2:
+        return ("deadpan", "understatement", "absurd_escalation", "straight")
+    return ("deadpan", "understatement", "straight")
 
 
 def _parse_payload(user_prompt: str) -> dict[str, Any]:
@@ -191,38 +205,94 @@ async def _run_single_pass_executor(user_prompt: str) -> DraftOut | None:
     )
 
 
-async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
-    """3-stage humor harness: Frame-Shift Diverge -> Anti-Cringe Gate -> Select & Compress."""
-    payload = _parse_payload(user_prompt)
-    forbidden = _payload_forbidden_phrases(payload)
+def _resolve_diverge_chat(device: ComedyDevice) -> tuple[BaseChatModel, str]:
+    override = _diverge_model_override
+    if isinstance(override, Mapping):
+        chat = override.get(device)
+        if chat is not None:
+            return chat, H.model_label(chat)
+    elif override is not None:
+        return override, H.model_label(override)
+    return H.live_lc_model(NODE_MODEL_TIERS["executor_post"] or ModelTier.MEDIUM)
 
-    if _diverge_model_override is not None:
-        diverge_chat, diverge_label = (
-            _diverge_model_override,
-            H.model_label(_diverge_model_override),
-        )
-    else:
-        diverge_chat, diverge_label = H.live_lc_model(
-            NODE_MODEL_TIERS["executor_post"] or ModelTier.MEDIUM
-        )
 
-    batch = await H.run_typed_lc_agent(
-        chat=diverge_chat,
-        label=diverge_label,
+async def _run_diverge_device(
+    device: ComedyDevice,
+    user_prompt: str,
+) -> HumorCandidateOut | None:
+    chat, label = _resolve_diverge_chat(device)
+    return await H.run_typed_lc_agent(
+        chat=chat,
+        label=label,
         tier=NODE_MODEL_TIERS["executor_post"],
-        system=prompts.EXECUTOR_POST_DIVERGE,
+        system=prompts.humor_diverge_prompt(device),
         user_prompt=user_prompt,
         tools=execute_tools(),
-        out_type=HumorCandidatesOut,
-        is_valid=_candidates_ok,
-        log_tag="executor_post_diverge",
+        out_type=HumorCandidateOut,
+        is_valid=_candidate_out_ok,
+        log_tag=f"executor_post_diverge:{device}",
     )
-    if batch is None:
-        logger.warning("humor diverge stage missed; falling back to single-pass executor")
+
+
+async def run_humor_draft_pipeline(user_prompt: str) -> DraftOut | None:
+    """3-stage humor harness: Parallel Diverge -> Anti-Cringe Gate -> Blind Compress."""
+    payload = _parse_payload(user_prompt)
+    roast_level = _payload_roast_level(payload)
+    forbidden = _payload_forbidden_phrases(payload)
+    devices = devices_for_roast_level(roast_level)
+
+    results = await asyncio.gather(
+        *(_run_diverge_device(device, user_prompt) for device in devices)
+    )
+
+    candidates: list[HumorCandidate] = []
+    skipped_devices = 0
+    comedy_devices = 0
+    for device, out in zip(devices, results):
+        if device != "straight":
+            comedy_devices += 1
+        if out is None:
+            continue
+        if device != "straight" and out.skip_humor:
+            skipped_devices += 1
+            continue
+        if not (out.caption or "").strip():
+            continue
+        candidates.append(
+            HumorCandidate(
+                device=device,
+                observation=out.observation,
+                expected_frame=out.expected_frame,
+                twist=out.twist,
+                caption=out.caption,
+                hashtags=list(out.hashtags),
+                cta=out.cta,
+                source_signal_ids=list(out.source_signal_ids),
+            )
+        )
+
+    if not candidates:
+        logger.warning(
+            "humor parallel diverge returned no candidates; falling back to single-pass executor"
+        )
         return await _run_single_pass_executor(user_prompt)
+
+    batch = HumorCandidatesOut(
+        candidates=candidates,
+        skip_humor=(comedy_devices > 0 and skipped_devices == comedy_devices),
+    )
 
     surviving_comedy, straight = cull_humor_candidates(
         batch, company_forbidden=forbidden
+    )
+    logger.info(
+        "humor_pipeline: roast=%d devices=%s generated=%d surviving_comedy=%d skipped=%d has_straight=%s",
+        roast_level,
+        ",".join(devices),
+        len(candidates),
+        len(surviving_comedy),
+        skipped_devices,
+        straight is not None,
     )
 
     if batch.skip_humor or not surviving_comedy:
